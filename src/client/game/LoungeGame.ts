@@ -26,12 +26,16 @@ import { BurstFx } from '../world/BurstFx';
 import { DRINK_COLOR } from '../entities/drinks';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Loop } from '../../core/Loop';
+import { AdaptiveResolution } from './AdaptiveResolution';
 import { AvatarManager, type Seat } from '../entities/AvatarManager';
 import { AVATAR_RADIUS, hit, nearestFree, resolveMove, type Box } from '../world/colliders';
 import { buildLounge, ROOM, type LoungeBuild } from '../world/Lounge';
 import { StageScreen } from '../world/StageScreen';
 
 const SPEED = 6;
+/** Frame-rate caps: in the room, and while the room is only a backdrop behind the landing / join screens. */
+const FPS_ROOM = 60;
+const FPS_BACKDROP = 30;
 /** Third-person orbit camera. yaw 0 = behind the avatar looking at the stage (−z). */
 const CAM = {
   pitchMin: -0.05,
@@ -131,6 +135,10 @@ export class LoungeGame {
   private elapsed = 0;
   inputEnabled = true;
   frameMs = 16;
+  /** Smoothed interval between rendered frames (ms): the real frame rate, GPU included. */
+  frameIntervalMs = 16;
+  private readonly resolution = new AdaptiveResolution(window.devicePixelRatio || 1);
+  private lastFrameAt = 0;
 
   constructor(
     private readonly host: HTMLElement,
@@ -183,6 +191,7 @@ export class LoungeGame {
     this.loop = new Loop(
       (dt, t) => this.update(dt, t),
       () => this.render(),
+      () => this.maxFps(),
     );
 
     canvas.addEventListener('pointerdown', this.onPointerDown);
@@ -796,7 +805,18 @@ export class LoungeGame {
     return false;
   }
 
+  private maxFps(): number {
+    return this.inputEnabled ? FPS_ROOM : FPS_BACKDROP;
+  }
+
   private render(): void {
+    const now = performance.now();
+    if (this.lastFrameAt) {
+      const interval = now - this.lastFrameAt;
+      if (interval < 250) this.frameIntervalMs = this.frameIntervalMs * 0.95 + interval * 0.05;
+      if (this.resolution.sample(interval, 1000 / this.maxFps(), now)) this.onResize();
+    }
+    this.lastFrameAt = now;
     this.renderer.render(this.scene, this.camera);
     this.cssRenderer.render(this.cssScene, this.camera);
     this.labelRenderer.render(this.scene, this.camera);
@@ -812,8 +832,7 @@ export class LoungeGame {
     const vfov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(hfov / 2) / aspect));
     this.camera.fov = Math.min(100, Math.max(58, vfov));
     this.camera.updateProjectionMatrix();
-    const dpr = Math.min(window.devicePixelRatio || 1, aspect < 1 ? 1.75 : 2);
-    this.renderer.setPixelRatio(dpr);
+    this.renderer.setPixelRatio(this.resolution.pixelRatio);
     this.renderer.setSize(w, h, false);
     this.cssRenderer.setSize(w, h);
     this.labelRenderer.setSize(w, h);
@@ -899,6 +918,8 @@ export class LoungeGame {
       geometries: info.memory.geometries,
       textures: info.memory.textures,
       frameMs: Math.round(this.frameMs * 100) / 100,
+      fps: Math.round(1000 / this.frameIntervalMs),
+      pixelRatio: this.resolution.pixelRatio,
       avatars: this.avatars.count(),
       elapsed: this.elapsed,
     };

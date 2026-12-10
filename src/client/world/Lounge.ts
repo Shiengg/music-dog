@@ -7,6 +7,7 @@ import type { Box } from './colliders';
 import {
   cityWindowTexture,
   fabricTexture,
+  lightPoolTexture,
   neonSignTexture,
   radialTexture,
   rugTexture,
@@ -15,6 +16,8 @@ import {
 } from './textures';
 
 export { ROOM, STAGE };
+/** Faked floor-lamp light (see the lamps in buildLounge). */
+const LAMP_POOL = { color: '#ff8a52', floorSize: 9, floorOpacity: 0.42, wallSize: 8, wallOpacity: 0.48, wallY: 2.0 } as const;
 const CZ = (ROOM.minZ + ROOM.maxZ) / 2;
 const W = ROOM.maxX - ROOM.minX;
 const D = ROOM.maxZ - ROOM.minZ;
@@ -558,6 +561,24 @@ export function buildLounge(): LoungeBuild {
     const r = 0.45 * s;
     box(x, z, r, r);
   }
+  // Floor lamps. Their warm light is faked with additive pools on the floor and the wall behind them:
+  // a real PointLight is evaluated by every lit pixel on screen, and five of them nearly doubled the
+  // frame cost for light that only reaches a few metres.
+  const poolTex = lightPoolTexture();
+  const poolMat = (opacity: number) =>
+    new THREE.MeshBasicMaterial({
+      map: poolTex,
+      color: LAMP_POOL.color,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+  const floorPoolMat = poolMat(LAMP_POOL.floorOpacity);
+  const wallPoolMat = poolMat(LAMP_POOL.wallOpacity);
   for (const [x, z] of [
     [ROOM.minX + 1, -4.5],
     [ROOM.minX + 1, 13.5],
@@ -568,9 +589,20 @@ export function buildLounge(): LoungeBuild {
     const lamp = buildFloorLamp(brass, warmGlow);
     lamp.position.set(x, 0, z);
     root.add(lamp);
-    const pl = new THREE.PointLight('#ffb56b', 14, 9, 1.8);
-    pl.position.set(x, 2.1, z);
-    root.add(pl);
+    const floorPool = new THREE.Mesh(new THREE.PlaneGeometry(LAMP_POOL.floorSize, LAMP_POOL.floorSize), floorPoolMat);
+    floorPool.rotation.x = -Math.PI / 2;
+    floorPool.position.set(x, 0.012, z);
+    // The wall the lamp stands against: the nearest one.
+    const toWall = [
+      { d: x - ROOM.minX, px: ROOM.minX + 0.02, pz: z, ry: Math.PI / 2 },
+      { d: ROOM.maxX - x, px: ROOM.maxX - 0.02, pz: z, ry: -Math.PI / 2 },
+      { d: ROOM.maxZ - z, px: x, pz: ROOM.maxZ - 0.02, ry: Math.PI },
+    ].sort((a, b) => a.d - b.d)[0];
+    const wallPool = new THREE.Mesh(new THREE.PlaneGeometry(LAMP_POOL.wallSize, LAMP_POOL.wallSize), wallPoolMat);
+    wallPool.rotation.y = toWall.ry;
+    wallPool.position.set(toWall.px, LAMP_POOL.wallY, toWall.pz);
+    floorPool.renderOrder = wallPool.renderOrder = 1;
+    root.add(floorPool, wallPool);
     box(x, z, 0.3, 0.3);
   }
 
