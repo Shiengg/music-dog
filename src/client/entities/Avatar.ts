@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { ALL_EMOTES, AVATAR_COLORS, readableColor, type AvatarLook, type DrinkId, type EmoteId } from '../../shared/protocol';
 import { buildDrink } from './drinks';
+import { HopArc } from './HopArc';
 import { emotePose, neutral, POSE_KEYS, type Pose } from './emotes';
 import { radialTexture } from '../world/textures';
 import { buildBack, buildBalloon, buildFace, buildHat, buildNeck, disposeObject, type Accessory } from './accessories';
@@ -116,10 +117,7 @@ export class Avatar {
   private readonly handProp = new THREE.Group();
   private drinkId: DrinkId | null = null;
   /** Smoothed height of the feet: position.y is the target; changes play as a little hop. */
-  private elev = 0;
-  private hopFrom = 0;
-  private hopTo = 0;
-  private hopT = 1;
+  private readonly hop = new HopArc();
   private readonly base = neutral();
   private readonly emo = neutral();
 
@@ -574,18 +572,7 @@ export class Avatar {
     this.applyAction(out, nowS);
 
     // Height changes (stage, sofa) hop instead of popping.
-    if (Math.abs(this.position.y - this.hopTo) > 0.01) {
-      this.hopFrom = this.elev;
-      this.hopTo = this.position.y;
-      this.hopT = 0;
-    }
-    if (this.hopT < 1) {
-      this.hopT = Math.min(1, this.hopT + dt / 0.42);
-      const k = this.hopT * this.hopT * (3 - 2 * this.hopT);
-      const arc = 0.3 + Math.abs(this.hopTo - this.hopFrom) * 0.45;
-      this.elev = this.hopFrom + (this.hopTo - this.hopFrom) * k + Math.sin(Math.PI * this.hopT) * arc;
-    } else this.elev = this.hopTo;
-    this.root.position.set(this.position.x, this.elev, this.position.z);
+    this.root.position.set(this.position.x, this.hop.update(this.position.y, dt), this.position.z);
     this.applyPose(out);
 
     if (this.ring) this.ring.scale.setScalar(1 + Math.sin(t * 3) * 0.04);
