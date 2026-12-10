@@ -1,0 +1,256 @@
+import express from 'express';
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Server } from 'socket.io';
+import type { ClientToServerEvents, IceServer, ServerToClientEvents } from '../shared/protocol';
+import { resolveMedia } from './oembed';
+import { createLimits } from './rateLimit';
+import { searchYouTube } from './search';
+import { ROOM_ID, RoomManager } from './RoomManager';
+
+type SocketData = { roomId?: string };
+
+const PORT = Number(process.env.PORT ?? 3001);
+const HOST = process.env.HOST ?? '0.0.0.0';
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const distDir = resolve(root, 'dist');
+
+const app = express();
+app.disable('x-powered-by');
+const httpServer = createServer(app);
+const io = new Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>(httpServer, {
+  maxHttpBufferSize: 16_000,
+});
+const rooms = new RoomManager(io);
+
+// Voice chat: public STUN always; add a TURN relay for people behind strict NATs with
+// TURN_URLS (comma separated), TURN_USERNAME and TURN_CREDENTIAL.
+const iceServers: IceServer[] = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+if (process.env.TURN_URLS) {
+  iceServers.push({
+    urls: process.env.TURN_URLS.split(',').map((u) => u.trim()),
+    username: process.env.TURN_USERNAME,
+    credential: process.env.TURN_CREDENTIAL,
+  });
+}
+
+// Health check for the host (Render: healthCheckPath). Cheap on purpose: it must answer in < 5 s
+// even when busy, or the platform restarts the instance and every room (kept in RAM) is lost.
+// Counts only, never room codes.
+app.get('/health', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ ok: true, uptime: Math.round(process.uptime()), ...rooms.stats() });
+});
+
+// Thumbnail proxy so artwork can be used as a WebGL texture without CORS trouble.
+const IMG_HOSTS = /^(i\.ytimg\.com|i[0-9]\.sndcdn\.com)$/;
+app.get('/api/img', async (req, res) => {
+  const raw = typeof req.query.u === 'string' ? req.query.u : '';
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    res.status(400).end();
+    return;
+  }
+  if (url.protocol !== 'https:' || !IMG_HOSTS.test(url.hostname)) {
+    res.status(403).end();
+    return;
+  }
+  try {
+    const upstream = await fetch(url, { signal: AbortSignal.timeout(6000) });
+    const type = upstream.headers.get('content-type') ?? '';
+    const length = Number(upstream.headers.get('content-length') ?? 0);
+    if (!upstream.ok || !type.startsWith('image/') || length > 2_000_000) {
+      res.status(502).end();
+      return;
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (buf.length > 2_000_000) {
+      res.status(502).end();
+      return;
+    }
+    res.setHeader('content-type', type);
+    res.setHeader('cache-control', 'public, max-age=86400');
+    res.end(buf);
+  } catch {
+    res.status(504).end();
+  }
+});
+
+if (existsSync(distDir)) {
+  app.use(express.static(distDir, { index: false, maxAge: '1h' }));
+  const indexHtml = resolve(distDir, 'index.html');
+  app.get(['/', '/r/:roomId'], (_req, res) => res.sendFile(indexHtml));
+}
+
+io.on('connection', (socket) => {
+  const limits = createLimits();
+  const room = () => rooms.get(socket.data.roomId);
+
+  socket.on('time:ping', (t0, ack) => {
+    if (typeof ack !== 'function' || !limits.ping.take()) return;
+    ack({ t0: Number(t0) || 0, serverTime: Date.now() });
+  });
+
+  socket.on('room:join', (req, ack) => {
+    if (typeof ack !== 'function') return;
+    if (socket.data.roomId) {
+      ack({ ok: false, error: 'Đã ở trong phòng' });
+      return;
+    }
+    const roomId = typeof req?.roomId === 'string' ? req.roomId : '';
+    if (!ROOM_ID.test(roomId)) {
+      ack({ ok: false, error: 'Mã phòng không hợp lệ' });
+      return;
+    }
+    // Rooms are only opened on purpose ("Tạo phòng mới"); an old link to a cleared room stays closed.
+    if (!rooms.get(roomId) && req?.create !== true) {
+      ack({ ok: false, error: 'Phòng này đã đóng', code: 'closed' });
+      return;
+    }
+    const r = rooms.getOrCreate(roomId);
+    const knocking = (socket.data as { knocking?: string }).knocking === roomId;
+    if (!knocking && !limits.join.take()) {
+      ack({ ok: false, error: 'Thử lại sau ít phút nhé' });
+      return;
+    }
+    const gate = r.admit(socket.id, req ?? {});
+    if (!gate.ok) {
+      // Remember which door we knock on, to cancel the request if we leave.
+      (socket.data as { knocking?: string }).knocking = gate.code === 'pending' ? roomId : undefined;
+      ack({ ok: false, error: gate.error, code: gate.code });
+      return;
+    }
+    (socket.data as { knocking?: string }).knocking = undefined;
+    socket.data.roomId = roomId;
+    void socket.join(roomId);
+    r.join(socket.id, req.name, req.look);
+    ack({ ok: true, data: { ...r.snapshot(socket.id), iceServers } });
+  });
+
+  socket.on('room:check', (roomId, ack) => {
+    if (typeof ack !== 'function' || !limits.check.take()) return;
+    ack(typeof roomId === 'string' && rooms.get(roomId) !== undefined);
+  });
+
+  socket.on('move', (pos) => {
+    if (!limits.move.take()) return;
+    room()?.move(socket.id, Number(pos?.x), Number(pos?.z));
+  });
+
+  socket.on('emote', (id) => {
+    if (!limits.action.take()) return;
+    room()?.emote(socket.id, id);
+  });
+
+  socket.on('chat:send', (msg, ack) => {
+    if (typeof ack !== 'function') return;
+    const r = room();
+    if (!r) return ack({ ok: false, error: 'Bạn chưa vào phòng' });
+    if (!limits.chat.take()) return ack({ ok: false, error: 'Gõ chậm lại chút nhé' });
+    ack(r.say(socket.id, msg?.text));
+  });
+
+  socket.on('queue:add', async (req, ack) => {
+    if (typeof ack !== 'function') return;
+    const r = room();
+    if (!r) return ack({ ok: false, error: 'Bạn chưa vào phòng' });
+    if (!limits.add.take()) return ack({ ok: false, error: 'Thêm bài chậm lại chút nhé' });
+    const pre = r.canAdd(socket.id);
+    if (pre) return ack({ ok: false, error: pre });
+    const result = await resolveMedia(String(req?.url ?? ''));
+    if (!result.ok) return ack(result);
+    const still = rooms.get(socket.data.roomId);
+    if (!still) return ack({ ok: false, error: 'Phòng đã đóng' });
+    ack(still.add(socket.id, result.item));
+  });
+
+  socket.on('search', async (req, ack) => {
+    if (typeof ack !== 'function') return;
+    if (!room()) return ack({ ok: false, error: 'Bạn chưa vào phòng' });
+    if (!limits.search.take()) return ack({ ok: false, error: 'Tìm chậm lại chút nhé' });
+    ack(await searchYouTube(req?.q));
+  });
+
+  socket.on('queue:remove', (req) => {
+    if (!limits.action.take()) return;
+    room()?.remove(socket.id, String(req?.itemId ?? ''));
+  });
+
+  socket.on('skip:vote', () => {
+    if (!limits.action.take()) return;
+    room()?.voteSkip(socket.id);
+  });
+  socket.on('host:skip', () => limits.action.take() && room()?.hostSkip(socket.id));
+  socket.on('mix:now', () => limits.action.take() && room()?.mixNow(socket.id));
+  socket.on('mix:set', (sec) => limits.action.take() && room()?.setMix(socket.id, Number(sec)));
+  socket.on('host:pause', () => limits.action.take() && room()?.pause(socket.id));
+  socket.on('host:resume', () => limits.action.take() && room()?.resume(socket.id));
+  socket.on('host:seek', (req) => limits.action.take() && room()?.seek(socket.id, Number(req?.sec)));
+
+  socket.on('mic', (on) => limits.action.take() && room()?.setMic(socket.id, on));
+
+  // WebRTC signalling relay, only between people in the same room.
+  socket.on('rtc:signal', (msg) => {
+    if (!limits.signal.take()) return;
+    const r = room();
+    const to = typeof msg?.to === 'string' ? msg.to : '';
+    if (!r || !r.members.has(socket.id) || !r.members.has(to) || to === socket.id) return;
+    io.to(to).emit('rtc:signal', { from: socket.id, data: msg.data });
+  });
+
+  socket.on('punch', (req) => limits.punch.take() && room()?.punch(socket.id, Number(req?.dir)));
+  socket.on('dj:claim', () => limits.action.take() && room()?.claimDj(socket.id));
+  socket.on('dj:leave', () => limits.action.take() && room()?.leaveDj(socket.id));
+  socket.on('dj:fx', (fx) => limits.fx.take() && room()?.djFx(socket.id, fx));
+  socket.on('queue:promote', (req) => limits.action.take() && room()?.promote(socket.id, String(req?.itemId ?? '')));
+  socket.on('kick:start', (req, ack) => {
+    if (typeof ack !== 'function') return;
+    const r = room();
+    if (!r) return ack({ ok: false, error: 'Bạn chưa vào phòng' });
+    if (!limits.action.take()) return ack({ ok: false, error: 'Chậm lại chút nhé' });
+    ack(r.startKick(socket.id, req?.targetId));
+  });
+  socket.on('kick:vote', (yes) => limits.action.take() && room()?.voteKick(socket.id, yes));
+
+  socket.on('player:report', (req) => {
+    if (!limits.action.take()) return;
+    const duration = req?.duration === undefined ? undefined : Number(req.duration);
+    const error = typeof req?.error === 'string' ? req.error.slice(0, 20) : undefined;
+    room()?.report(socket.id, String(req?.itemId ?? ''), duration, error);
+  });
+
+  socket.on('drink:set', (d) => limits.action.take() && room()?.setDrink(socket.id, d));
+  socket.on('cheers', () => limits.action.take() && room()?.cheersStart(socket.id));
+  socket.on('react', (e) => limits.react.take() && room()?.react(socket.id, e));
+  socket.on('access:set', (req, ack) => {
+    if (typeof ack !== 'function') return;
+    const r = room();
+    if (!r) return ack({ ok: false, error: 'Bạn chưa vào phòng' });
+    if (!limits.action.take()) return ack({ ok: false, error: 'Chậm lại chút nhé' });
+    ack(r.setAccess(socket.id, req?.mode, req?.password));
+  });
+  socket.on('access:decide', (req) => limits.action.take() && room()?.decide(socket.id, req?.id, req?.allow));
+
+  socket.on('disconnect', () => {
+    const knocking = (socket.data as { knocking?: string }).knocking;
+    if (knocking) rooms.get(knocking)?.cancelPending(socket.id);
+    room()?.leave(socket.id);
+  });
+});
+
+httpServer.listen(PORT, HOST, () => {
+  console.log(`[lounge] server listening on http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+});
+
+const shutdown = () => {
+  rooms.dispose();
+  io.close();
+  httpServer.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2000).unref();
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

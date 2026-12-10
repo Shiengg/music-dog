@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>Lounge player</title>
+    <!--
+      Host page for the muted YouTube mirror shown in the floating (Picture-in-Picture) window.
+      The PiP document itself is about:blank, which sends no referrer, and YouTube refuses to embed
+      without one (error 153). Loaded from our own origin, this page gives the embed a proper referrer;
+      the app drives the player from the parent window (same origin).
+    -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #000;
+        overflow: hidden;
+      }
+      .yt-host,
+      .yt-host iframe {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body></body>
+</html>

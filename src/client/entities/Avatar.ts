@@ -1,0 +1,648 @@
+import * as THREE from 'three';
+import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { ALL_EMOTES, AVATAR_COLORS, readableColor, type AvatarLook, type DrinkId, type EmoteId } from '../../shared/protocol';
+import { buildDrink } from './drinks';
+import { emotePose, neutral, POSE_KEYS, type Pose } from './emotes';
+import { radialTexture } from '../world/textures';
+import { buildBack, buildBalloon, buildFace, buildHat, buildNeck, disposeObject, type Accessory } from './accessories';
+
+const shared = {
+  eye: new THREE.MeshStandardMaterial({ color: '#15101c', roughness: 0.15 }),
+  eyeShine: new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+  blush: new THREE.MeshBasicMaterial({ color: '#ff8fb1', transparent: true, opacity: 0.6, depthWrite: false }),
+  shoe: new THREE.MeshStandardMaterial({ color: '#f4f1f8', roughness: 0.5 }),
+  shadow: new THREE.MeshBasicMaterial({
+    map: radialTexture('rgba(0,0,0,0.5)', 'rgba(0,0,0,0)'),
+    transparent: true,
+    depthWrite: false,
+  }),
+};
+
+const TORSO = new THREE.Vector3();
+const HEAD = new THREE.Vector3();
+
+let starTex: THREE.CanvasTexture | null = null;
+function starTexture(): THREE.CanvasTexture {
+  if (starTex) return starTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.translate(32, 32);
+  g.fillStyle = '#ffe14d';
+  g.strokeStyle = '#b8860b';
+  g.lineWidth = 3;
+  g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 ? 11 : 26;
+    const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+    g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  g.closePath();
+  g.fill();
+  g.stroke();
+  starTex = new THREE.CanvasTexture(c);
+  starTex.colorSpace = THREE.SRGBColorSpace;
+  return starTex;
+}
+
+type Action = { kind: 'punch' | 'hit' | 'ko' | 'cheers'; start: number; side: number; until: number };
+const BOX = new THREE.Box3();
+const PART = new THREE.Box3();
+
+const geo = {
+  head: new THREE.SphereGeometry(0.48, 32, 24),
+  ear: new THREE.SphereGeometry(0.15, 16, 12),
+  body: new THREE.CapsuleGeometry(0.32, 0.32, 8, 20),
+  belly: new THREE.SphereGeometry(0.26, 20, 14),
+  arm: new THREE.CapsuleGeometry(0.09, 0.3, 6, 10),
+  leg: new THREE.CapsuleGeometry(0.11, 0.18, 6, 10),
+  shoe: new THREE.SphereGeometry(0.14, 14, 10),
+  eye: new THREE.SphereGeometry(0.075, 14, 10),
+  shine: new THREE.SphereGeometry(0.025, 8, 6),
+  blush: new THREE.CircleGeometry(0.07, 16),
+  shadow: new THREE.PlaneGeometry(1.3, 1.3),
+};
+
+/** A plush mascot built from authored primitives with named joints for procedural animation. */
+export class Avatar {
+  readonly root = new THREE.Group();
+  readonly position = new THREE.Vector3();
+  private readonly rig = new THREE.Group();
+  private readonly headPivot = new THREE.Group();
+  private readonly armL = new THREE.Group();
+  private readonly armR = new THREE.Group();
+  private readonly legL = new THREE.Group();
+  private readonly legR = new THREE.Group();
+  /** Head frame (origin = head centre): hats and face accessories. */
+  private readonly hatSlot = new THREE.Group();
+  /** Rig frame: neck and back accessories. */
+  private readonly bodySlot = new THREE.Group();
+  /** Root frame (does not spin with emotes): balloon. */
+  private readonly floatSlot = new THREE.Group();
+  private accessoryUpdates: NonNullable<Accessory['update']>[] = [];
+  private readonly bodyMat: THREE.MeshStandardMaterial;
+  private readonly darkMat: THREE.MeshStandardMaterial;
+  private readonly lightMat: THREE.MeshStandardMaterial;
+  private readonly label: HTMLDivElement;
+  private readonly nameEl: HTMLSpanElement;
+  private readonly badgesEl: HTMLSpanElement;
+  private readonly tagRow: HTMLDivElement;
+  private readonly hpEl: HTMLDivElement;
+  private readonly hpFill: HTMLElement;
+  private readonly stars = new THREE.Group();
+  private action: Action | null = null;
+  private punchSide = 1;
+  private lastHitAt = -10;
+  private badges = { dj: false, mic: false };
+  private readonly bubbleEl: HTMLDivElement;
+  private readonly labelObj: CSS2DObject;
+  private bubbleTimer: ReturnType<typeof setTimeout> | null = null;
+  private walk = 0;
+  private walkPhase = 0;
+  /** Yaw of the body; π = facing the stage screen (−z). */
+  private facing = Math.PI;
+  private idleSeed = Math.random() * 10;
+  private ring: THREE.Mesh | null = null;
+  private emoteId: EmoteId | null = null;
+  /** Emote whose pose is still blending out after it stopped. */
+  private fadingEmote: EmoteId | null = null;
+  private emoteStart = 0;
+  private emoteW = 0;
+  /** Facing to turn to while standing still (seat direction, or towards the crowd on stage). */
+  faceHint: number | null = null;
+  /** A short "turn to look at" (cheers): beats faceHint while standing still. */
+  private turn: { yaw: number; until: number } | null = null;
+  /** The drink in the right hand. */
+  private readonly handProp = new THREE.Group();
+  private drinkId: DrinkId | null = null;
+  /** Smoothed height of the feet: position.y is the target; changes play as a little hop. */
+  private elev = 0;
+  private hopFrom = 0;
+  private hopTo = 0;
+  private hopT = 1;
+  private readonly base = neutral();
+  private readonly emo = neutral();
+
+  constructor(name: string, look: AvatarLook, readonly isLocal = false) {
+    this.root.name = 'avatar';
+    this.bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.75 });
+    this.darkMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
+    this.lightMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
+
+    const shadow = new THREE.Mesh(geo.shadow, shared.shadow);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.015;
+    shadow.renderOrder = 1;
+    this.root.add(shadow);
+
+    if (isLocal) {
+      this.ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.5, 0.58, 40),
+        new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false }),
+      );
+      this.ring.rotation.x = -Math.PI / 2;
+      this.ring.position.y = 0.02;
+      this.root.add(this.ring);
+    }
+
+    this.root.add(this.rig);
+    this.rig.rotation.order = 'YXZ'; // yaw first so spins work while tilted (breakdance)
+
+    // legs
+    for (const [pivot, x] of [
+      [this.legL, -0.15],
+      [this.legR, 0.15],
+    ] as const) {
+      pivot.position.set(x, 0.42, 0);
+      const leg = new THREE.Mesh(geo.leg, this.darkMat);
+      leg.position.y = -0.17;
+      const shoe = new THREE.Mesh(geo.shoe, shared.shoe);
+      shoe.scale.set(1, 0.6, 1.35);
+      shoe.position.set(0, -0.34, 0.05);
+      pivot.add(leg, shoe);
+      this.rig.add(pivot);
+    }
+
+    // body
+    const body = new THREE.Mesh(geo.body, this.bodyMat);
+    body.position.y = 0.78;
+    body.scale.set(1, 1, 0.88);
+    const belly = new THREE.Mesh(geo.belly, this.lightMat);
+    belly.scale.set(0.9, 1.05, 0.5);
+    belly.position.set(0, 0.74, 0.17);
+    this.rig.add(body, belly);
+
+    // arms
+    for (const [pivot, x, side] of [
+      [this.armL, -0.36, -1],
+      [this.armR, 0.36, 1],
+    ] as const) {
+      pivot.position.set(x, 1.0, 0);
+      pivot.rotation.z = side * 0.35;
+      const arm = new THREE.Mesh(geo.arm, this.bodyMat);
+      arm.position.y = -0.2;
+      const hand = new THREE.Mesh(geo.shoe, this.lightMat);
+      hand.scale.setScalar(0.62);
+      hand.position.y = -0.42;
+      pivot.add(arm, hand);
+      if (side > 0) {
+        this.handProp.position.set(0.02, -0.47, 0.11);
+        this.handProp.scale.setScalar(1.6); // chibi proportions: big head, big cup
+        pivot.add(this.handProp);
+      }
+      this.rig.add(pivot);
+    }
+
+    // head
+    this.headPivot.position.y = 1.18;
+    const head = new THREE.Mesh(geo.head, this.bodyMat);
+    head.position.y = 0.36;
+    head.scale.set(1.05, 0.95, 1);
+    this.headPivot.add(head);
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(geo.ear, this.bodyMat);
+      ear.position.set(sx * 0.32, 0.76, -0.04);
+      ear.scale.set(1, 1.15, 0.7);
+      const inner = new THREE.Mesh(geo.ear, this.lightMat);
+      inner.scale.set(0.55, 0.7, 0.3);
+      inner.position.set(sx * 0.32, 0.75, 0.04);
+      this.headPivot.add(ear, inner);
+
+      const eye = new THREE.Mesh(geo.eye, shared.eye);
+      eye.position.set(sx * 0.16, 0.4, 0.41);
+      eye.scale.set(0.85, 1.15, 0.6);
+      const shine = new THREE.Mesh(geo.shine, shared.eyeShine);
+      shine.position.set(sx * 0.16 + 0.025, 0.44, 0.46);
+      const blush = new THREE.Mesh(geo.blush, shared.blush);
+      blush.position.set(sx * 0.27, 0.27, 0.4);
+      blush.rotation.y = sx * 0.55;
+      this.headPivot.add(eye, shine, blush);
+    }
+    const snout = new THREE.Mesh(geo.ear, this.lightMat);
+    snout.scale.set(0.9, 0.6, 0.5);
+    snout.position.set(0, 0.24, 0.43);
+    this.headPivot.add(snout);
+    const nose = new THREE.Mesh(geo.shine, shared.eye);
+    nose.scale.set(1.6, 1.1, 1);
+    nose.position.set(0, 0.29, 0.5);
+    this.headPivot.add(nose);
+    this.hatSlot.position.y = 0.36;
+    this.headPivot.add(this.hatSlot);
+    this.rig.add(this.headPivot, this.bodySlot);
+    this.root.add(this.floatSlot);
+
+    this.rig.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) m.castShadow = true;
+    });
+
+    // DOM label: chat bubble above the name tag
+    this.label = document.createElement('div');
+    this.label.className = 'avatar-label';
+    this.bubbleEl = document.createElement('div');
+    this.bubbleEl.className = 'bubble';
+    this.nameEl = document.createElement('span');
+    this.nameEl.className = 'name-tag';
+    if (isLocal) this.nameEl.classList.add('is-self');
+    this.badgesEl = document.createElement('span');
+    this.badgesEl.className = 'tag-badges';
+    this.tagRow = document.createElement('div');
+    this.tagRow.className = 'tag-row';
+    this.tagRow.append(this.badgesEl, this.nameEl);
+    this.hpEl = document.createElement('div');
+    this.hpEl.className = 'hp-bar';
+    this.hpEl.hidden = true;
+    this.hpFill = document.createElement('i');
+    this.hpEl.appendChild(this.hpFill);
+    this.label.append(this.bubbleEl, this.tagRow, this.hpEl);
+
+    // dizzy stars (shown while knocked out / just after a hit)
+    for (let i = 0; i < 3; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTexture(), transparent: true, depthWrite: false }));
+      s.scale.setScalar(0.22);
+      this.stars.add(s);
+    }
+    this.stars.visible = false;
+    this.root.add(this.stars);
+    this.labelObj = new CSS2DObject(this.label);
+    this.labelObj.position.set(0, 2.25, 0);
+    this.labelObj.center.set(0.5, 1);
+    this.root.add(this.labelObj);
+
+    this.setName(name);
+    this.setLook(look);
+  }
+
+  setName(name: string): void {
+    this.nameEl.textContent = name;
+  }
+
+  setHost(isHost: boolean): void {
+    this.nameEl.classList.toggle('is-host', isHost);
+  }
+
+  /** null hides the bar (outside the ring). */
+  setHp(hp: number | null, max = 100): void {
+    this.hpEl.hidden = hp === null;
+    if (hp === null) return;
+    const f = Math.max(0, Math.min(1, hp / max));
+    this.hpFill.style.width = `${f * 100}%`;
+    this.hpEl.classList.toggle('low', f < 0.3);
+  }
+
+  setBadges(b: Partial<{ dj: boolean; mic: boolean }>): void {
+    Object.assign(this.badges, b);
+    this.badgesEl.textContent = `${this.badges.dj ? '🎧' : ''}${this.badges.mic ? '🎤' : ''}`;
+    this.badgesEl.hidden = !this.badgesEl.textContent;
+  }
+
+  setSpeaking(on: boolean): void {
+    this.tagRow.classList.toggle('speaking', on);
+  }
+
+  /** Facing angle (atan2(x, z)) of the body. */
+  get heading(): number {
+    return this.facing;
+  }
+
+  get drink(): DrinkId | null {
+    return this.drinkId;
+  }
+
+  setDrink(drink: DrinkId | null): void {
+    if (drink === this.drinkId) return;
+    this.drinkId = drink;
+    this.handProp.clear();
+    if (drink) this.handProp.add(buildDrink(drink));
+  }
+
+  /** Raise the glass to the middle of the circle. */
+  playCheers(): void {
+    const now = performance.now() / 1000;
+    if (this.action?.kind === 'ko') return;
+    this.action = { kind: 'cheers', start: now, side: 1, until: now + 1.25 };
+  }
+
+  /** Turn to face a point for a moment (e.g. the middle of a toast). */
+  faceTowards(x: number, z: number, seconds: number): void {
+    this.turn = { yaw: Math.atan2(x - this.position.x, z - this.position.z), until: performance.now() / 1000 + seconds };
+  }
+
+  /** An emoji that floats up from the head and fades. */
+  react(emoji: string): void {
+    const el = document.createElement('span');
+    el.className = 'react-float';
+    el.textContent = emoji;
+    el.style.setProperty('--dx', `${Math.round((Math.random() - 0.5) * 50)}px`);
+    el.style.setProperty('--rot', `${Math.round((Math.random() - 0.5) * 40)}deg`);
+    el.addEventListener('animationend', () => el.remove(), { once: true });
+    this.label.appendChild(el);
+    // keep the DOM small when someone spams
+    const floats = this.label.querySelectorAll('.react-float');
+    if (floats.length > 8) floats[0].remove();
+  }
+
+  playPunch(): void {
+    const now = performance.now() / 1000;
+    if (this.action?.kind === 'ko') return;
+    this.punchSide = -this.punchSide;
+    this.action = { kind: 'punch', start: now, side: this.punchSide, until: now + 0.32 };
+  }
+
+  /** Took a hit; `koSeconds` > 0 = knocked out (lie down, stars). */
+  playHit(koSeconds = 0): void {
+    const now = performance.now() / 1000;
+    this.lastHitAt = now;
+    if (koSeconds > 0) this.action = { kind: 'ko', start: now, side: 1, until: now + koSeconds };
+    else if (this.action?.kind !== 'ko') this.action = { kind: 'hit', start: now, side: 1, until: now + 0.45 };
+  }
+
+  get knockedOut(): boolean {
+    return this.action?.kind === 'ko' && performance.now() / 1000 < this.action.until;
+  }
+
+  /** Recovered early (server healed us). */
+  wakeUp(): void {
+    if (this.action?.kind === 'ko') this.action.until = Math.min(this.action.until, performance.now() / 1000);
+  }
+
+  private applyAction(out: Pose, now: number): void {
+    const act = this.action;
+    if (!act) return;
+    const smooth = (x: number) => {
+      const c = Math.min(1, Math.max(0, x));
+      return c * c * (3 - 2 * c);
+    };
+    const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+    const u = (now - act.start) / Math.max(0.01, act.until - act.start);
+    if (act.kind === 'cheers') {
+      if (u >= 1) {
+        this.action = null;
+        return;
+      }
+      // up and forward fast, hold for the clink, ease back down
+      const k = u < 0.25 ? smooth(u / 0.25) : u < 0.6 ? 1 : 1 - smooth((u - 0.6) / 0.4);
+      out.armRx = mix(out.armRx, -2.35, k);
+      out.armRz = mix(out.armRz, -0.15, k);
+      out.rx += 0.1 * k;
+      out.headX -= 0.15 * k;
+      return;
+    }
+    if (act.kind === 'punch') {
+      if (u >= 1) {
+        this.action = null;
+        return;
+      }
+      const k = Math.sin(Math.min(1, u) * Math.PI);
+      if (act.side > 0) {
+        out.armRx = mix(out.armRx, -1.6, k);
+        out.armRz = mix(out.armRz, 0.1, k);
+        out.armLx = mix(out.armLx, -1.0, k * 0.7);
+        out.armLz = mix(out.armLz, -0.2, k * 0.7);
+      } else {
+        out.armLx = mix(out.armLx, -1.6, k);
+        out.armLz = mix(out.armLz, -0.1, k);
+        out.armRx = mix(out.armRx, -1.0, k * 0.7);
+        out.armRz = mix(out.armRz, 0.2, k * 0.7);
+      }
+      out.ry += -act.side * 0.35 * k;
+      out.rx += 0.12 * k;
+      return;
+    }
+    if (act.kind === 'hit') {
+      if (u >= 1) {
+        this.action = null;
+        return;
+      }
+      const k = Math.sin(Math.min(1, u) * Math.PI);
+      out.rx -= 0.32 * k;
+      out.headX -= 0.35 * k;
+      out.armLz = mix(out.armLz, -1.1, k);
+      out.armRz = mix(out.armRz, 1.1, k);
+      return;
+    }
+    // KO: fall on the back, lie there, then get up over half a second.
+    const down = smooth((now - act.start) / 0.35);
+    const up = smooth((now - act.until) / 0.5);
+    if (up >= 1) {
+      this.action = null;
+      return;
+    }
+    const k = down * (1 - up);
+    out.rx = mix(out.rx, -1.5, k);
+    out.ry = mix(out.ry, 0, k);
+    out.ground = Math.max(out.ground, k);
+    out.armLz = mix(out.armLz, -1.4, k);
+    out.armRz = mix(out.armRz, 1.4, k);
+    out.armLx = mix(out.armLx, 0, k);
+    out.armRx = mix(out.armRx, 0, k);
+    out.legLz = mix(out.legLz, -0.3, k);
+    out.legRz = mix(out.legRz, 0.3, k);
+    out.headZ = mix(out.headZ, Math.sin(now * 3) * 0.3, k);
+  }
+
+  setLook(look: AvatarLook): void {
+    const base = new THREE.Color(AVATAR_COLORS[look.color] ?? AVATAR_COLORS[0]);
+    this.bodyMat.color.copy(base);
+    this.darkMat.color.copy(base).multiplyScalar(0.62);
+    this.lightMat.color.copy(base).lerp(new THREE.Color('#fff8f0'), 0.65);
+    const ui = readableColor(`#${base.getHexString()}`);
+    this.nameEl.style.setProperty('--tag', ui);
+    if (this.ring) (this.ring.material as THREE.MeshBasicMaterial).color.set(ui);
+    this.setAccessories(look, base);
+  }
+
+  private setAccessories(look: AvatarLook, base: THREE.Color): void {
+    for (const slot of [this.hatSlot, this.bodySlot, this.floatSlot]) {
+      for (const c of [...slot.children]) {
+        disposeObject(c);
+        slot.remove(c);
+      }
+    }
+    this.accessoryUpdates = [];
+    const palette = {
+      base,
+      accent: new THREE.Color().setHSL((base.getHSL({ h: 0, s: 0, l: 0 }).h + 0.5) % 1, 0.7, 0.55),
+    };
+    const mount = (slot: THREE.Group, acc: Accessory | null) => {
+      if (!acc) return;
+      acc.object.traverse((o) => {
+        if (o.parent && o.parent.userData.noGround) o.userData.noGround = true;
+        o.castShadow = !o.userData.noGround && (o as THREE.Mesh).isMesh;
+      });
+      slot.add(acc.object);
+      if (acc.update) this.accessoryUpdates.push(acc.update);
+    };
+    mount(this.hatSlot, buildHat(look.hat, palette));
+    mount(this.hatSlot, buildFace(look.face, palette));
+    mount(this.bodySlot, buildNeck(look.neck, palette));
+    mount(this.bodySlot, buildBack(look.back, palette));
+    if (look.back === 'balloon') mount(this.floatSlot, buildBalloon(palette));
+  }
+
+  say(text: string): void {
+    this.bubbleEl.textContent = text;
+    this.bubbleEl.classList.remove('show');
+    void this.bubbleEl.offsetWidth; // restart pop animation
+    this.bubbleEl.classList.add('show');
+    if (this.bubbleTimer) clearTimeout(this.bubbleTimer);
+    this.bubbleTimer = setTimeout(() => this.bubbleEl.classList.remove('show'), 6000);
+  }
+
+  /** Start (or stop with null) an emote; `elapsed` lets late joiners land mid-move. */
+  setEmote(id: EmoteId | null, elapsed = 0): void {
+    if (id) {
+      const def = ALL_EMOTES.find((e) => e.id === id);
+      if (!def || (!def.loop && elapsed >= def.duration)) return;
+      this.fadingEmote = id;
+    }
+    this.emoteId = id;
+    this.emoteStart = performance.now() / 1000 - Math.max(0, elapsed);
+  }
+
+  get emote(): EmoteId | null {
+    return this.emoteId;
+  }
+
+  /** speed: world units / second this frame; used to blend walk animation. */
+  animate(dt: number, t: number, velX: number, velZ: number): void {
+    const speed = Math.hypot(velX, velZ);
+    const targetWalk = Math.min(1, speed / 3);
+    this.walk += (targetWalk - this.walk) * (1 - Math.exp(-dt * 10));
+    const nowT = performance.now() / 1000;
+    if (this.turn && nowT > this.turn.until) this.turn = null;
+    if (speed > 0.15) {
+      const targetFacing = Math.atan2(velX, velZ);
+      let d = targetFacing - this.facing;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.facing += d * (1 - Math.exp(-dt * 12));
+    } else if (this.turn) {
+      let d = this.turn.yaw - this.facing;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.facing += d * (1 - Math.exp(-dt * 10));
+    } else if (this.faceHint !== null) {
+      let d = this.faceHint - this.facing;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.facing += d * (1 - Math.exp(-dt * 8));
+    }
+    this.walkPhase += dt * (6 + speed * 2.2);
+    const w = this.walk;
+    const s = Math.sin(this.walkPhase);
+    const idle = Math.sin(t * 2.1 + this.idleSeed);
+
+    // Base pose: walk cycle blended with idle breathing.
+    const b = neutral(this.base);
+    b.y = Math.abs(s) * 0.09 * w + idle * 0.012 * (1 - w);
+    b.rz = s * 0.05 * w;
+    b.legLx = s * 0.7 * w;
+    b.legRx = -s * 0.7 * w;
+    b.armLx = -s * 0.8 * w;
+    b.armRx = s * 0.8 * w;
+    b.armLz = -0.35 - idle * 0.04 * (1 - w);
+    b.armRz = 0.35 + idle * 0.04 * (1 - w);
+    b.headZ = idle * 0.04 * (1 - w);
+    b.headX = -0.05 + Math.abs(s) * 0.05 * w;
+    b.sy = 1 / (1 + idle * 0.012 * (1 - w));
+
+    // Emote layer: one-shots end on their own; walking always wins.
+    const et = performance.now() / 1000 - this.emoteStart;
+    if (this.emoteId) {
+      const def = ALL_EMOTES.find((e) => e.id === this.emoteId)!;
+      if (!def.loop && et >= def.duration - 0.15) this.emoteId = null;
+    }
+    const target = this.emoteId && w < 0.35 ? 1 : 0;
+    this.emoteW += (target - this.emoteW) * (1 - Math.exp(-dt * 12));
+    if (this.emoteW < 0.002 && !this.emoteId) this.fadingEmote = null;
+
+    const out = b;
+    if (this.fadingEmote && this.emoteW > 0.002) {
+      const e = neutral(this.emo);
+      emotePose(this.fadingEmote, et, e);
+      // Keep long spins/flips from unwinding during blends.
+      e.ry = Math.atan2(Math.sin(e.ry), Math.cos(e.ry));
+      e.rx = Math.atan2(Math.sin(e.rx), Math.cos(e.rx));
+      const k = this.emoteW;
+      for (const key of POSE_KEYS) out[key] = b[key] + (e[key] - b[key]) * k;
+    }
+    const nowS = performance.now() / 1000;
+    // Holding a drink: forearm up in front, like you're about to sip.
+    if (this.drinkId && (!this.emoteId || this.emoteId === 'sit')) {
+      const k = 1 - this.walk * 0.35;
+      out.armRx = out.armRx + (-0.85 - out.armRx) * k;
+      out.armRz = out.armRz + (0.12 - out.armRz) * k;
+    }
+    this.applyAction(out, nowS);
+
+    // Height changes (stage, sofa) hop instead of popping.
+    if (Math.abs(this.position.y - this.hopTo) > 0.01) {
+      this.hopFrom = this.elev;
+      this.hopTo = this.position.y;
+      this.hopT = 0;
+    }
+    if (this.hopT < 1) {
+      this.hopT = Math.min(1, this.hopT + dt / 0.42);
+      const k = this.hopT * this.hopT * (3 - 2 * this.hopT);
+      const arc = 0.3 + Math.abs(this.hopTo - this.hopFrom) * 0.45;
+      this.elev = this.hopFrom + (this.hopTo - this.hopFrom) * k + Math.sin(Math.PI * this.hopT) * arc;
+    } else this.elev = this.hopTo;
+    this.root.position.set(this.position.x, this.elev, this.position.z);
+    this.applyPose(out);
+
+    if (this.ring) this.ring.scale.setScalar(1 + Math.sin(t * 3) * 0.04);
+    // Dizzy stars orbit the head while knocked out (and briefly after any hit).
+    const dizzy = this.knockedOut || nowS - this.lastHitAt < 1.1;
+    this.stars.visible = dizzy;
+    if (dizzy) {
+      this.headPivot.getWorldPosition(HEAD);
+      this.root.worldToLocal(HEAD);
+      this.stars.children.forEach((s, i) => {
+        const a = nowS * 4 + (i / 3) * Math.PI * 2;
+        s.position.set(HEAD.x + Math.cos(a) * 0.5, HEAD.y + 0.55 + Math.sin(a * 2) * 0.06, HEAD.z + Math.sin(a) * 0.5);
+      });
+    }
+    for (const u of this.accessoryUpdates) u(t, this.walk);
+  }
+
+  private applyPose(p: Pose): void {
+    this.rig.rotation.set(p.rx, this.facing + p.ry, p.rz);
+    // Rotations pivot at the feet. For floor moves (big tilt) keep the torso centred over the
+    // avatar's spot instead, so a windmill spins in place rather than sweeping like a propeller.
+    const tilt = Math.min(1, Math.max(0, (Math.abs(p.rz) + Math.abs(p.rx) - 0.4) / 0.6));
+    if (tilt > 0) {
+      TORSO.set(0, 0.8, 0).applyEuler(this.rig.rotation);
+      this.rig.position.set(-TORSO.x * tilt, p.y, -TORSO.z * tilt);
+    } else this.rig.position.set(0, p.y, 0);
+    const breathe = 1 / p.sy;
+    this.rig.scale.set(Math.sqrt(breathe), p.sy, Math.sqrt(breathe));
+    this.legL.rotation.set(p.legLx, 0, p.legLz);
+    this.legR.rotation.set(p.legRx, 0, p.legRz);
+    this.armL.rotation.set(p.armLx, 0, p.armLz);
+    this.armR.rotation.set(p.armRx, 0, p.armRz);
+    // keep the cup upright whatever the arm does
+    this.handProp.rotation.set(-p.armRx - p.rx, 0, -p.armRz);
+    this.headPivot.rotation.set(p.headX, p.headY, p.headZ);
+    if (p.ground > 0.001) {
+      // Floor moves: put whatever is lowest (head, hand, hip) right on the floor.
+      this.root.updateMatrixWorld(true);
+      BOX.makeEmpty();
+      this.rig.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || m.userData.noGround) return; // halos, flames...
+        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+        BOX.union(PART.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld));
+      });
+      const lowest = BOX.min.y - this.root.matrixWorld.elements[13];
+      this.rig.position.y -= lowest * p.ground;
+    }
+  }
+
+  dispose(): void {
+    if (this.bubbleTimer) clearTimeout(this.bubbleTimer);
+    this.label.remove();
+    this.root.removeFromParent();
+    for (const slot of [this.hatSlot, this.bodySlot, this.floatSlot]) slot.children.forEach(disposeObject);
+    this.bodyMat.dispose();
+    this.darkMat.dispose();
+    this.lightMat.dispose();
+  }
+}

@@ -1,0 +1,240 @@
+import * as THREE from 'three';
+import { FIGHT, onRing, onStage, RING, STAGE, type Cheers, type DrinkId, type EmoteState, type Hit, type Member } from '../../shared/protocol';
+import { Avatar } from './Avatar';
+
+/** A place to sit: feet height (cushion top) and the direction a seated avatar faces. */
+export type Seat = { x: number; z: number; y: number; facing: number };
+
+type Remote = {
+  avatar: Avatar;
+  target: THREE.Vector3;
+  prev: THREE.Vector3;
+};
+
+/** Owns every avatar in the scene; remote ones glide toward their last server position. */
+export class AvatarManager {
+  readonly group = new THREE.Group();
+  local: Avatar | null = null;
+  private readonly remotes = new Map<string, Remote>();
+  private hostId: string | null = null;
+  private selfId: string | null = null;
+  private readonly localPrev = new THREE.Vector3();
+  private localVel = new THREE.Vector3();
+  /** Server clock, so emotes started before we joined resume at the right moment. */
+  serverNow: () => number = Date.now;
+  seats: Seat[] = [];
+  private readonly hp = new Map<string, number>();
+  private djId: string | null = null;
+
+  /** Our avatar or a remote one. */
+  byId(memberId: string | null | undefined): Avatar | null {
+    if (!memberId) return null;
+    if (memberId === this.selfId) return this.local;
+    return this.remotes.get(memberId)?.avatar ?? null;
+  }
+
+  /** Every avatar except ours, with its member id (for voice panning). */
+  *others(): IterableIterator<[string, Avatar]> {
+    for (const [id, r] of this.remotes) yield [id, r.avatar];
+  }
+
+  punch(memberId: string): void {
+    if (memberId === this.selfId) return; // played locally already
+    this.remotes.get(memberId)?.avatar.playPunch();
+  }
+
+  hit(h: Hit): void {
+    this.hp.set(h.victimId, h.hp);
+    this.byId(h.victimId)?.playHit(h.ko ? FIGHT.koMs / 1000 : 0);
+  }
+
+  setHp(memberId: string, hp: number): void {
+    this.hp.set(memberId, hp);
+    if (hp >= FIGHT.hpMax) this.byId(memberId)?.wakeUp();
+  }
+
+  setDrink(memberId: string, drink: DrinkId | null): void {
+    this.byId(memberId)?.setDrink(drink);
+  }
+
+  react(memberId: string, emoji: string): void {
+    this.byId(memberId)?.react(emoji);
+  }
+
+  /** "Dô!": everyone in the toast turns to the middle and raises their glass. */
+  cheers(c: Cheers): void {
+    for (const id of c.members) {
+      const a = this.byId(id);
+      if (!a) continue;
+      a.faceTowards(c.x, c.z, 1.6);
+      a.playCheers();
+    }
+  }
+
+  setMic(memberId: string, on: boolean): void {
+    this.byId(memberId)?.setBadges({ mic: on });
+  }
+
+  setDj(djId: string | null): void {
+    const prev = this.djId;
+    this.djId = djId;
+    this.byId(prev)?.setBadges({ dj: false });
+    this.byId(djId)?.setBadges({ dj: true });
+  }
+
+  nearestSeat(x: number, z: number, maxDist: number): Seat | null {
+    let best: Seat | null = null;
+    let bd = maxDist;
+    for (const s of this.seats) {
+      const d = Math.hypot(s.x - x, s.z - z);
+      if (d < bd) {
+        bd = d;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  /** Someone else is already sitting there (or heading there). */
+  seatTaken(seat: Seat): boolean {
+    for (const r of this.remotes.values()) {
+      if (Math.hypot(r.target.x - seat.x, r.target.z - seat.z) < 0.45) return true;
+    }
+    return false;
+  }
+
+  private showHp(id: string, a: Avatar): void {
+    a.setHp(onRing(a.position.x, a.position.z) ? (this.hp.get(id) ?? FIGHT.hpMax) : null, FIGHT.hpMax);
+  }
+
+  /** Feet height + facing hint from where the avatar is and what it is doing. */
+  private place(a: Avatar): void {
+    const p = a.position;
+    if (a.emote === 'sit') {
+      const seat = this.nearestSeat(p.x, p.z, 2.2);
+      if (seat) {
+        p.y = seat.y;
+        a.faceHint = seat.facing;
+        return;
+      }
+    }
+    if (onStage(p.x, p.z)) {
+      p.y = STAGE.height;
+      a.faceHint = 0; // performers turn to the crowd
+    } else if (onRing(p.x, p.z)) {
+      p.y = RING.height;
+      a.faceHint = null;
+    } else {
+      p.y = 0;
+      a.faceHint = null;
+    }
+  }
+
+  setSelf(member: Member): void {
+    this.selfId = member.id;
+    if (!this.local) {
+      this.local = new Avatar(member.name, member.look, true);
+      this.group.add(this.local.root);
+    }
+    this.local.position.set(member.x, 0, member.z);
+    this.localPrev.copy(this.local.position);
+  }
+
+  sync(members: Member[], hostId: string | null): void {
+    this.hostId = hostId;
+    const seen = new Set<string>();
+    for (const m of members) {
+      if (m.id === this.selfId) {
+        this.local?.setName(m.name);
+        this.local?.setHost(m.id === hostId);
+        this.local?.setBadges({ mic: m.mic, dj: m.id === this.djId });
+        this.local?.setDrink(m.drink);
+        this.hp.set(m.id, m.hp);
+        continue;
+      }
+      seen.add(m.id);
+      let r = this.remotes.get(m.id);
+      if (!r) {
+        const avatar = new Avatar(m.name, m.look);
+        avatar.position.set(m.x, 0, m.z);
+        r = { avatar, target: new THREE.Vector3(m.x, 0, m.z), prev: new THREE.Vector3(m.x, 0, m.z) };
+        this.remotes.set(m.id, r);
+        this.group.add(avatar.root);
+        this.applyEmote(avatar, m.emote);
+      }
+      r.avatar.setName(m.name);
+      r.avatar.setHost(m.id === hostId);
+      r.avatar.setBadges({ mic: m.mic, dj: m.id === this.djId });
+      r.avatar.setDrink(m.drink);
+      this.hp.set(m.id, m.hp);
+    }
+    for (const [id, r] of this.remotes) {
+      if (!seen.has(id)) {
+        r.avatar.dispose();
+        this.remotes.delete(id);
+      }
+    }
+    this.local?.setHost(this.selfId === this.hostId);
+  }
+
+  applyPositions(batch: { id: string; x: number; z: number }[]): void {
+    for (const p of batch) {
+      const r = this.remotes.get(p.id);
+      if (r) r.target.set(p.x, 0, p.z);
+    }
+  }
+
+  setEmote(memberId: string, emote: EmoteState): void {
+    if (memberId === this.selfId) return; // local emotes are applied optimistically
+    const r = this.remotes.get(memberId);
+    if (r) this.applyEmote(r.avatar, emote);
+  }
+
+  private applyEmote(avatar: Avatar, emote: EmoteState): void {
+    if (!emote) avatar.setEmote(null);
+    else avatar.setEmote(emote.id, Math.max(0, (this.serverNow() - emote.at) / 1000));
+  }
+
+  say(memberId: string | null, text: string): void {
+    if (!memberId) return;
+    if (memberId === this.selfId) this.local?.say(text);
+    else this.remotes.get(memberId)?.avatar.say(text);
+  }
+
+  count(): number {
+    return this.remotes.size + (this.local ? 1 : 0);
+  }
+
+  update(dt: number, t: number): void {
+    const k = 1 - Math.exp(-dt * 9);
+    for (const [id, r] of this.remotes) {
+      r.prev.copy(r.avatar.position);
+      const pos = r.avatar.position;
+      const dist = Math.hypot(pos.x - r.target.x, pos.z - r.target.z);
+      if (dist > 6) pos.set(r.target.x, 0, r.target.z); // teleport on big corrections
+      else {
+        pos.x += (r.target.x - pos.x) * k;
+        pos.z += (r.target.z - pos.z) * k;
+      }
+      this.place(r.avatar);
+      this.showHp(id, r.avatar);
+      const vx = (r.avatar.position.x - r.prev.x) / Math.max(dt, 1e-3);
+      const vz = (r.avatar.position.z - r.prev.z) / Math.max(dt, 1e-3);
+      r.avatar.animate(dt, t, vx, vz);
+    }
+    if (this.local) {
+      const p = this.local.position;
+      this.localVel.set((p.x - this.localPrev.x) / Math.max(dt, 1e-3), 0, (p.z - this.localPrev.z) / Math.max(dt, 1e-3));
+      this.localPrev.copy(p);
+      this.place(this.local);
+      if (this.selfId) this.showHp(this.selfId, this.local);
+      this.local.animate(dt, t, this.localVel.x, this.localVel.z);
+    }
+  }
+
+  dispose(): void {
+    this.local?.dispose();
+    for (const r of this.remotes.values()) r.avatar.dispose();
+    this.remotes.clear();
+  }
+}

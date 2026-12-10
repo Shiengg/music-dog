@@ -1,0 +1,16 @@
+# Render Blueprint: Dashboard → New → Blueprint → chọn repo này.
+# Một web service duy nhất (frontend + WebSocket), phòng lưu trong RAM → luôn chạy 1 instance.
+services:
+  - type: web
+    name: lounge
+    runtime: docker          # build bằng Dockerfile ở gốc repo
+    plan: free
+    region: singapore        # gần Việt Nam nhất; không đổi được sau khi tạo
+    healthCheckPath: /health # deploy mới phải trả 2xx mới được lên; fail liên tục 60s thì Render restart
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Mic qua 4G / NAT khó: thêm TURN (vd. Open Relay của Metered) trong Dashboard → Environment:
+      #   TURN_URLS        turn:host:80,turn:host:443?transport=tcp   (phân cách bằng dấu phẩy)
+      #   TURN_USERNAME    ...
+      #   TURN_CREDENTIAL  ...

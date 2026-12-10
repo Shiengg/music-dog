@@ -1,0 +1,237 @@
+import { expect, test, type Browser, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const fakeYouTube = readFileSync(fileURLToPath(new URL('./fake-youtube.js', import.meta.url)), 'utf8');
+
+type Snap = {
+  state: {
+    selfId: string;
+    hostId: string | null;
+    members: { id: string; name: string; x: number; z: number }[];
+    playback: { item: { title: string } | null; pausedAt: number | null; duration: number | null };
+    queue: unknown[];
+  } | null;
+  sync: { state: string; drift: number; blocked: boolean; expected: number };
+  render: { calls: number; triangles: number; avatars: number };
+};
+
+/** `create`: this person opens the room, as if they had pressed "Tạo phòng mới". */
+async function person(browser: Browser, room: string, name: string, create = false): Promise<Page> {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  if (create) await ctx.addInitScript((id) => sessionStorage.setItem('lounge.created', id), room);
+  await ctx.route('https://www.youtube.com/iframe_api', (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: fakeYouTube }),
+  );
+  const page = await ctx.newPage();
+  await page.goto(`/r/${room}?debug`);
+  await page.fill('#join-name', name);
+  await page.click('#join-submit');
+  await expect(page.locator('#hud')).toBeVisible();
+  return page;
+}
+
+const snap = (p: Page) => p.evaluate(() => (window as unknown as { __lounge: { snapshot(): Snap } }).__lounge.snapshot());
+
+// Every person is a software-rendered 3D page: close them all so later tests are not starved of CPU.
+test.afterEach(async ({ browser }) => {
+  await Promise.all(browser.contexts().map((ctx) => ctx.close()));
+});
+
+test('two people share a room: presence, chat bubbles, synced YouTube playback, skip and pause', async ({ browser }) => {
+  test.setTimeout(150_000); // two software-rendered contexts of the big room
+  test.setTimeout(150_000); // two software-rendered contexts of the big room
+  const room = `e2e${Date.now().toString(36)}`;
+  const a = await person(browser, room, 'An', true);
+  const b = await person(browser, room, 'Bình');
+
+  // presence + host
+  await expect(a.locator('#people-count')).toHaveText('2');
+  await expect(b.locator('#people-count')).toHaveText('2');
+  const sa = await snap(a);
+  expect(sa.state?.hostId).toBe(sa.state?.selfId);
+  expect(sa.render.avatars).toBe(2);
+  await expect(a.locator('.name-tag', { hasText: 'Bình' })).toBeVisible();
+
+  // chat: panel on both sides + bubble above the sender on the other screen
+  await a.keyboard.press('Enter');
+  await a.keyboard.type('Ê anh em, nghe bài này đi!');
+  await a.keyboard.press('Enter');
+  await expect(b.locator('#chat-list')).toContainText('Ê anh em, nghe bài này đi!');
+  await expect(b.locator('.bubble.show', { hasText: 'Ê anh em' })).toBeVisible();
+
+  // rejected link gives feedback, does not queue
+  await b.fill('#add-url', 'https://example.com/song');
+  await b.click('#add-btn');
+  await expect(b.locator('.toast.error')).toContainText('không hợp lệ');
+
+  // A queues two tracks: first starts for everyone, second waits
+  await a.fill('#add-url', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  await a.click('#add-btn');
+  await expect(a.locator('#np-title')).toContainText('Never Gonna Give You Up');
+  await expect(b.locator('#np-title')).toContainText('Never Gonna Give You Up');
+  await a.fill('#add-url', 'https://youtu.be/9bZkp7q19f0');
+  await a.click('#add-btn');
+  await expect(b.locator('#queue-count')).toHaveText('1');
+
+  // both players end up playing, aligned to the shared clock, and the duration reaches the server
+  await expect.poll(async () => (await snap(a)).sync.state, { timeout: 15_000 }).toBe('playing');
+  await expect.poll(async () => (await snap(b)).sync.state, { timeout: 15_000 }).toBe('playing');
+  // Each player converges onto the shared server clock (drift is measured against it on each page,
+  // so two pages sampled a few ms apart are still comparable).
+  await expect.poll(async () => Math.abs((await snap(a)).sync.drift), { timeout: 10_000 }).toBeLessThan(0.3);
+  await expect.poll(async () => Math.abs((await snap(b)).sync.drift), { timeout: 10_000 }).toBeLessThan(0.3);
+  expect((await snap(a)).state?.playback.duration).toBe(40);
+
+  // a late joiner lands mid-song at the same position
+  const c = await person(browser, room, 'Chi');
+  await expect.poll(async () => (await snap(c)).sync.state, { timeout: 15_000 }).toBe('playing');
+  await expect.poll(async () => Math.abs((await snap(c)).sync.drift), { timeout: 10_000 }).toBeLessThan(0.3);
+  expect((await snap(c)).sync.expected).toBeGreaterThan(3);
+  await c.close();
+  await expect(a.locator('#people-count')).toHaveText('2');
+
+  // vote skip: B alone is not enough (needs 2 of 2), A's vote completes it... A added the track so A skips instantly.
+  await b.click('#skip-btn');
+  await expect(b.locator('#skip-count')).toHaveText('1/2');
+  await expect(a.locator('#np-title')).toContainText('Never Gonna Give You Up');
+  await a.click('#skip-btn');
+  await expect(a.locator('#np-title')).toContainText('GANGNAM', { ignoreCase: true });
+  await expect(b.locator('#np-title')).toContainText('GANGNAM', { ignoreCase: true });
+  await expect(b.locator('#skip-count')).toHaveText('0/2');
+
+  // host pause reaches the guest
+  await expect.poll(async () => (await snap(b)).sync.state, { timeout: 15_000 }).toBe('playing');
+  await a.click('#host-toggle');
+  await expect.poll(async () => (await snap(b)).sync.state, { timeout: 5_000 }).toBe('paused');
+  await expect(b.locator('#host-toggle')).toBeHidden(); // guest has no host controls
+  await a.click('#host-toggle');
+  await expect.poll(async () => (await snap(b)).sync.state, { timeout: 8_000 }).toBe('playing');
+
+  // walking: A clicks the floor; B's copy of A's avatar follows
+  type W = { __lounge: { game: { avatars: { local: { position: { x: number; z: number } }; remotes: Map<string, { avatar: { position: { x: number; z: number } } }> } } } };
+  const remotePos = (p: Page) =>
+    p.evaluate(() => {
+      const [r] = [...(window as unknown as W).__lounge.game.avatars.remotes.values()];
+      return { x: r.avatar.position.x, z: r.avatar.position.z };
+    });
+  const before = await remotePos(b);
+  await a.mouse.click(900, 560);
+  await a.waitForTimeout(3000);
+  const local = await a.evaluate(() => {
+    const p = (window as unknown as W).__lounge.game.avatars.local.position;
+    return { x: p.x, z: p.z };
+  });
+  const after = await remotePos(b);
+  expect(Math.hypot(after.x - before.x, after.z - before.z)).toBeGreaterThan(0.5);
+  expect(Math.hypot(after.x - local.x, after.z - local.z)).toBeLessThan(0.2);
+});
+
+test('an unknown YouTube video is rejected before it reaches the queue', async ({ browser }) => {
+  const room = `e2f${Date.now().toString(36)}`;
+  const a = await person(browser, room, 'An', true);
+  // 'aaaaaaaaaaa' is rejected by oEmbed on the server before it ever reaches players.
+  await a.fill('#add-url', 'https://youtu.be/aaaaaaaaaaa');
+  await a.click('#add-btn');
+  await expect(a.locator('.toast.error')).toContainText('Không tìm thấy video');
+  await expect(a.locator('#np-title')).toHaveText('Chưa phát bài nào');
+});
+
+test('F7 emotes play for everyone, survive a late join, and stop when walking', async ({ browser }) => {
+  // Three software-rendered (headless, no GPU) contexts of the big room: give it room to breathe.
+  test.setTimeout(150_000);
+  const room = `e2g${Date.now().toString(36)}`;
+  const a = await person(browser, room, 'An', true);
+  const b = await person(browser, room, 'Bình');
+  type G = { __lounge: { game: { avatars: { local: { emote: string | null }; remotes: Map<string, { avatar: { emote: string | null } }> } } } };
+  const remoteEmotes = (p: Page) =>
+    p.evaluate(() => [...(window as unknown as G).__lounge.game.avatars.remotes.values()].map((r) => r.avatar.emote));
+
+  await a.keyboard.press('F7');
+  await expect(a.locator('#emote-wheel')).toBeVisible();
+  await expect(a.locator('.wheel-item')).toHaveCount(8);
+  await a.keyboard.press('Escape');
+  await expect(a.locator('#emote-wheel')).toBeHidden();
+
+  // F7 then 2 picks the hip-hop spin.
+  await a.keyboard.press('F7');
+  await a.keyboard.press('Digit2');
+  await expect(a.locator('#emote-wheel')).toBeHidden();
+  await expect.poll(() => remoteEmotes(b)).toEqual(['hiphop']);
+
+  // Clicking a wheel item works too (Breakdance).
+  await b.click('#emote-open');
+  await b.click('.wheel-item[data-emote="breakdance"]');
+  await expect.poll(() => remoteEmotes(a)).toEqual(['breakdance']);
+
+  const c = await person(browser, room, 'Chi');
+  await expect.poll(async () => (await remoteEmotes(c)).sort()).toEqual(['breakdance', 'hiphop']);
+
+  // Walking cancels the emote for everyone.
+  await a.mouse.click(900, 560);
+  await expect.poll(() => a.evaluate(() => (window as unknown as G).__lounge.game.avatars.local.emote)).toBeNull();
+  await expect.poll(async () => (await remoteEmotes(c)).sort()).toEqual(['breakdance', null]);
+});
+
+test('third-person camera: dragging orbits without walking, clicking walks, camera stays inside the room', async ({ browser }) => {
+  const room = `e2h${Date.now().toString(36)}`;
+  const a = await person(browser, room, 'An', true);
+  type C = { __lounge: { game: { camera: { position: { x: number; y: number; z: number } }; avatars: { local: { position: { x: number; z: number } } } } } };
+  const state = () =>
+    a.evaluate(() => {
+      const g = (window as unknown as C).__lounge.game;
+      return { cam: { ...g.camera.position }, me: { x: g.avatars.local.position.x, z: g.avatars.local.position.z } };
+    });
+  await a.waitForTimeout(800);
+  const s0 = await state();
+  // Starts behind the avatar, looking at the stage (camera has larger z than the avatar).
+  expect(s0.cam.z).toBeGreaterThan(s0.me.z + 2);
+
+  await a.mouse.move(720, 420);
+  await a.mouse.down();
+  await a.mouse.move(420, 420, { steps: 10 });
+  await a.mouse.up();
+  await a.waitForTimeout(400);
+  const s1 = await state();
+  expect(Math.hypot(s1.cam.x - s0.cam.x, s1.cam.z - s0.cam.z)).toBeGreaterThan(1);
+  expect(Math.hypot(s1.me.x - s0.me.x, s1.me.z - s0.me.z)).toBeLessThan(0.01);
+
+  await a.mouse.click(720, 600);
+  await expect.poll(async () => {
+    const s = await state();
+    return Math.hypot(s.me.x - s1.me.x, s.me.z - s1.me.z);
+  }).toBeGreaterThan(0.3);
+
+  // Walk into the front-right corner: the camera must not leave the room.
+  await a.evaluate(() => (window as unknown as C).__lounge.game.avatars.local.position.x = 30.5);
+  await a.evaluate(() => ((window as unknown as C).__lounge.game.avatars.local.position.z = 24.5));
+  await a.waitForTimeout(1200);
+  const s2 = await state();
+  // Room interior: x ±32, z −24…26, ceiling 24.
+  expect(Math.abs(s2.cam.x)).toBeLessThan(32);
+  expect(s2.cam.z).toBeLessThan(26);
+  expect(s2.cam.y).toBeLessThan(24);
+});
+
+test('an old link to a room that is gone shows "closed" and leads back home to create one', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await ctx.newPage();
+  await page.goto(`/r/gone${Date.now().toString(36)}`);
+  await expect(page.locator('#closed')).toBeVisible();
+  await expect(page.locator('#join')).toBeHidden();
+  await page.click('#closed-home');
+  await expect(page.locator('#landing')).toBeVisible();
+
+  // "Tạo phòng mới" still opens a fresh room, and a friend can follow the link while it is open.
+  await page.click('#create-room');
+  await page.fill('#join-name', 'An');
+  await page.click('#join-submit');
+  await expect(page.locator('#hud')).toBeVisible();
+  const friend = await (await browser.newContext()).newPage();
+  await friend.goto(page.url());
+  await friend.fill('#join-name', 'Bình');
+  await friend.click('#join-submit');
+  await expect(friend.locator('#hud')).toBeVisible();
+  await expect(page.locator('#people-count')).toHaveText('2');
+  await ctx.close();
+});

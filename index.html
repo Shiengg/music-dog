@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#140d1d" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%23ff4fa3'/><path d='M13 9v11.5a3.5 3.5 0 1 1-2-3.2V9h9v4h-7z' fill='white'/></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <title>Lounge — nghe nhạc chung</title>
+  </head>
+  <body>
+    <main id="app">
+      <div id="stage-host"></div>
+      <div id="sc-host" aria-hidden="true"></div>
+
+      <!-- Landing -->
+      <section id="landing" class="overlay" hidden>
+        <div class="card landing-card">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M9 4v11.2A3.5 3.5 0 1 0 11 18V8h7V4z" /></svg>
+            </span>
+            <h1>Lounge</h1>
+          </div>
+          <p class="lead">Phòng nghe nhạc chung cho anh em. Mở link là vào, ai dán bài thì cả phòng cùng nghe.</p>
+          <button id="create-room" class="btn btn-primary btn-lg" type="button">Tạo phòng mới</button>
+          <form id="join-code-form" class="row">
+            <input id="join-code" type="text" placeholder="Hoặc nhập mã phòng" autocomplete="off" maxlength="64" aria-label="Mã phòng" />
+            <button class="btn" type="submit">Vào</button>
+          </form>
+          <ul class="sources">
+            <li><span class="dot dot-yt"></span>YouTube</li>
+            <li><span class="dot dot-sc"></span>SoundCloud</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Join gate: name + avatar -->
+      <section id="join" class="overlay" hidden>
+        <form id="join-form" class="card join-card">
+          <div class="join-preview">
+            <canvas id="avatar-preview" width="240" height="280" aria-label="Xem trước nhân vật"></canvas>
+          </div>
+          <div class="join-fields">
+            <p class="eyebrow">Phòng <strong id="join-room-code"></strong></p>
+            <h2>Chọn nhân vật</h2>
+            <label class="field">
+              <span>Tên của bạn</span>
+              <input id="join-name" type="text" maxlength="20" placeholder="VD: Tân" autocomplete="nickname" required />
+            </label>
+            <div class="field">
+              <span>Màu</span>
+              <div id="color-picker" class="swatches" role="radiogroup" aria-label="Màu nhân vật"></div>
+            </div>
+            <div class="field">
+              <div class="field-head">
+                <span>Phụ kiện</span>
+                <button id="look-random" class="btn btn-small" type="button">🎲 Ngẫu nhiên</button>
+              </div>
+              <div class="acc-row">
+                <span class="acc-label">Mũ</span>
+                <div id="hat-picker" class="chips scroll-row" role="radiogroup" aria-label="Mũ"></div>
+              </div>
+              <div class="acc-row">
+                <span class="acc-label">Mặt</span>
+                <div id="face-picker" class="chips scroll-row" role="radiogroup" aria-label="Kính và mặt"></div>
+              </div>
+              <div class="acc-row">
+                <span class="acc-label">Cổ</span>
+                <div id="neck-picker" class="chips scroll-row" role="radiogroup" aria-label="Cổ"></div>
+              </div>
+              <div class="acc-row">
+                <span class="acc-label">Lưng</span>
+                <div id="back-picker" class="chips scroll-row" role="radiogroup" aria-label="Lưng"></div>
+              </div>
+            </div>
+            <label id="join-pass-field" class="field" hidden>
+              <span>🔒 Mật khẩu phòng</span>
+              <input id="join-pass" type="password" maxlength="32" autocomplete="off" placeholder="Hỏi chủ phòng nhé" />
+            </label>
+            <button id="join-submit" class="btn btn-primary btn-lg" type="submit">Vào phòng</button>
+            <p id="join-error" class="error" role="alert"></p>
+          </div>
+        </form>
+      </section>
+
+      <!-- In-room HUD -->
+      <div id="hud" hidden>
+        <header class="room-chip">
+          <a class="chip-brand" href="/" title="Về trang chủ" aria-label="Về trang chủ">
+            <svg viewBox="0 0 24 24"><path d="M9 4v11.2A3.5 3.5 0 1 0 11 18V8h7V4z" /></svg>
+          </a>
+          <div class="chip-text">
+            <span class="chip-label">Phòng</span>
+            <strong id="room-code"></strong><span id="room-lock" class="room-lock" hidden></span>
+          </div>
+          <div id="people-btn" class="chip-people" title="Người trong phòng · vote kick" role="button" tabindex="0">
+            <svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-3.3 0-8 1.7-8 5v1h16v-1c0-3.3-4.7-5-8-5z" /></svg>
+            <span id="people-count">1</span>
+          </div>
+          <button id="emote-open" class="btn btn-small emote-open" type="button" title="Động tác (F7)">
+            <span aria-hidden="true">💃</span><span>Động tác</span><kbd>F7</kbd>
+          </button>
+          <button id="mic-btn" class="btn btn-small mic-btn" type="button" title="Bật/tắt mic (M)" aria-pressed="false">
+            <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z" /></svg>
+            <span id="mic-label">Mic</span><kbd>M</kbd>
+          </button>
+          <button id="copy-link" class="btn btn-small" type="button">
+            <svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1m2 5a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></svg>
+            <span>Mời</span>
+          </button>
+        </header>
+
+        <!-- Right column (desktop): queue, then the player card, then the DJ deck. Phones lay these out on their own. -->
+        <div class="side-col">
+          <aside id="queue-panel" class="panel">
+            <div class="panel-head">
+              <h3>Hàng đợi <span id="queue-count" class="count">0</span></h3>
+              <button class="icon-btn panel-collapse" data-collapse="queue-panel" type="button" aria-label="Thu gọn hàng đợi" title="Thu gọn / mở"><svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z" /></svg></button>
+              <button class="icon-btn panel-close" data-close="queue-panel" type="button" aria-label="Đóng">✕</button>
+            </div>
+            <div class="automix" role="group" aria-label="AutoMix">
+              <span class="automix-label" title="Chuyển bài mượt: bài sau vào dần trong lúc bài trước nhỏ dần">🔀 AutoMix</span>
+              <div id="mix-options" class="seg">
+                <button type="button" data-mix="0">Tắt</button>
+                <button type="button" data-mix="5">5s</button>
+                <button type="button" data-mix="10">10s</button>
+                <button type="button" data-mix="15">15s</button>
+              </div>
+            </div>
+            <form id="add-form" class="add-form">
+              <input id="add-url" type="text" enterkeyhint="search" placeholder="Tìm tên bài hoặc dán link" autocomplete="off" aria-label="Tìm bài hoặc dán link YouTube / SoundCloud" maxlength="500" />
+              <button id="add-btn" class="btn btn-primary" type="submit">Tìm</button>
+            </form>
+            <div class="search-head">
+              <span id="search-title"></span>
+              <button id="search-close" class="icon-btn" type="button" aria-label="Đóng kết quả tìm kiếm" title="Đóng, về hàng đợi">✕</button>
+            </div>
+            <ol id="search-list" class="queue-list search-list" aria-label="Kết quả tìm kiếm"></ol>
+            <ol id="queue-list" class="queue-list"></ol>
+            <p id="queue-empty" class="empty">Hàng đợi trống. Bài bạn thêm sẽ phát ngay nếu phòng đang im.</p>
+          </aside>
+          <section id="now-playing" class="now-playing">
+            <div id="np-thumb" class="np-thumb" aria-hidden="true"></div>
+            <div class="np-meta">
+              <div class="np-title-row">
+                <span id="np-source" class="source-badge"></span>
+                <strong id="np-title">Chưa phát bài nào</strong>
+              </div>
+              <span id="np-sub" class="np-sub">Tìm bài hoặc dán link vào hàng đợi để bắt đầu</span>
+              <div class="np-progress">
+                <span id="np-pos" class="time">0:00</span>
+                <div id="np-bar" class="bar" role="slider" aria-label="Tiến độ" aria-valuemin="0" aria-valuemax="100">
+                  <div id="np-fill" class="fill"></div>
+                </div>
+                <span id="np-dur" class="time">0:00</span>
+              </div>
+            </div>
+            <div class="np-actions">
+              <button id="host-toggle" class="icon-btn host-only" type="button" aria-label="Tạm dừng">
+                <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zm6 0h4v14h-4z" /></svg>
+                <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
+              </button>
+              <button id="mix-btn" class="icon-btn mix-btn host-only" type="button" title="Mix sang bài tiếp theo ngay (AutoMix)" aria-label="Mix sang bài tiếp theo">
+                <svg viewBox="0 0 24 24"><path d="M17 3l4 4-4 4V8h-2.6l-2.2 2.9-1.3-1.7L13.4 6H17zM3 6h5.6l7.8 10H17v-3l4 4-4 4v-3h-2.6L6.6 8H3zm0 10h3.6l2.2-2.9 1.3 1.7L8.6 18H3z" /></svg>
+              </button>
+              <button id="skip-btn" class="btn skip-btn" type="button">
+                <svg viewBox="0 0 24 24"><path d="M5 5v14l9-7zm10 0h3v14h-3z" /></svg>
+                <span id="skip-label">Bỏ qua</span>
+                <span id="skip-count" class="count">0/1</span>
+              </button>
+              <div class="volume">
+                <button id="mute-btn" class="icon-btn" type="button" aria-label="Tắt tiếng">
+                  <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z" /></svg>
+                </button>
+                <input id="volume" type="range" min="0" max="100" value="80" aria-label="Âm lượng" />
+              </div>
+              <button id="pip-btn" class="icon-btn pip-btn" type="button" title="Cửa sổ nổi (luôn nằm trên cùng)" aria-label="Mở cửa sổ nổi" hidden>
+                <svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zm2 2v10h14V7zm6 4h7v5h-7z" /></svg>
+              </button>
+            </div>
+          </section>
+          <section id="dj-panel" class="dj-panel" hidden aria-label="Bàn DJ">
+            <div class="dj-title"><span>🎧 Bàn DJ</span><small>cả phòng thấy &amp; nghe</small></div>
+            <div class="dj-grid">
+              <button type="button" data-dj="skip">⏭<span>Chuyển bài</span></button>
+              <button type="button" data-dj="pause">⏯<span>Dừng / phát</span></button>
+              <button type="button" data-fx="airhorn">📯<span>Còi hơi</span></button>
+              <button type="button" data-fx="strobe">⚡<span>Nháy đèn</span></button>
+              <button type="button" data-fx="confetti">🎉<span>Pháo giấy</span></button>
+              <button type="button" data-fx="smoke">🌫️<span>Khói</span></button>
+              <button type="button" data-fx="colors">🌈<span>Đổi màu</span></button>
+              <button type="button" data-dj="mix">🔀<span>Mix ngay</span></button>
+            </div>
+          </section>
+        </div>
+
+        <aside id="chat-panel" class="panel">
+          <div class="panel-head">
+            <h3>Chat <span id="chat-unread" class="count unread" hidden>0</span></h3>
+            <button class="icon-btn panel-collapse" data-collapse="chat-panel" type="button" aria-label="Thu gọn chat" title="Thu gọn / mở"><svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z" /></svg></button>
+            <button class="icon-btn panel-close" data-close="chat-panel" type="button" aria-label="Đóng">✕</button>
+          </div>
+          <ol id="chat-list" class="chat-list" aria-live="polite"></ol>
+          <form id="chat-form" class="chat-form">
+            <input id="chat-input" type="text" maxlength="200" placeholder="Nhấn Enter để chat…" autocomplete="off" aria-label="Tin nhắn" />
+            <button class="icon-btn send" type="submit" aria-label="Gửi">
+              <svg viewBox="0 0 24 24"><path d="M3 20l18-8L3 4v6l12 2-12 2z" /></svg>
+            </button>
+          </form>
+        </aside>
+
+
+        <nav class="mobile-tabs">
+          <button class="btn" data-open="chat-panel" type="button">Chat</button>
+          <button class="btn" data-open="queue-panel" type="button">Hàng đợi</button>
+          <button id="emote-open-mobile" class="btn" type="button">💃 Nhảy</button>
+        </nav>
+
+        <div id="emote-wheel" class="emote-wheel" hidden role="dialog" aria-label="Chọn động tác">
+          <div class="wheel">
+            <div id="wheel-items"></div>
+            <div class="wheel-center">
+              <strong id="wheel-label">Chọn động tác</strong>
+              <span class="wheel-hint">Phím 1–8 · Esc để đóng</span>
+              <button id="emote-stop" class="btn btn-small" type="button">Dừng <kbd>0</kbd></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="world-actions">
+          <button id="interact" class="interact" type="button" hidden>
+            <kbd>E</kbd><span id="interact-label"></span>
+          </button>
+          <button id="cheers-btn" class="interact cheers" type="button" hidden>
+            <kbd>C</kbd><span>Dô! 🍻</span>
+          </button>
+          <button id="punch-btn" class="interact punch" type="button" hidden>
+            <kbd>F</kbd><span>Đấm 👊</span>
+          </button>
+        </div>
+
+
+        <div id="react-bar" class="react-bar" role="toolbar" aria-label="Thả cảm xúc">
+          <button type="button" data-react="🔥">🔥</button>
+          <button type="button" data-react="❤️">❤️</button>
+          <button type="button" data-react="😂">😂</button>
+          <button type="button" data-react="👏">👏</button>
+          <button type="button" data-react="😮">😮</button>
+          <button type="button" data-react="🎉">🎉</button>
+        </div>
+        <div id="react-storm" class="react-storm" aria-hidden="true"></div>
+
+        <section id="drink-menu" class="drink-menu" hidden aria-label="Quầy bar">
+          <div class="dm-head">
+            <strong>🍹 Quầy bar</strong>
+            <button id="drink-close" class="icon-btn" type="button" aria-label="Đóng">✕</button>
+          </div>
+          <div class="dm-grid">
+            <button type="button" data-drink="beer"><span>🍺</span>Bia<kbd>1</kbd></button>
+            <button type="button" data-drink="milktea"><span>🧋</span>Trà sữa<kbd>2</kbd></button>
+            <button type="button" data-drink="coffee"><span>☕</span>Cà phê muối<kbd>3</kbd></button>
+            <button type="button" data-drink="soda"><span>🥤</span>Nước ngọt<kbd>4</kbd></button>
+          </div>
+          <button id="drink-drop" class="btn btn-small dm-drop" type="button" hidden>Bỏ ly xuống</button>
+          <p class="dm-hint">Cầm ly đứng gần nhau rồi bấm <kbd>C</kbd> để "1, 2, 3, dô!"</p>
+        </section>
+
+        <div id="access-requests" class="access-requests" aria-live="polite"></div>
+
+        <section id="people-panel" class="people-panel" hidden aria-label="Người trong phòng">
+          <div class="pp-head">
+            <strong>Trong phòng</strong>
+            <button id="people-close" class="icon-btn" type="button" aria-label="Đóng">✕</button>
+          </div>
+          <ul id="people-list"></ul>
+          <p class="pp-hint">Vote kick cần hơn một nửa số người còn lại đồng ý trong 30 giây.</p>
+          <div class="pp-access">
+            <strong>Ai được vào phòng</strong>
+            <div id="access-options" class="seg">
+              <button type="button" data-access="open">🔓 Mở</button>
+              <button type="button" data-access="password">🔒 Mật khẩu</button>
+              <button type="button" data-access="approve">🚪 Duyệt</button>
+            </div>
+            <form id="access-pass-form" class="access-pass" hidden>
+              <input id="access-pass" type="text" maxlength="32" placeholder="Đặt mật khẩu" autocomplete="off" aria-label="Mật khẩu phòng" />
+              <button class="btn btn-small btn-primary" type="submit">Khoá</button>
+            </form>
+            <p id="access-note" class="pp-hint"></p>
+          </div>
+        </section>
+
+        <div id="kick-banner" class="kick-banner" hidden role="status">
+          <span id="kick-text"></span>
+          <span id="kick-count" class="count"></span>
+          <span id="kick-time" class="kick-time"></span>
+          <div id="kick-actions" class="kick-actions">
+            <button id="kick-yes" class="btn btn-small btn-primary" type="button">Đồng ý</button>
+            <button id="kick-no" class="btn btn-small" type="button">Không</button>
+          </div>
+        </div>
+
+        <button id="unblock" class="unblock" type="button" hidden>
+          <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
+          Trình duyệt đang chặn tự phát — bấm để bật nhạc
+        </button>
+        <pre id="debug" class="debug" hidden></pre>
+      </div>
+
+      <div id="kicked" class="kicked" hidden>
+        <div class="kicked-card">
+          <h2>Bạn đã bị mời ra khỏi phòng</h2>
+          <p>Mọi người trong phòng đã vote kick bạn.</p>
+          <div class="kicked-actions">
+            <a class="btn" href="/">Về trang chủ</a>
+            <button id="kicked-rejoin" class="btn btn-primary" type="button">Vào lại</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="closed" class="kicked" hidden>
+        <div class="kicked-card">
+          <h2>Phòng đã đóng</h2>
+          <p>Phòng <strong id="closed-code"></strong> không còn nữa: phòng trống quá 10 phút hoặc máy chủ vừa khởi động lại.</p>
+          <div class="kicked-actions">
+            <a id="closed-home" class="btn btn-primary" href="/">Về trang chủ để tạo phòng mới</a>
+          </div>
+        </div>
+      </div>
+
+      <div id="toasts" class="toasts" aria-live="assertive"></div>
+    </main>
+    <script type="module" src="/src/client/main.ts"></script>
+  </body>
+</html>

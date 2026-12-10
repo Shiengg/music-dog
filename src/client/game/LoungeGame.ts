@@ -1,0 +1,977 @@
+import * as THREE from 'three';
+import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  atBar,
+  BAR,
+  type Cheers,
+  type DrinkId,
+  DJ_SPOT,
+  FIGHT,
+  LIMITS,
+  onRing,
+  onStage,
+  RING,
+  STAGE,
+  type DjFx,
+  type EmoteId,
+  type Hit,
+  type Member,
+  type QueueItem,
+} from '../../shared/protocol';
+import { sfx } from '../media/audio';
+import { StageFx } from '../world/StageFx';
+import { BurstFx } from '../world/BurstFx';
+import { DRINK_COLOR } from '../entities/drinks';
+import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { Loop } from '../../core/Loop';
+import { AvatarManager, type Seat } from '../entities/AvatarManager';
+import { AVATAR_RADIUS, hit, nearestFree, resolveMove, type Box } from '../world/colliders';
+import { buildLounge, ROOM, type LoungeBuild } from '../world/Lounge';
+import { StageScreen } from '../world/StageScreen';
+
+const SPEED = 6;
+/** Third-person orbit camera. yaw 0 = behind the avatar looking at the stage (−z). */
+const CAM = {
+  pitchMin: -0.05,
+  pitchMax: 1.2,
+  // Raised, pulled-back follow cam: you see yourself plus the crowd around you and the whole screen.
+  pitch: 0.5,
+  distMin: 3,
+  distMax: 38,
+  dist: 17,
+  /** Point the camera orbits (above the avatar's head). */
+  targetY: 2.2,
+  /** Extra upward tilt of the view, so the avatar sits low in frame and the giant screen fills the rest. */
+  lookUp: 0.3,
+  lookUpPortrait: 0.16,
+  wallMargin: 0.35,
+  dragSpeed: 0.005,
+};
+
+export type GameCallbacks = {
+  onLocalMove(x: number, z: number): void;
+  onLocalEmote(id: EmoteId | null): void;
+  /** What E would do right now (null = nothing in reach), and whether someone is in punching reach. */
+  onPrompt(label: string | null, canPunch: boolean): void;
+  onPunch(dir: number): void;
+  onDjClaim(): void;
+  onDjLeave(): void;
+  /** E at the bar: show the drinks menu. */
+  onBarMenu(): void;
+  /** C with a drink in hand: "1, 2, 3, dô!". */
+  onCheers(): void;
+};
+
+/** Key-light offset from the followed point; the shadow frustum travels with the player. */
+const KEY_OFFSET = new THREE.Vector3(16, 30, 22);
+const SHADOW_HALF = 26;
+
+type Interaction =
+  | { kind: 'stand'; label: string }
+  | { kind: 'bar'; label: string }
+  | { kind: 'sit'; label: string; seat: Seat }
+  | { kind: 'stageUp'; label: string }
+  | { kind: 'stageDown'; label: string }
+  | { kind: 'djClaim'; label: string }
+  | { kind: 'djLeave'; label: string }
+  | { kind: 'ringIn'; label: string }
+  | { kind: 'ringOut'; label: string };
+
+/** Scripted hop between the floor and a platform (stage, ring). */
+type Hop = { fromX: number; fromZ: number; toX: number; toZ: number; t: number; then?: () => void };
+
+export class LoungeGame {
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  readonly avatars = new AvatarManager();
+  readonly screen: StageScreen;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly cssRenderer = new CSS3DRenderer();
+  private readonly labelRenderer = new CSS2DRenderer();
+  private readonly cssScene = new THREE.Scene();
+  private readonly lounge: LoungeBuild;
+  private readonly loop: Loop;
+  private readonly keys = new Set<string>();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly ndc = new THREE.Vector2();
+  private readonly floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly marker: THREE.Mesh;
+  private key!: THREE.DirectionalLight;
+  private readonly keyBasis = new THREE.Matrix4();
+  private readonly keyBasisInv = new THREE.Matrix4();
+  private interaction: Interaction | null = null;
+  private promptLabel: string | null = null;
+  private hop: Hop | null = null;
+  private promptPunch = false;
+  readonly fx = new StageFx();
+  private readonly bursts = new BurstFx();
+  /** Floating "3… 2… 1… DÔ!" over each toast, keyed by cheers id. */
+  private readonly toasts = new Map<string, { obj: CSS2DObject; el: HTMLDivElement; endsAt: number; goneAt: number }>();
+  private readonly strobe = new THREE.AmbientLight('#ffffff', 0);
+  private selfId: string | null = null;
+  private djId: string | null = null;
+  private djLeaveSent = false;
+  /** Knockback velocity from the last hit we took. */
+  private readonly knock = new THREE.Vector2();
+  private moveTarget: THREE.Vector3 | null = null;
+  private yaw = 0;
+  private pitch = CAM.pitch;
+  private dist = CAM.dist;
+  /** Smoothed distance actually used (shrinks when a wall is behind the camera). */
+  private camDist = CAM.dist;
+  private readonly camTarget = new THREE.Vector3(0, CAM.targetY, 4);
+  private drag: { id: number; x: number; y: number; moved: boolean } | null = null;
+  private readonly touches = new Map<number, { x: number; y: number }>();
+  private pinchDist = 0;
+  private lastSent = { x: NaN, z: NaN, at: 0 };
+  private accent = new THREE.Color('#ff4fa3');
+  private accentTarget = new THREE.Color('#ff4fa3');
+  private elapsed = 0;
+  inputEnabled = true;
+  frameMs = 16;
+
+  constructor(
+    private readonly host: HTMLElement,
+    ytElement: HTMLElement,
+    private readonly cb: GameCallbacks,
+  ) {
+    // Layers: CSS3D (YouTube iframe) < WebGL canvas (transparent) < CSS2D labels < HTML UI.
+    this.cssRenderer.domElement.className = 'layer-css3d';
+    this.labelRenderer.domElement.className = 'layer-labels';
+    const canvas = document.createElement('canvas');
+    canvas.className = 'layer-webgl';
+    canvas.setAttribute('aria-label', 'Phòng lounge 3D');
+    host.append(this.cssRenderer.domElement, canvas, this.labelRenderer.domElement);
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.28;
+    pmrem.dispose();
+
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
+
+    this.lounge = buildLounge();
+    this.scene.add(this.lounge.root);
+    this.addLights();
+
+    this.screen = new StageScreen(ytElement);
+    this.scene.add(this.screen.group);
+    this.cssScene.add(this.screen.cssObject);
+
+    this.scene.add(this.avatars.group);
+    this.avatars.seats = this.lounge.seats;
+    this.scene.add(this.fx.group, this.strobe, this.bursts.mesh);
+
+    this.marker = new THREE.Mesh(
+      new THREE.RingGeometry(0.22, 0.32, 32),
+      new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0, depthWrite: false }),
+    );
+    this.marker.rotation.x = -Math.PI / 2;
+    this.marker.position.y = 0.03;
+    this.scene.add(this.marker);
+
+    this.loop = new Loop(
+      (dt, t) => this.update(dt, t),
+      () => this.render(),
+    );
+
+    canvas.addEventListener('pointerdown', this.onPointerDown);
+    canvas.addEventListener('pointermove', this.onPointerMove);
+    canvas.addEventListener('pointerup', this.onPointerUp);
+    canvas.addEventListener('pointercancel', this.onPointerUp);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+    window.addEventListener('resize', this.onResize);
+    this.onResize();
+  }
+
+  start(): void {
+    this.loop.start();
+  }
+
+  setSelf(member: Member): void {
+    this.selfId = member.id;
+    this.avatars.setSelf(member);
+    // Start behind the avatar, facing the stage.
+    this.yaw = 0;
+    this.pitch = CAM.pitch;
+    this.camTarget.set(member.x, CAM.targetY, member.z);
+    this.camDist = this.dist;
+  }
+
+  setItem(item: QueueItem | null): void {
+    this.screen.setItem(item);
+    if (!item) {
+      this.accentTarget.set('#ff4fa3');
+      document.documentElement.style.removeProperty('--accent');
+      return;
+    }
+    void dominantColor(item.thumbnail).then((c) => {
+      if (!c) return;
+      this.accentTarget.copy(c);
+      document.documentElement.style.setProperty('--accent', `#${c.getHexString()}`);
+    });
+  }
+
+  /** Play an emote on our own avatar right away; the server relays it to everyone else. */
+  playEmote(id: EmoteId | null): void {
+    const local = this.avatars.local;
+    if (!local || this.hop) return;
+    this.moveTarget = null;
+    if (local.emote === 'sit' && id !== 'sit') this.standUp(); // dance next to the sofa, not inside it
+    local.setEmote(id);
+    this.cb.onLocalEmote(id);
+  }
+
+  /** E: sit / stand up / hop onto or off the stage, whichever is in reach. */
+  interact(): void {
+    const local = this.avatars.local;
+    const it = this.interaction;
+    if (!local || !it || this.hop) return;
+    this.moveTarget = null;
+    const p = local.position;
+    switch (it.kind) {
+      case 'bar':
+        this.cb.onBarMenu();
+        return;
+      case 'stand':
+        this.standUp();
+        this.flushPosition();
+        local.setEmote(null);
+        this.cb.onLocalEmote(null);
+        return;
+      case 'sit':
+        if (local.emote) {
+          local.setEmote(null);
+          this.cb.onLocalEmote(null);
+        }
+        p.x = it.seat.x;
+        p.z = it.seat.z;
+        this.flushPosition(); // the server cancels emotes on movement: send the move before the pose
+        local.setEmote('sit');
+        this.cb.onLocalEmote('sit');
+        return;
+      case 'stageUp': {
+        const x = Math.min(STAGE.maxX - 1.2, Math.max(STAGE.minX + 1.2, p.x));
+        const to = this.freeOn(this.lounge.stageColliders, x, STAGE.maxZ - 1.6, true);
+        // On stage: turn to the crowd and go wild.
+        this.startHop(to.x, to.z, () => {
+          local.setEmote('rave');
+          this.cb.onLocalEmote('rave');
+        });
+        return;
+      }
+      case 'stageDown': {
+        const to = nearestFree(this.lounge.colliders, p.x, STAGE.maxZ + 1.3);
+        this.startHop(to.x, to.z);
+        return;
+      }
+      case 'djClaim':
+        this.djLeaveSent = false;
+        this.flushPosition(); // the server checks we are at the decks: make sure it has our latest spot
+        this.cb.onDjClaim(); // the server answers with dj:update → setDj()
+        return;
+      case 'djLeave':
+        this.leaveDj();
+        return;
+      case 'ringIn': {
+        const to = clampRing(p.x, p.z);
+        this.startHop(to.x, to.z);
+        return;
+      }
+      case 'ringOut': {
+        const dx = p.x - RING.x;
+        const dz = p.z - RING.z;
+        // step out over the nearest side
+        const out =
+          Math.abs(dx) > Math.abs(dz)
+            ? { x: RING.x + Math.sign(dx || 1) * (RING.half + 1.2), z: p.z }
+            : { x: p.x, z: RING.z + Math.sign(dz || 1) * (RING.half + 1.2) };
+        const to = nearestFree(this.lounge.colliders, out.x, out.z);
+        this.startHop(to.x, to.z);
+        return;
+      }
+    }
+  }
+
+  /** F: throw a punch the way we are facing. The server decides who (if anyone) it lands on. */
+  punch(): void {
+    this.flushPosition(); // hit tests run on server positions
+    const local = this.avatars.local;
+    if (!local || this.hop || local.knockedOut || local.emote === 'sit' || !this.inputEnabled) return;
+    if (this.isDj()) return;
+    if (local.emote) {
+      local.setEmote(null);
+      this.cb.onLocalEmote(null);
+    }
+    local.playPunch();
+    sfx.whoosh(0.7);
+    this.cb.onPunch(local.heading);
+  }
+
+  // ---------- bar ----------
+
+  /** C / 🍻 button: start or join a toast (needs a drink in hand). */
+  cheers(): void {
+    const local = this.avatars.local;
+    if (!local?.drink || local.knockedOut) return;
+    this.flushPosition(); // the server groups people by where they stand
+    this.cb.onCheers();
+  }
+
+  /** A toast is counting down (`msLeft` until "dô"). */
+  cheersCountdown(c: Cheers, msLeft: number): void {
+    let t = this.toasts.get(c.id);
+    if (!t) {
+      const el = document.createElement('div');
+      el.className = 'cheers-count';
+      const obj = new CSS2DObject(el);
+      obj.position.set(c.x, 3.1, c.z);
+      this.scene.add(obj);
+      t = { obj, el, endsAt: 0, goneAt: Infinity };
+      this.toasts.set(c.id, t);
+    }
+    t.endsAt = performance.now() + msLeft;
+    t.el.dataset.n = String(c.members.length);
+  }
+
+  /** "DÔ!": glasses up, clink, foam. */
+  cheersGo(c: Cheers): void {
+    this.cheersCountdown(c, 0);
+    const t = this.toasts.get(c.id)!;
+    t.goneAt = performance.now() + 1600;
+    t.el.textContent = c.members.length > 1 ? 'DÔ! 🍻' : '🍺…';
+    t.el.classList.add('go');
+    this.avatars.cheers(c);
+    const local = this.avatars.local;
+    const d = local ? Math.hypot(local.position.x - c.x, local.position.z - c.z) : 0;
+    const vol = Math.max(0, 1 - d / 26);
+    // the glasses meet ~0.3 s into the raise
+    setTimeout(() => {
+      sfx.clink(vol, c.members.length);
+      if (c.members.length < 2) return;
+      const colors = c.members
+        .map((id) => this.avatars.byId(id)?.drink)
+        .filter((x): x is DrinkId => !!x)
+        .map((x) => DRINK_COLOR[x]);
+      this.bursts.burst(new THREE.Vector3(c.x, 2.3, c.z), [...colors, '#fffaf0', '#fffaf0'], 26 + c.members.length * 8);
+    }, 320);
+  }
+
+  /** Someone's drink got knocked out of their hand. */
+  spill(memberId: string, drink: DrinkId | null): void {
+    const a = this.avatars.byId(memberId);
+    if (!a) return;
+    const color = DRINK_COLOR[drink ?? 'beer'];
+    this.bursts.burst(new THREE.Vector3(a.position.x, a.position.y + 1.1, a.position.z), [color, color, '#ffffff'], 30, false);
+    const local = this.avatars.local;
+    const d = local ? Math.hypot(local.position.x - a.position.x, local.position.z - a.position.z) : 0;
+    sfx.splash(Math.max(0, 1 - d / 22));
+  }
+
+  private updateToasts(): void {
+    const now = performance.now();
+    for (const [id, t] of this.toasts) {
+      if (now > t.goneAt) {
+        t.obj.removeFromParent();
+        t.el.remove();
+        this.toasts.delete(id);
+        continue;
+      }
+      if (t.el.classList.contains('go')) continue;
+      const left = Math.ceil((t.endsAt - now) / 1000);
+      const text = left >= 1 ? `${Math.max(1, 4 - left)}…` : 'DÔ! 🍻';
+      if (t.el.textContent !== text) {
+        t.el.textContent = text;
+        t.el.classList.remove('tick');
+        void t.el.offsetWidth; // restart the pop animation
+        t.el.classList.add('tick');
+      }
+      // a countdown the server dropped (everyone left) doesn't hang around
+      if (now > t.endsAt + 2500) t.goneAt = now;
+    }
+  }
+
+  /** Server verdict for a punch: animate the victim, knock us back if it was us. */
+  onHit(h: Hit): void {
+    this.avatars.hit(h);
+    const victim = this.avatars.byId(h.victimId);
+    const local = this.avatars.local;
+    if (victim && local) {
+      const d = Math.hypot(victim.position.x - local.position.x, victim.position.z - local.position.z);
+      const vol = Math.max(0, 1 - d / 22);
+      sfx.punch(vol, h.damage > 0);
+      if (h.ko) sfx.bell(Math.max(0.3, vol));
+    }
+    if (h.victimId === this.selfId && local) {
+      this.moveTarget = null;
+      if (local.emote) {
+        local.setEmote(null);
+        this.cb.onLocalEmote(null);
+      }
+      const power = h.ko ? 7 : h.damage > 0 ? 5 : 6.5;
+      this.knock.set(h.dirX * power, h.dirZ * power);
+    }
+  }
+
+  setDj(djId: string | null): void {
+    const was = this.isDj();
+    this.djId = djId;
+    this.avatars.setDj(djId);
+    const local = this.avatars.local;
+    if (!local) return;
+    if (this.isDj() && !was) {
+      // Take the decks: step behind the booth, face the crowd and start mixing.
+      this.moveTarget = null;
+      local.position.x = DJ_SPOT.x;
+      local.position.z = DJ_SPOT.z;
+      this.flushPosition();
+      local.setEmote('dj');
+      this.cb.onLocalEmote('dj');
+    } else if (!this.isDj() && was && local.emote === 'dj') {
+      local.setEmote(null);
+      this.cb.onLocalEmote(null);
+    }
+  }
+
+  private isDj(): boolean {
+    return !!this.selfId && this.djId === this.selfId;
+  }
+
+  private leaveDj(): void {
+    if (this.djLeaveSent || !this.isDj()) return;
+    this.djLeaveSent = true;
+    this.cb.onDjLeave();
+  }
+
+  /** A DJ effect fired (by anyone who is DJ). */
+  playFx(fx: DjFx): void {
+    if (fx === 'airhorn') {
+      sfx.airhorn(0.9);
+      return;
+    }
+    this.fx.trigger(fx, this.elapsed);
+  }
+
+  private startHop(toX: number, toZ: number, then?: () => void): void {
+    const local = this.avatars.local!;
+    if (local.emote) {
+      local.setEmote(null);
+      this.cb.onLocalEmote(null);
+    }
+    this.hop = { fromX: local.position.x, fromZ: local.position.z, toX, toZ, t: 0, then };
+  }
+
+  private standUp(): void {
+    const local = this.avatars.local;
+    if (!local) return;
+    const seat = this.avatars.nearestSeat(local.position.x, local.position.z, 1);
+    const f = seat?.facing ?? 0;
+    const free = nearestFree(this.lounge.colliders, local.position.x + Math.sin(f) * 1.35, local.position.z + Math.cos(f) * 1.35);
+    local.position.x = free.x;
+    local.position.z = free.z;
+  }
+
+  /** Send our position now instead of waiting for the 10 Hz tick. */
+  flushPosition(): void {
+    const p = this.avatars.local?.position;
+    if (!p) return;
+    this.lastSent = { x: p.x, z: p.z, at: performance.now() };
+    this.cb.onLocalMove(p.x, p.z);
+  }
+
+  /** Free spot for standing on the stage (or the floor), clamped to that area. */
+  private freeOn(list: Box[], x: number, z: number, stage: boolean): { x: number; z: number } {
+    const c = stage ? clampStage(x, z) : { x, z };
+    if (!hit(list, c.x, c.z)) return c;
+    for (let ring = 1; ring <= 12; ring++) {
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const q = clampStage(c.x + Math.cos(a) * ring * 0.4, c.z + Math.sin(a) * ring * 0.4);
+        if (!hit(list, q.x, q.z)) return q;
+      }
+    }
+    return c;
+  }
+
+  private findInteraction(): Interaction | null {
+    const local = this.avatars.local;
+    if (!local || this.hop || local.knockedOut) return null;
+    const p = local.position;
+    const order = { kind: 'bar', label: 'Gọi đồ uống 🍹' } as const;
+    // On a bar stool, E orders (walk off to stand up); at the counter too.
+    if (local.emote === 'sit') return atBar(p.x, p.z) ? order : { kind: 'stand', label: 'Đứng dậy' };
+    if (atBar(p.x, p.z) && p.x > BAR.counterX - 3.7) return order;
+    if (this.isDj()) return { kind: 'djLeave', label: 'Rời bàn DJ' };
+    if (onStage(p.x, p.z)) {
+      if (!this.djId && Math.hypot(p.x - DJ_SPOT.x, p.z - DJ_SPOT.z) < 3) return { kind: 'djClaim', label: 'Làm DJ 🎧' };
+      return { kind: 'stageDown', label: 'Xuống sân khấu' };
+    }
+    if (onRing(p.x, p.z)) return { kind: 'ringOut', label: 'Ra khỏi võ đài' };
+    if (p.z < STAGE.maxZ + 2.6 && p.x > STAGE.minX - 0.5 && p.x < STAGE.maxX + 0.5) return { kind: 'stageUp', label: 'Lên sân khấu quẩy' };
+    if (Math.abs(p.x - RING.x) < RING.half + 1.9 && Math.abs(p.z - RING.z) < RING.half + 1.9)
+      return { kind: 'ringIn', label: 'Vào võ đài 🥊' };
+    const seat = this.avatars.nearestSeat(p.x, p.z, 4); // coffee tables sit in front of most sofas
+    if (seat && !this.avatars.seatTaken(seat)) return { kind: 'sit', label: 'Ngồi', seat };
+    return null;
+  }
+
+  /** Where our ears are: the avatar's head, facing where the camera looks. */
+  listenerPose(): { x: number; y: number; z: number; fx: number; fz: number } | null {
+    const local = this.avatars.local;
+    if (!local) return null;
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    const len = Math.hypot(dir.x, dir.z) || 1;
+    return { x: local.position.x, y: local.position.y + 1.6, z: local.position.z, fx: dir.x / len, fz: dir.z / len };
+  }
+
+  /** Map a client point to the floor and walk there. */
+  walkToScreenPoint(clientX: number, clientY: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    const hitPoint = new THREE.Vector3();
+    const local = this.avatars.local;
+    if (!local || this.hop) return;
+    const up = onStage(local.position.x, local.position.z);
+    const inRing = onRing(local.position.x, local.position.z);
+    const h = up ? STAGE.height : inRing ? RING.height : 0;
+    this.floorPlane.constant = -h;
+    if (!this.raycaster.ray.intersectPlane(this.floorPlane, hitPoint)) return;
+    const free = up
+      ? this.freeOn(this.lounge.stageColliders, hitPoint.x, hitPoint.z, true)
+      : inRing
+        ? clampRing(hitPoint.x, hitPoint.z)
+        : nearestFree(this.lounge.colliders, hitPoint.x, hitPoint.z);
+    this.moveTarget = new THREE.Vector3(free.x, 0, free.z);
+    this.marker.position.set(free.x, h + 0.03, free.z);
+    (this.marker.material as THREE.MeshBasicMaterial).opacity = 0.9;
+    this.marker.scale.setScalar(1.6);
+  }
+
+  private addLights(): void {
+    const hemi = new THREE.HemisphereLight('#a99cff', '#3a1f2a', 0.85);
+    this.scene.add(hemi);
+    const key = new THREE.DirectionalLight('#ffd9b8', 1.5);
+    key.position.copy(KEY_OFFSET);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    const sc = key.shadow.camera;
+    sc.left = -SHADOW_HALF;
+    sc.right = SHADOW_HALF;
+    sc.top = SHADOW_HALF;
+    sc.bottom = -SHADOW_HALF;
+    sc.near = 1;
+    sc.far = 110;
+    this.key = key;
+    this.scene.add(key.target);
+    // Light-space basis, used to snap the moving shadow frustum to whole texels (no shimmering).
+    this.keyBasis.lookAt(KEY_OFFSET.clone().normalize(), new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
+    this.keyBasisInv.copy(this.keyBasis).invert();
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.03;
+    key.shadow.radius = 4;
+    this.scene.add(key);
+    const rim = new THREE.DirectionalLight('#7b6cff', 0.6);
+    rim.position.set(-10, 8, -12);
+    this.scene.add(rim);
+  }
+
+  /** Distance from `from` along `dir` until the ray leaves the room box (minus a margin). */
+  private roomExit(from: THREE.Vector3, dir: THREE.Vector3): number {
+    const m = CAM.wallMargin;
+    const lo = [ROOM.minX + m, 0.3, ROOM.minZ + m];
+    const hi = [ROOM.maxX - m, ROOM.height - m, ROOM.maxZ - m];
+    const o = [from.x, from.y, from.z];
+    const d = [dir.x, dir.y, dir.z];
+    let t = Infinity;
+    for (let i = 0; i < 3; i++) {
+      if (d[i] > 1e-6) t = Math.min(t, (hi[i] - o[i]) / d[i]);
+      else if (d[i] < -1e-6) t = Math.min(t, (lo[i] - o[i]) / d[i]);
+    }
+    return Math.max(0, t);
+  }
+
+  private updateCamera(dt: number): void {
+    const local = this.avatars.local;
+    if (local) {
+      const k = 1 - Math.exp(-dt * 10);
+      this.camTarget.x += (local.position.x - this.camTarget.x) * k;
+      this.camTarget.z += (local.position.z - this.camTarget.z) * k;
+      this.camTarget.y += (CAM.targetY + local.position.y - this.camTarget.y) * k;
+    }
+    const cp = Math.cos(this.pitch);
+    const back = new THREE.Vector3(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
+    // Don't let the camera leave the room: pull it in along the view ray instead.
+    const allowed = Math.min(this.dist, this.roomExit(this.camTarget, back));
+    // Pull in fast, ease back out slowly (avoids popping when brushing past a wall).
+    const rate = allowed < this.camDist ? 18 : 4;
+    this.camDist += (allowed - this.camDist) * (1 - Math.exp(-dt * rate));
+    this.camDist = Math.min(this.camDist, allowed);
+    this.camera.position.copy(this.camTarget).addScaledVector(back, this.camDist);
+    // Shadows follow the player: centre the key light's frustum a little ahead of the camera target.
+    const anchor = new THREE.Vector3(this.camTarget.x - back.x * 6, 0, this.camTarget.z - back.z * 6);
+    anchor.applyMatrix4(this.keyBasisInv);
+    const texel = (2 * SHADOW_HALF) / this.key.shadow.mapSize.x;
+    anchor.x = Math.round(anchor.x / texel) * texel;
+    anchor.y = Math.round(anchor.y / texel) * texel;
+    anchor.applyMatrix4(this.keyBasis);
+    this.key.target.position.copy(anchor);
+    this.key.position.copy(anchor).add(KEY_OFFSET);
+    this.camera.lookAt(this.camTarget);
+    this.camera.rotateX(this.camera.aspect < 1 ? CAM.lookUpPortrait : CAM.lookUp);
+    // When pressed against a wall the camera ends up inside our own head: hide it.
+    if (local) local.root.visible = this.camDist > 1.3;
+  }
+
+  private update(dt: number, t: number): void {
+    const start = performance.now();
+    this.elapsed = t;
+    this.updateLocal(dt);
+    this.avatars.update(dt, t);
+    this.lounge.update(t);
+    this.fx.update(dt, t);
+    this.bursts.update(dt);
+    this.updateToasts();
+
+    this.updateCamera(dt);
+
+    // click marker fade
+    const mm = this.marker.material as THREE.MeshBasicMaterial;
+    mm.opacity = Math.max(0, mm.opacity - dt * 1.4);
+    this.marker.scale.setScalar(Math.max(1, this.marker.scale.x - dt * 2));
+
+    // accent colour drift + gentle pulse (decorative: cross-origin iframes expose no audio data)
+    this.accent.lerp(this.accentTarget, 1 - Math.exp(-dt * 1.5));
+    const pulse = 0.85 + Math.sin(t * 2.2) * 0.15;
+    const { spots, leds, wash } = this.lounge.accent;
+    spots.forEach((s, i) => {
+      s.color.copy(this.accent).offsetHSL(i ? 0.08 : -0.08, 0, 0);
+      s.intensity = 280 + pulse * 120;
+    });
+    if (t < this.fx.rainbowUntil) {
+      // DJ "colors": every light runs through the rainbow
+      spots.forEach((s, i) => s.color.setHSL((t * 0.35 + i * 0.25) % 1, 0.9, 0.6));
+    }
+    for (const l of leds) {
+      if (t < this.fx.rainbowUntil) l.emissive.setHSL((t * 0.5) % 1, 1, 0.5);
+      else l.emissive.copy(this.accent);
+    }
+    wash.color.copy(this.accent);
+    wash.intensity = 60 + pulse * 30;
+    // DJ strobe: hard white flashes at ~10 Hz
+    const strobing = t < this.fx.strobeUntil;
+    this.strobe.intensity = strobing && Math.floor(t * 20) % 2 === 0 ? 3.2 : 0;
+
+    this.screen.update(performance.now(), t);
+    this.frameMs = this.frameMs * 0.9 + (performance.now() - start) * 0.1;
+  }
+
+  private updateLocal(dt: number): void {
+    const local = this.avatars.local;
+    if (!local) return;
+    const p = local.position;
+
+    if (this.hop) {
+      const h = this.hop;
+      h.t = Math.min(1, h.t + dt / 0.55);
+      const k = h.t * h.t * (3 - 2 * h.t);
+      p.x = h.fromX + (h.toX - h.fromX) * k;
+      p.z = h.fromZ + (h.toZ - h.fromZ) * k;
+      if (h.t >= 1) {
+        this.hop = null;
+        this.flushPosition();
+        h.then?.();
+      }
+    }
+    const ko = local.knockedOut;
+    if (ko) this.moveTarget = null;
+
+    let dx = 0;
+    let dz = 0;
+    if (this.inputEnabled && !this.hop && !ko) {
+      // Camera-relative WASD: W walks where the camera looks; ←/→ turn the camera.
+      if (this.keys.has('ArrowLeft')) this.yaw += dt * 2.2;
+      if (this.keys.has('ArrowRight')) this.yaw -= dt * 2.2;
+      const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      let f = 0;
+      let r = 0;
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) f += 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) f -= 1;
+      if (this.keys.has('KeyD')) r += 1;
+      if (this.keys.has('KeyA')) r -= 1;
+      if (f || r) {
+        this.moveTarget = null;
+        const len = Math.hypot(f, r);
+        dx = ((fwd.x * f + right.x * r) / len) * SPEED * dt;
+        dz = ((fwd.z * f + right.z * r) / len) * SPEED * dt;
+      }
+    }
+    if (this.moveTarget && !this.hop) {
+      const tx = this.moveTarget.x - p.x;
+      const tz = this.moveTarget.z - p.z;
+      const dist = Math.hypot(tx, tz);
+      if (dist < 0.05) this.moveTarget = null;
+      else {
+        const step = Math.min(dist, SPEED * dt);
+        dx = (tx / dist) * step;
+        dz = (tz / dist) * step;
+      }
+    }
+    const walking = !!(dx || dz);
+    // Knockback slides us (decays fast) on top of any input.
+    if (this.knock.lengthSq() > 0.01) {
+      dx += this.knock.x * dt;
+      dz += this.knock.y * dt;
+      this.knock.multiplyScalar(Math.exp(-dt * 7));
+    } else this.knock.set(0, 0);
+    if (dx || dz) {
+      // Walking cancels the emote, GTA style; walking off a sofa stands up first.
+      if (walking) {
+        if (local.emote === 'sit') this.standUp();
+        if (local.emote) {
+          local.setEmote(null);
+          this.cb.onLocalEmote(null);
+        }
+      }
+      let next: { x: number; z: number };
+      if (onRing(p.x, p.z)) {
+        next = clampRing(p.x + dx, p.z + dz); // the ropes keep fighters in
+      } else if (onStage(p.x, p.z)) {
+        // Up on the stage: stay on it (E to get down) and walk around the gear.
+        const c = clampStage(p.x + dx, p.z + dz);
+        next = { x: c.x, z: p.z };
+        if (hit(this.lounge.stageColliders, next.x, next.z)) next.x = p.x;
+        next.z = c.z;
+        if (hit(this.lounge.stageColliders, next.x, next.z)) next.z = p.z;
+      } else next = resolveMove(this.lounge.colliders, p.x, p.z, p.x + dx, p.z + dz);
+      if (this.moveTarget && Math.abs(next.x - p.x) + Math.abs(next.z - p.z) < 1e-4) this.moveTarget = null; // stuck
+      p.x = next.x;
+      p.z = next.z;
+    }
+
+    // Walking away from the decks hands them back.
+    if (this.isDj() && Math.hypot(p.x - DJ_SPOT.x, p.z - DJ_SPOT.z) > 1.2) this.leaveDj();
+
+    const it = this.findInteraction();
+    this.interaction = it;
+    const label = it?.label ?? null;
+    const canPunch = !ko && !this.hop && local.emote !== 'sit' && !this.isDj() && this.someoneInReach();
+    if (label !== this.promptLabel || canPunch !== this.promptPunch) {
+      this.promptLabel = label;
+      this.promptPunch = canPunch;
+      this.cb.onPrompt(label, canPunch);
+    }
+
+    const now = performance.now();
+    if (now - this.lastSent.at >= 1000 / LIMITS.positionHz && (p.x !== this.lastSent.x || p.z !== this.lastSent.z)) {
+      this.lastSent = { x: p.x, z: p.z, at: now };
+      this.cb.onLocalMove(p.x, p.z);
+    }
+  }
+
+  private someoneInReach(): boolean {
+    const p = this.avatars.local!.position;
+    const ring = onRing(p.x, p.z);
+    const stage = onStage(p.x, p.z);
+    for (const [, a] of this.avatars.others()) {
+      const q = a.position;
+      if (onRing(q.x, q.z) !== ring || onStage(q.x, q.z) !== stage || a.emote === 'sit') continue;
+      if (Math.hypot(q.x - p.x, q.z - p.z) < FIGHT.range + 0.3) return true;
+    }
+    return false;
+  }
+
+  private render(): void {
+    this.renderer.render(this.scene, this.camera);
+    this.cssRenderer.render(this.cssScene, this.camera);
+    this.labelRenderer.render(this.scene, this.camera);
+  }
+
+  private readonly onResize = () => {
+    const w = this.host.clientWidth || window.innerWidth;
+    const h = this.host.clientHeight || window.innerHeight;
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    // Keep ~54° horizontally so the giant 16:9 screen fits across even on portrait phones.
+    const hfov = THREE.MathUtils.degToRad(54);
+    const vfov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(hfov / 2) / aspect));
+    this.camera.fov = Math.min(100, Math.max(58, vfov));
+    this.camera.updateProjectionMatrix();
+    const dpr = Math.min(window.devicePixelRatio || 1, aspect < 1 ? 1.75 : 2);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h, false);
+    this.cssRenderer.setSize(w, h);
+    this.labelRenderer.setSize(w, h);
+  };
+
+  // Pointer: drag (mouse any button / one finger) orbits the camera; a click or tap without dragging walks there;
+  // two fingers pinch to zoom.
+  private readonly onPointerDown = (e: PointerEvent) => {
+    if (!this.inputEnabled) return;
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.touches.size === 2) {
+      const [a, b] = [...this.touches.values()];
+      this.pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      this.drag = null;
+      return;
+    }
+    this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: e.button === 2 };
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+
+  private readonly onPointerMove = (e: PointerEvent) => {
+    if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.touches.size === 2) {
+      const [a, b] = [...this.touches.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (this.pinchDist > 0) this.setDistance(this.dist * (this.pinchDist / d));
+      this.pinchDist = d;
+      return;
+    }
+    const drag = this.drag;
+    if (!drag || drag.id !== e.pointerId) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    drag.moved = true;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    this.yaw -= dx * CAM.dragSpeed;
+    this.pitch = Math.min(CAM.pitchMax, Math.max(CAM.pitchMin, this.pitch + dy * CAM.dragSpeed));
+  };
+
+  private readonly onPointerUp = (e: PointerEvent) => {
+    this.touches.delete(e.pointerId);
+    if (this.touches.size < 2) this.pinchDist = 0;
+    const drag = this.drag;
+    if (!drag || drag.id !== e.pointerId) return;
+    this.drag = null;
+    if (!drag.moved && e.type === 'pointerup' && e.button === 0 && this.inputEnabled) this.walkToScreenPoint(e.clientX, e.clientY);
+  };
+
+  private setDistance(d: number): void {
+    this.dist = Math.min(CAM.distMax, Math.max(CAM.distMin, d));
+  }
+
+  private readonly onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    this.setDistance(this.dist * (e.deltaY > 0 ? 1.1 : 0.9));
+  };
+
+  private readonly onKeyDown = (e: KeyboardEvent) => {
+    if (isTyping(e.target)) return;
+    this.keys.add(e.code);
+    if (e.code === 'KeyE' && !e.repeat && this.inputEnabled) this.interact();
+    if (e.code === 'KeyF' && !e.repeat && this.inputEnabled) this.punch();
+    if (e.code === 'KeyC' && !e.repeat && this.inputEnabled) this.cheers();
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+  };
+
+  private readonly onBlur = () => this.keys.clear();
+
+  clearKeys(): void {
+    this.keys.clear();
+  }
+
+  diagnostics() {
+    const info = this.renderer.info;
+    return {
+      calls: info.render.calls,
+      triangles: info.render.triangles,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      frameMs: Math.round(this.frameMs * 100) / 100,
+      avatars: this.avatars.count(),
+      elapsed: this.elapsed,
+    };
+  }
+
+  dispose(): void {
+    this.loop.stop();
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('resize', this.onResize);
+    this.avatars.dispose();
+    this.renderer.dispose();
+  }
+}
+
+function clampRing(x: number, z: number): { x: number; z: number } {
+  const lim = RING.half - (AVATAR_RADIUS + 0.25);
+  return {
+    x: Math.min(RING.x + lim, Math.max(RING.x - lim, x)),
+    z: Math.min(RING.z + lim, Math.max(RING.z - lim, z)),
+  };
+}
+
+function clampStage(x: number, z: number): { x: number; z: number } {
+  const r = AVATAR_RADIUS + 0.15;
+  return {
+    x: Math.min(STAGE.maxX - r, Math.max(STAGE.minX + r, x)),
+    // keep clear of the back wall / screen and of the very front lip
+    z: Math.min(STAGE.maxZ - r, Math.max(STAGE.minZ + 2.2, z)),
+  };
+}
+
+function isTyping(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+}
+
+const colorCache = new Map<string, THREE.Color | null>();
+async function dominantColor(url: string | null): Promise<THREE.Color | null> {
+  if (!url) return null;
+  if (colorCache.has(url)) return colorCache.get(url)!;
+  const img = new Image();
+  img.src = `/api/img?u=${encodeURIComponent(url)}`;
+  try {
+    await img.decode();
+  } catch {
+    colorCache.set(url, null);
+    return null;
+  }
+  const c = document.createElement('canvas');
+  c.width = c.height = 24;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0, 24, 24);
+  const data = g.getImageData(0, 0, 24, 24).data;
+  let r = 0;
+  let gg = 0;
+  let b = 0;
+  let wsum = 0;
+  const tmp = new THREE.Color();
+  const hsl = { h: 0, s: 0, l: 0 };
+  for (let i = 0; i < data.length; i += 4) {
+    tmp.setRGB(data[i] / 255, data[i + 1] / 255, data[i + 2] / 255, THREE.SRGBColorSpace);
+    tmp.getHSL(hsl);
+    const w = hsl.s * hsl.s * (1 - Math.abs(hsl.l - 0.5) * 1.6) + 0.001;
+    r += tmp.r * w;
+    gg += tmp.g * w;
+    b += tmp.b * w;
+    wsum += w;
+  }
+  const color = new THREE.Color(r / wsum, gg / wsum, b / wsum);
+  color.getHSL(hsl);
+  color.setHSL(hsl.h, Math.max(0.65, hsl.s), 0.55);
+  colorCache.set(url, color);
+  return color;
+}
