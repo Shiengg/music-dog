@@ -218,6 +218,23 @@ describe('Room', () => {
     expect(events.filter((e) => e.event === 'positions')).toHaveLength(1);
   });
 
+  it('forwards when each move happened, clamped to the last second', () => {
+    const { room, events } = setup();
+    room.join('a', 'An', look);
+    room.join('b', 'Bình', look);
+    const now = Date.now();
+    room.move('a', 1, 1, now - 300);
+    room.move('b', 2, 2, now + 60_000); // a clock far ahead is not trusted
+    room.flushPositions();
+    const ev = events.filter((e) => e.event === 'positions').at(-1)!;
+    const batch = ev.args[0] as { id: string; t: number }[];
+    const sentAt = ev.args[1] as number;
+    expect(sentAt).toBeGreaterThanOrEqual(now);
+    expect(batch.find((p) => p.id === 'a')!.t).toBeGreaterThanOrEqual(now - 301);
+    expect(batch.find((p) => p.id === 'a')!.t).toBeLessThan(now - 250);
+    expect(batch.find((p) => p.id === 'b')!.t).toBeLessThanOrEqual(sentAt);
+  });
+
   it('broadcasts valid emotes, ignores unknown ones, and cancels them when the member walks', () => {
     const { room, events } = setup();
     room.join('a', 'An', look);

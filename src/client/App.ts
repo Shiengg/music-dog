@@ -86,7 +86,7 @@ export class App {
   constructor() {
     this.sync = new SyncEngine(this.clock, $('#sc-host'));
     this.game = new LoungeGame($('#stage-host'), this.sync.screenElement, {
-      onLocalMove: (x, z) => this.socket.emit('move', { x, z }),
+      onLocalMove: (x, z) => this.socket.emit('move', { x, z, t: Math.round(this.clock.now()) }),
       onLocalEmote: (id) => {
         this.socket.emit('emote', id);
         this.wheel?.setActive(id === 'sit' ? null : id);
@@ -390,9 +390,12 @@ export class App {
       $('#kicked').hidden = false;
     });
     s.on('members:update', (members, hostId) => this.onMembers(members, hostId));
-    s.on('positions', (batch) => {
+    s.on('positions', (batch, at) => {
       const selfId = this.state?.selfId;
-      this.game.avatars.applyPositions(batch.filter((p) => p.id !== selfId));
+      this.game.avatars.applyPositions(
+        batch.filter((p) => p.id !== selfId),
+        at,
+      );
     });
     s.on('emote', ({ memberId, emote }) => {
       this.game.avatars.setEmote(memberId, emote);

@@ -75,7 +75,8 @@ export class Room {
   private readonly voters = new Set<string>();
   /** Members whose player failed on the current item. One broken browser must not skip for everyone. */
   private readonly failed = new Set<string>();
-  private readonly dirtyPositions = new Set<string>();
+  /** Members whose position changed since the last broadcast → when they were there (server clock). */
+  private readonly dirtyPositions = new Map<string, number>();
   private endTimer: ReturnType<typeof setTimeout> | null = null;
   djId: string | null = null;
   access: AccessMode = 'open';
@@ -193,7 +194,7 @@ export class Room {
 
   // ---------- movement ----------
 
-  move(id: string, x: number, z: number): void {
+  move(id: string, x: number, z: number, t?: number): void {
     const member = this.members.get(id);
     if (!member || !Number.isFinite(x) || !Number.isFinite(z)) return;
     const nx = clamp(x, ROOM_BOUNDS.minX, ROOM_BOUNDS.maxX);
@@ -202,7 +203,9 @@ export class Room {
     if (member.emote && Math.hypot(nx - member.x, nz - member.z) > 0.05) this.setEmote(member, null);
     member.x = nx;
     member.z = nz;
-    this.dirtyPositions.add(id);
+    // The client's timestamp keeps remote walks evenly paced; never trust it beyond a second old or ahead.
+    const now = this.now();
+    this.dirtyPositions.set(id, t !== undefined && Number.isFinite(t) ? clamp(t, now - 1000, now) : now);
     // Walking away from the decks hands them back.
     if (this.djId === id && Math.hypot(nx - DJ_SPOT.x, nz - DJ_SPOT.z) > 2.5) this.setDj(null);
     // Health only matters in the ring: stepping out heals you (unless you are knocked out).
@@ -408,13 +411,13 @@ export class Room {
 
   flushPositions(): void {
     if (this.dirtyPositions.size === 0) return;
-    const batch: { id: string; x: number; z: number }[] = [];
-    for (const id of this.dirtyPositions) {
+    const batch: { id: string; x: number; z: number; t: number }[] = [];
+    for (const [id, t] of this.dirtyPositions) {
       const m = this.members.get(id);
-      if (m) batch.push({ id, x: round2(m.x), z: round2(m.z) });
+      if (m) batch.push({ id, x: round2(m.x), z: round2(m.z), t: Math.round(t) });
     }
     this.dirtyPositions.clear();
-    if (batch.length) this.emit('positions', batch);
+    if (batch.length) this.emit('positions', batch, this.now());
   }
 
   // ---------- chat ----------

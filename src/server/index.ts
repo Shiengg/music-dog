@@ -138,7 +138,7 @@ io.on('connection', (socket) => {
 
   socket.on('move', (pos) => {
     if (!limits.move.take()) return;
-    room()?.move(socket.id, Number(pos?.x), Number(pos?.z));
+    room()?.move(socket.id, Number(pos?.x), Number(pos?.z), pos?.t === undefined ? undefined : Number(pos.t));
   });
 
   socket.on('emote', (id) => {
