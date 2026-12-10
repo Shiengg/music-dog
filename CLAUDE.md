@@ -1,58 +1,58 @@
 # CLAUDE.md
 
-Dự án **Lounge** (thư mục `music-dog`): phòng nghe nhạc chung 3D. Client Three.js + Vite, server Express + Socket.IO (TypeScript). Chi tiết tính năng và deploy xem `README.md`.
+Project **Lounge** (folder `music-dog`): a shared 3D music-listening room. Client is Three.js + Vite; server is Express + Socket.IO (TypeScript). See `README.md` for features and deployment.
 
-## Quy tắc quan trọng nhất: dùng skill Three.js để làm game
+## Most important rule: use the Three.js skills for game work
 
-Mọi việc liên quan tới game/3D/đồ họa/UI trong game của project này **phải dùng bộ skill `threejs-*`** đã cài ở `.claude/skills/` (phiên bản khoá trong `skills-lock.json`). Không tự làm theo thói quen khi đã có skill phù hợp.
+Any work on the game, 3D, graphics, or in-game UI in this project **must use the `threejs-*` skill set** installed in `.claude/skills/` (versions pinned in `skills-lock.json`). Don't fall back to ad-hoc habits when a matching skill exists.
 
-**Điểm vào mặc định:** gọi skill `threejs-game-director` (qua Skill tool) cho bất kỳ yêu cầu build / nâng cấp / polish / ship game ở mức tổng thể. Director sẽ định tuyến sang các skill còn lại. Với sửa nhỏ, nạp thẳng skill chuyên biệt tương ứng:
+**Default entrypoint:** invoke the `threejs-game-director` skill (via the Skill tool) for any whole-game request to build, upgrade, polish, or ship. The director routes to the other skills. For narrow edits, load the matching specialist skill directly:
 
-| Việc cần làm | Skill |
+| Task | Skill |
 | --- | --- |
-| Vòng lặp chơi, level, entity, input, camera, va chạm/physics, game feel | `threejs-gameplay-systems` |
-| Nâng cấp hình ảnh: model procedural, vật liệu PBR, ánh sáng, shader, LOD, scorecard | `threejs-aaa-graphics-builder` |
-| VFX: skill/spell, nổ, trail, shield, portal, hậu kỳ optical | `threejs-aaa-vfx-builder` |
-| HUD, menu, overlay, chat/queue panel, responsive, touch | `threejs-game-ui-designer` |
-| Canvas trắng, lỗi render/shader/NaN, tối ưu draw call, FPS, bundle | `threejs-debug-profiler` |
-| Playtest, QA mobile, screenshot, kiểm tra pixel canvas, build release | `threejs-qa-release` |
-| Sinh model 3D (nhân vật, props, rig, animation) qua Tripo | `threejs-3d-generator` |
-| Sinh ảnh 2D (concept, texture, sky, icon, logo) qua Gemini | `threejs-image-generator` |
-| Sinh âm thanh (SFX, nhạc, ambience, voice) qua ElevenLabs | `threejs-audio-generator` |
+| Core loop, levels, entities, input, camera, collision/physics, game feel | `threejs-gameplay-systems` |
+| Visual upgrades: procedural models, PBR materials, lighting, shaders, LOD, scorecard | `threejs-aaa-graphics-builder` |
+| VFX: abilities/spells, explosions, trails, shields, portals, optical post passes | `threejs-aaa-vfx-builder` |
+| HUD, menus, overlays, chat/queue panels, responsive and touch UI | `threejs-game-ui-designer` |
+| Blank canvas, render/shader/NaN bugs, draw calls, FPS, bundle size | `threejs-debug-profiler` |
+| Playtests, mobile QA, screenshots, canvas pixel checks, release builds | `threejs-qa-release` |
+| Generate 3D models (characters, props, rigging, animation) via Tripo | `threejs-3d-generator` |
+| Generate 2D images (concepts, textures, skies, icons, logos) via Gemini | `threejs-image-generator` |
+| Generate audio (SFX, music, ambience, voice) via ElevenLabs | `threejs-audio-generator` |
 
-Cách dùng:
-- Chỉ nạp skill/reference khi bắt đầu đúng phase đó, đừng dồn tất cả vào context từ đầu.
-- Yêu cầu nhỏ → chỉ đụng đúng phần được hỏi, không kéo cả pipeline "premium".
-- Khi báo cáo, nói rõ skill/reference nào đã thật sự nạp và những gì đã chạy/quan sát được; việc nào không chạy được thì nói thẳng.
-- Với việc lớn, ghi tiến độ vào `artifacts/game-progress.md` (thư mục `artifacts/` đã được gitignore) và đọc lại sau khi bị gián đoạn.
-- Các skill sinh asset (3D/ảnh/âm thanh) cần API key riêng (Tripo, Gemini, ElevenLabs): hỏi người dùng hoặc đọc từ `.env` (đã gitignore), không hard-code, không commit.
+How to use them:
+- Load a skill and its reference files only when that phase begins; don't load everything up front.
+- Small requests: touch only what was asked. Don't pull in the full "premium" pipeline.
+- When reporting, state which skills/references were actually loaded and what you ran and observed. If something couldn't be run, say so.
+- For large tasks, keep progress notes in `artifacts/game-progress.md` (`artifacts/` is gitignored) and re-read them after any interruption.
+- Asset-generation skills need their own API keys (Tripo, Gemini, ElevenLabs). Ask the user or read them from `.env` (gitignored). Never hard-code or commit keys.
 
-## Lệnh thường dùng
+## Common commands
 
 ```bash
-npm run dev            # Vite web :5188 + server :3001 (thêm ?debug vào URL để xem sync/draw call)
+npm run dev            # Vite web :5188 + server :3001 (add ?debug to the URL for sync/draw-call stats)
 npm run typecheck      # tsc --noEmit
 npm test               # vitest (tests/unit)
 npm run test:e2e       # playwright (tests/e2e)
 npm run build          # typecheck + vite build
-npm start              # chạy production 1 process (cổng 3001)
-npm run inspect:canvas # scripts/inspect-threejs-canvas.mjs: đo pixel canvas để QA hình ảnh
+npm start              # production, single process on port 3001
+npm run inspect:canvas # scripts/inspect-threejs-canvas.mjs: measure canvas pixels for visual QA
 ```
 
-## Cấu trúc
+## Structure
 
-- `src/client/` — game & UI phía trình duyệt
-  - `world/` cảnh lounge, sân khấu, hiệu ứng; `entities/` nhân vật, phụ kiện, emote; `game/LoungeGame.ts` vòng lặp chính
-  - `media/` đồng bộ phát nhạc (YouTube/SoundCloud, SyncEngine); `net/` socket + ClockSync; `ui/` HUD/panel
-- `src/server/` — Express + Socket.IO, quản lý phòng (RAM, không DB)
-- `src/shared/` — giao thức và kiểu dùng chung client/server
-- `src/core/Loop.ts` — vòng lặp
-- `tests/unit`, `tests/e2e` — vitest / playwright
+- `src/client/`: browser game and UI
+  - `world/` lounge scene, stage, effects; `entities/` avatars, accessories, emotes; `game/LoungeGame.ts` main loop
+  - `media/` synced playback (YouTube/SoundCloud, SyncEngine); `net/` socket + ClockSync; `ui/` HUD and panels
+- `src/server/`: Express + Socket.IO, room management (in RAM, no DB)
+- `src/shared/`: protocol and types shared by client and server
+- `src/core/Loop.ts`: loop
+- `tests/unit`, `tests/e2e`: vitest / playwright
 
-## Quy ước
+## Conventions
 
-- Ngôn ngữ giao tiếp và UI: tiếng Việt.
-- TypeScript strict; chạy `npm run typecheck` và `npm test` trước khi báo xong.
-- Server là nguồn sự thật cho đồng hồ phát nhạc (`startedAt`); không tin sự kiện `ended` từ client.
-- Thay đổi hình ảnh/gameplay phải được kiểm chứng trong trình duyệt thật (skill `threejs-qa-release`), không chỉ typecheck.
-- Chạy 1 instance server (phòng lưu trong RAM).
+- The app UI and user-facing text are in Vietnamese; keep new UI strings in Vietnamese. Code, comments, and docs are in English.
+- Strict TypeScript. Run `npm run typecheck` and `npm test` before calling work done.
+- The server is the source of truth for the playback clock (`startedAt`); never trust the client's `ended` event.
+- Visual and gameplay changes must be verified in a real browser (`threejs-qa-release`), not just by typechecking.
+- Run a single server instance (rooms live in RAM).
