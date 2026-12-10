@@ -12,7 +12,7 @@ export class RoomManager {
   constructor(private readonly io: Server<ClientToServerEvents, ServerToClientEvents>) {
     this.flushTimer = setInterval(() => {
       for (const room of this.rooms.values()) room.flushPositions();
-    }, 1000 / LIMITS.positionHz);
+    }, 1000 / LIMITS.broadcastHz);
     this.gcTimer = setInterval(() => this.collect(), 60_000);
   }
 

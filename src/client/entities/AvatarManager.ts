@@ -1,17 +1,20 @@
 import * as THREE from 'three';
-import { FIGHT, onRing, onStage, RING, STAGE, type Cheers, type DrinkId, type EmoteState, type Hit, type Member } from '../../shared/protocol';
+import { FIGHT, LIMITS, onRing, onStage, RING, STAGE, type Cheers, type DrinkId, type EmoteState, type Hit, type Member } from '../../shared/protocol';
 import { Avatar } from './Avatar';
+import { INTERP_DELAY_MS, PositionBuffer, ServerTimeMapper } from './PositionBuffer';
 
 /** A place to sit: feet height (cushion top) and the direction a seated avatar faces. */
 export type Seat = { x: number; z: number; y: number; facing: number };
 
 type Remote = {
   avatar: Avatar;
+  /** Latest known position (seat checks); the drawn one lags behind through `path`. */
   target: THREE.Vector3;
   prev: THREE.Vector3;
+  path: PositionBuffer;
 };
 
-/** Owns every avatar in the scene; remote ones glide toward their last server position. */
+/** Owns every avatar in the scene; remote ones replay their server positions at an even pace. */
 export class AvatarManager {
   readonly group = new THREE.Group();
   local: Avatar | null = null;
@@ -25,6 +28,8 @@ export class AvatarManager {
   seats: Seat[] = [];
   private readonly hp = new Map<string, number>();
   private djId: string | null = null;
+  private readonly serverTime = new ServerTimeMapper();
+  private readonly drawn = { x: 0, z: 0 };
 
   /** Our avatar or a remote one. */
   byId(memberId: string | null | undefined): Avatar | null {
@@ -157,7 +162,12 @@ export class AvatarManager {
       if (!r) {
         const avatar = new Avatar(m.name, m.look);
         avatar.position.set(m.x, 0, m.z);
-        r = { avatar, target: new THREE.Vector3(m.x, 0, m.z), prev: new THREE.Vector3(m.x, 0, m.z) };
+        r = {
+          avatar,
+          target: new THREE.Vector3(m.x, 0, m.z),
+          prev: new THREE.Vector3(m.x, 0, m.z),
+          path: new PositionBuffer(1000 / LIMITS.positionHz),
+        };
         this.remotes.set(m.id, r);
         this.group.add(avatar.root);
         this.applyEmote(avatar, m.emote);
@@ -177,10 +187,15 @@ export class AvatarManager {
     this.local?.setHost(this.selfId === this.hostId);
   }
 
-  applyPositions(batch: { id: string; x: number; z: number }[]): void {
+  /** `at`: server time of the broadcast; each entry's `t` says when that member was there. */
+  applyPositions(batch: { id: string; x: number; z: number; t?: number }[], at?: number): void {
+    const now = performance.now();
+    if (at !== undefined) this.serverTime.observe(at, now);
     for (const p of batch) {
       const r = this.remotes.get(p.id);
-      if (r) r.target.set(p.x, 0, p.z);
+      if (!r) continue;
+      r.target.set(p.x, 0, p.z);
+      r.path.push(this.serverTime.toLocal(p.t, now), p.x, p.z, r.avatar.position);
     }
   }
 
@@ -206,15 +221,13 @@ export class AvatarManager {
   }
 
   update(dt: number, t: number): void {
-    const k = 1 - Math.exp(-dt * 9);
+    const drawAt = performance.now() - INTERP_DELAY_MS;
     for (const [id, r] of this.remotes) {
       r.prev.copy(r.avatar.position);
       const pos = r.avatar.position;
-      const dist = Math.hypot(pos.x - r.target.x, pos.z - r.target.z);
-      if (dist > 6) pos.set(r.target.x, 0, r.target.z); // teleport on big corrections
-      else {
-        pos.x += (r.target.x - pos.x) * k;
-        pos.z += (r.target.z - pos.z) * k;
+      if (r.path.sample(drawAt, this.drawn)) {
+        pos.x = this.drawn.x;
+        pos.z = this.drawn.z;
       }
       this.place(r.avatar);
       this.showHp(id, r.avatar);

@@ -115,7 +115,10 @@ export const LIMITS = {
   maxDurationSec: 3 * 60 * 60,
   /** Longest search text, in characters. */
   searchMax: 100,
+  /** How often a walking client sends its position. */
   positionHz: 10,
+  /** How often the server forwards fresh positions: faster than positionHz so a sample waits ≤ 50 ms. */
+  broadcastHz: 20,
   emptyRoomTtlMs: 10 * 60 * 1000,
   trackLeadInMs: 1500,
 } as const;
@@ -303,7 +306,8 @@ export interface ClientToServerEvents {
   'room:join': (req: JoinRequest, ack: (res: Ack<RoomSnapshot>) => void) => void;
   /** Is this room open right now? Lets an old link show "closed" before picking a character. */
   'room:check': (roomId: string, ack: (open: boolean) => void) => void;
-  move: (pos: { x: number; z: number }) => void;
+  /** `t`: when we were there, as the sender's estimate of server time (lets others replay the walk evenly). */
+  move: (pos: { x: number; z: number; t?: number }) => void;
   emote: (id: EmoteId | null) => void;
   'chat:send': (msg: { text: string }, ack: (res: Ack) => void) => void;
   'queue:add': (req: { url: string }, ack: (res: Ack) => void) => void;
@@ -343,7 +347,8 @@ export interface ClientToServerEvents {
 
 export interface ServerToClientEvents {
   'members:update': (members: Member[], hostId: string | null) => void;
-  positions: (positions: { id: string; x: number; z: number }[]) => void;
+  /** `t` per entry: when that member was there (server clock). `at`: server time of this broadcast. */
+  positions: (positions: { id: string; x: number; z: number; t: number }[], at: number) => void;
   emote: (e: { memberId: string; emote: EmoteState }) => void;
   'chat:msg': (msg: ChatMessage) => void;
   'queue:update': (queue: QueueItem[]) => void;
