@@ -1,0 +1,204 @@
+# Changelog
+
+Everything that has shipped in **Lounge**, newest first, for anyone joining the project.
+Each entry says what changed, why, and where the code lives. User-facing behaviour is described in
+`README.md` (Vietnamese); project rules for contributors are in `CLAUDE.md`.
+
+Format: loosely [Keep a Changelog](https://keepachangelog.com). Dates are when the change reached
+`main`. Production deploys from `main` on Render (see `render.yaml`).
+
+---
+
+## [Unreleased]: branch `fix/smooth-avatars`
+
+Pushed, waiting for a pull request into `main`.
+
+### Fixed
+- **Avatars flew into the sky when E (sit / stand) was spammed.** Re-targeting a hop mid-air restarted it
+  from the current height *including* the arc, and the arc grows with the height difference, so each press
+  started higher than the last (40 presses 120 ms apart reached ~450 m). The hop now restarts from the base
+  path between real levels and only fades out the arc still in the air: the peak stays at one normal hop
+  (0.5–1.1 m) whatever the press rate. Affected everyone's view of the spammer, not just their own.
+  - `src/client/entities/HopArc.ts` (new), used by `Avatar.animate()`; tests in `tests/unit/hopArc.test.ts`.
+
+### Changed
+- **Other people's avatars now walk at an even pace.** Remote avatars used to chase the latest 10 Hz
+  position with exponential smoothing, so a steady 6 u/s walk surged between 4 and 8.6 u/s on screen (±31%).
+  Now each move carries a timestamp and receivers replay it 200 ms in the past, interpolating linearly
+  between samples: ±4–6% on a normal connection.
+  - Client stamps `move` with `t` = its estimate of server time (`ClockSync`).
+  - Server stores it (clamped to the last second, never in the future) and forwards `positions` at
+    **20 Hz** (`LIMITS.broadcastHz`) with a per-entry `t` and the broadcast time `at`. Clients still send at
+    10 Hz (`LIMITS.positionHz`), so bandwidth is unchanged; samples just wait ≤ 50 ms on the server.
+  - Receivers map server time to `performance.now()` using the fastest delivery seen (jitter-proof).
+  - Trade-off: others are drawn ~0.2 s behind real time (the old smoothing lagged ~0.1 s). Your own avatar
+    is unaffected.
+  - Backward compatible: `t` and `at` are optional, so old tabs keep working against the new server.
+  - `src/client/entities/PositionBuffer.ts` (new), `AvatarManager.ts`, `App.ts`, `src/server/Room.ts`,
+    `RoomManager.ts`, `index.ts`, `src/shared/protocol.ts`; tests in `tests/unit/positionBuffer.test.ts`
+    and `room.test.ts`.
+
+---
+
+## 2026-12-10: Performance (PR #1, `7d0abaa`)
+
+Laptops ran hot and lagged. Profiling (Chromium on an M2, 8 avatars, 1440×900 @2x) showed the GPU was the
+bottleneck: CPU work per frame was < 1 ms, while skipping the WebGL render alone made frames 13× faster.
+Every lit pixel evaluated 13 lights plus the environment map at DPR 2 with MSAA, redrawn on every display
+refresh.
+
+### Changed
+- **Frame-rate cap**: 60 fps in the room, 30 fps while the room is only a backdrop behind the landing /
+  join screens. 120/144 Hz displays used to render 2–2.4× more often. `src/core/Loop.ts`.
+- **Adaptive resolution**: max pixel ratio 1.5 (was 2). It steps down to 1.25 and then 1 after ~4 s of late
+  frames, and climbs back after the frames have been on time for a while. `src/client/game/AdaptiveResolution.ts`.
+- **Floor lamps**: 5 `PointLight`s replaced by additive light pools on the floor and wall, matched to the
+  old look by pixel sampling (within ~±10/255). Lights went from 13 to 8; the stage spots, pink wash and
+  ring light are kept. `src/client/world/Lounge.ts` (`LAMP_POOL`), `textures.ts` (`lightPoolTexture`).
+- `?debug` diagnostics now include `fps` and `pixelRatio`.
+
+### Result
+Frame cost 16–17 ms → **8 ms** (GPU ~100% → ~50% busy at 60 fps). Tests: `tests/unit/loop.test.ts`,
+`tests/unit/adaptiveResolution.test.ts`.
+
+---
+
+## 2026-12-10: Tooling (`0e5de2c`, `8880f59`, `a239640`)
+
+- Installed the `threejs-*` agent skills in `.claude/skills/` (pinned in `skills-lock.json`), including
+  `scripts/inspect-threejs-canvas.mjs` for canvas pixel checks (`npm run inspect:canvas`).
+- Added `CLAUDE.md`: game/3D/UI work must go through those skills, UI text stays Vietnamese, code and docs
+  in English, run `npm run typecheck` and `npm test` before calling work done, and verify visual changes in
+  a real browser.
+
+---
+
+## 0.1.0: 2026-12-10: Initial release (`f98b8c3`)
+
+The first commit brought in the whole app. Feature map below, with code pointers.
+
+### Rooms and access
+- **Tạo phòng mới** opens a room at `/r/<code>`; only that button creates rooms. An old link to a room
+  that is gone shows **"Phòng đã đóng"** with a way home.
+- Rooms live **in RAM** (no database). An empty room is deleted after 10 min (GC runs every minute), and
+  a server restart or deploy clears every room. Run a **single instance**.
+- The first person in is the **host**; when the host leaves, the longest-present member takes over.
+- **Reconnect**: a member who drops (or whose server restarted) rejoins automatically within 10 min using a
+  rejoin token, recreating the room if needed.
+- **Access modes** (host only): Open / Password / Approve (knock, host lets people in).
+- **Vote kick**: more than half of the others within 30 s, one vote at a time; kicked users may come back
+  via the link.
+- Code: `src/server/Room.ts` (`join`, `leave`, `admit`, kick vote), `RoomManager.ts` (create, GC),
+  `src/client/App.ts` (routing, rejoin), `src/client/ui/JoinGate.ts`, `Landing.ts`.
+
+### Synced playback
+- No audio is relayed. Every browser plays the official embed (YouTube IFrame API, SoundCloud Widget).
+- **The server owns the clock**: playback is `{ item, startedAt, pausedAt, duration }`. Clients estimate
+  their offset to the server NTP-style (`src/client/net/ClockSync.ts`), compare positions every second,
+  and seek or nudge the rate to stay aligned (`src/client/media/SyncEngine.ts`).
+- The server advances tracks on its own timer from the reported duration. It **never trusts a client's
+  `ended` event**.
+- An embed failure (YouTube 101/150…) skips the track only when **most of the room** fails.
+- **Vote skip** needs > 50% of people online. Whoever added a track may remove it; host and DJ may pause,
+  seek, skip, remove and promote.
+- **AutoMix**: near the end, the next track is announced 2.5 s ahead and crossfades in (equal-power, two
+  player "decks" per client). Length Off / 5 / 10 / 15 s (default 10), plus a **🔀 Mix** button to mix now.
+  No beat-matching (embeds expose no audio). iOS can't set embed volume, so it hard-cuts there.
+- Code: `src/server/Room.ts` (`advance`, `scheduleEnd`, `report`), `src/client/media/*`
+  (`YouTubeAdapter`, `SoundCloudAdapter`, `PlayerAdapter`, `SyncEngine`), `src/shared/media.ts` (link parsing).
+
+### Queue and search
+- Karaoke-style **search** by song or artist (YouTube via `youtubei.js`: no API key, cached 30 min on the
+  server; unofficial, so update the package if YouTube breaks it). Pasting a YouTube / SoundCloud link adds
+  it directly; metadata comes from oEmbed.
+- Limits: 100 tracks per room, 10 per person, 3 h max duration (`LIMITS` in `src/shared/protocol.ts`).
+- Anyone can remove an unplayed track; the chat says who removed whose.
+- Code: `src/server/search.ts`, `oembed.ts`, `src/client/ui/QueuePanel.ts`.
+
+### The 3D lounge
+- Three.js scene: a raised stage with a giant screen, speakers and DJ decks; a boxing ring ("fight club");
+  a bar with stools; sofas, armchairs and tables; plants, floor lamps, neon signs and night-city windows.
+- **Stage screen**: the YouTube video is a real `<iframe>` placed in 3D with `CSS3DRenderer` *behind* a
+  transparent WebGL canvas, which punches a hole where the screen is. SoundCloud and idle states are drawn
+  into a canvas texture.
+- Stage lights take the **accent colour** of the current thumbnail (it also tints the UI via `--accent`).
+- Static meshes are merged per material (`bakeStatic`) to keep draw calls low.
+- Code: `src/client/game/LoungeGame.ts` (renderer, loop, camera, input), `src/client/world/Lounge.ts`,
+  `StageScreen.ts`, `StageFx.ts`, `BurstFx.ts`, `textures.ts`, `colliders.ts`.
+
+### Avatars
+- **Chọn nhân vật** screen with a live 3D preview: 9 colours and 4 accessory slots (13 hats, 6 face, 6
+  neck, 6 back items) or 🎲 random. Capes, wings, scarves, halo, jetpack flames and balloons animate.
+- Procedural, rig-free animation: walk cycle, idle breathing, emote layer blending, hops between levels.
+- Name tags, chat bubbles, badges (host, mic, DJ), HP bars and "speaking" rings are DOM labels
+  (`CSS2DRenderer`).
+- Code: `src/client/entities/Avatar.ts`, `accessories.ts`, `emotes.ts`, `AvatarManager.ts`, `drinks.ts`.
+
+### Controls
+- Third-person camera: drag or one-finger swipe to orbit, ← / → to turn, wheel or pinch to zoom. The
+  camera never leaves the room.
+- Click or tap the floor to walk there, or use WASD / arrow keys (W follows the camera).
+- **E** interacts with whatever is near: sit and stand (sofa, bar stool, armchair), hop on and off the
+  stage, take or leave the DJ decks, enter and leave the ring, order at the bar.
+- **F7** opens the emote wheel (1–8, 0 to stop): dance, hip-hop, breakdance, robot, rave (looping); wave,
+  clap, jump (one-shot). Everyone sees them, including late joiners.
+- **F** punch, **C** cheers, **Enter** chat, **M** mic. Touch layout on phones.
+
+### Social
+- **Chat** panel plus bubbles above heads (history 50, max 200 characters).
+- **Reactions** 🔥❤️😂👏😮🎉 float up from your avatar; ≥ 8 within 3 s turns into a reaction storm.
+- **Bar**: order beer, milk tea, salt coffee or soda; the cup shows in your hand. **C** starts a
+  "1… 2… 3… DÔ!" cheers that anyone holding a drink nearby can join. Getting punched spills it.
+- **Fighting**: outside the ring a punch only shoves. Inside it there are 100 HP, 9–16 damage per hit,
+  and a KO at 0 (4 s down, stars, bell). Leaving the ring heals you. People sitting, DJing or on another
+  level can't be hit.
+- **DJ booth** (one DJ at a time, with host-level music rights): air horn, strobe, confetti, smoke,
+  rainbow lights for the whole room.
+
+### Voice
+- WebRTC **P2P mesh** (audio never touches the server): spatial, so near is loud, far is quiet, with
+  left / right panning.
+- **Karaoke**: on stage with the mic on, the whole room hears you evenly, with a little reverb.
+- Needs HTTPS or localhost. Set `TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL` for strict networks.
+  Comfortable up to ~8–10 open mics.
+- Code: `src/client/media/VoiceChat.ts`, `audio.ts` (SFX and voice effects).
+
+### UI
+- All user-facing text is Vietnamese. Responsive desktop and mobile layout; collapsible Chat and Queue
+  panels (remembered per browser).
+- **Now playing** card with progress, controls and per-person volume (also applies to SFX).
+- **Floating player** (⧉): always-on-top Picture-in-Picture window with video, title and controls, on
+  Chrome / Edge desktop (Document PiP API).
+- Code: `src/client/ui/*` (`NowPlaying`, `MiniPlayer`, `ChatPanel`, `QueuePanel`, `EmoteWheel`,
+  `styles.css`).
+
+### Server and ops
+- Express + Socket.IO in one Node process serving the built frontend and the WebSocket.
+- `GET /health` returns counts only (no room codes). `GET /api/img` is an image proxy for thumbnails
+  (CORS-safe colour sampling).
+- Per-socket **token-bucket rate limits** for every event type (`src/server/rateLimit.ts`). Positions are
+  batched per room on a timer.
+- Deploy: `Dockerfile` and `render.yaml` (Render free plan, Singapore, health check). The free plan sleeps
+  after 15 min idle; the first visitor waits ~30–60 s.
+
+### Developer tooling
+- `npm run dev` runs Vite on :5188 and the server on :3001. Add `?debug` to the URL for sync drift, clock
+  offset, draw calls, fps and pixel ratio, and `window.__lounge` in the console.
+- Unit tests with Vitest (`tests/unit`). E2E with Playwright (`tests/e2e`) using 2–3 browsers per room and
+  a fake YouTube API (`fake-youtube.js`), because YouTube refuses to play in automated browsers.
+
+---
+
+## Known limitations (good first issues)
+
+- **Deploys and restarts wipe every room**: queue, now playing, chat, lock settings. People reconnect
+  automatically but must re-add music. Deploy when rooms are empty.
+- **An empty room keeps "playing"**: if everyone leaves, the server advances the current track when it ends
+  (consuming the queue) and then sits on a track with an unknown duration while its clock runs. People
+  back within 10 min resume at a shifted position. Fix idea: pause when the room empties, resume on the
+  first join.
+- **A password or approval room is open while empty**: `Room.admit()` lets anyone in when there are no
+  members, and they become host.
+- **Single instance only**: scaling out needs sticky sessions and the Socket.IO Redis adapter, plus
+  shared room state.
+- **Search depends on an unofficial YouTube API** (`youtubei.js`). Pasting links always works.
