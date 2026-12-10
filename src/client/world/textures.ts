@@ -180,6 +180,25 @@ export function radialTexture(inner = 'rgba(0,0,0,0.55)', outer = 'rgba(0,0,0,0)
   return t;
 }
 
+/**
+ * Soft pool of light (white, alpha 0 at the rim) with a lamp-like falloff: bright core, long tail.
+ * Tinted and blended additively, it stands in for a small point light on static surfaces.
+ */
+export function lightPoolTexture(): THREE.CanvasTexture {
+  const [c, g] = canvas(128, 128);
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (let i = 0; i <= 8; i++) {
+    const r = i / 8;
+    const k = (1 - r) * (1 - r) * (1 - r * 0.35); // ~quadratic falloff, smooth to zero at the edge
+    grad.addColorStop(r, `rgba(255,255,255,${k.toFixed(3)})`);
+  }
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 export function fabricTexture(): THREE.CanvasTexture {
   const [c, g] = canvas(256, 256);
   g.fillStyle = '#808080';
