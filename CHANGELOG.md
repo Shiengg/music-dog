@@ -7,6 +7,12 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.7.1] - 2026-12-11
+
+### Fixed
+
+- The pool power meter shows full strength at the top and minimum strength at the bottom.
+
 ## [1.7.0] - 2026-12-11
 
 ### Added

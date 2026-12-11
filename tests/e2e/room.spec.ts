@@ -524,9 +524,13 @@ test('two players join the pool table and share an authoritative shot', async ({
   const backward = await tablePoint(a, -1.1, 0);
   await a.mouse.move(backward.x, backward.y);
   const power = a.getByRole('meter', { name: 'Lực đánh' });
-  const displayedStrength = () => power.getAttribute('aria-valuenow').then(Number);
-  await expect.poll(displayedStrength).toBeGreaterThan(75);
-  await expect.poll(displayedStrength).toBeLessThan(45);
+  const indicatorHeight = () => power.evaluate((meter) => {
+    const track = meter.getBoundingClientRect();
+    const indicator = meter.querySelector('.pool-power-indicator')!.getBoundingClientRect();
+    return (indicator.top + indicator.height / 2 - track.top) / track.height;
+  });
+  await expect.poll(indicatorHeight).toBeLessThan(0.25);
+  await expect.poll(indicatorHeight).toBeGreaterThan(0.6);
   await observeNextShot(a);
   await a.keyboard.press('Space');
   const breakShot = await readShot(a);

@@ -2560,19 +2560,19 @@ body.pool-view .layer-webgl { cursor: crosshair; }
   margin-block: 5px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: linear-gradient(#376955, #ab824d 58%, #b6584c);
+  background: linear-gradient(to top, #376955, #ab824d 58%, #b6584c);
 }
 
 .pool-power-indicator {
   position: absolute;
-  top: var(--pool-force-position);
+  bottom: var(--pool-force-position);
   left: 50%;
   width: 28px;
   height: 4px;
   border-radius: 2px;
   background: #fff1ce;
   box-shadow: 0 0 0 2px #291d20;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, 50%);
 }
 
 #pool-strike {
