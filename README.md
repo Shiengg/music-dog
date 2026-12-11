@@ -55,6 +55,7 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
 - Góc nhìn thứ ba sau lưng nhân vật, trước màn hình khổ lớn trên sân khấu.
 - **Kéo chuột** (hoặc vuốt một ngón) để xoay camera, **← / →** để xoay nhanh, **cuộn chuột** (hoặc chụm hai ngón) để zoom.
 - **Click hoặc chạm** (không kéo) lên sàn để đi tới đó, hoặc dùng **WASD** / phím mũi tên. W luôn đi theo hướng camera đang nhìn.
+- **Space** để nhảy (vừa đi vừa nhảy được). Trên điện thoại bấm nút **Nhảy lên ⤒**.
 - **Enter** để chat, **Esc** để thoát ô chat.
 - **F7** mở vòng động tác (kiểu GTA), chọn bằng phím **1–8** hoặc click, **0** để dừng. Trên điện thoại bấm nút **💃 Nhảy**.
   - Lặp đến khi bạn di chuyển: Nhảy lắc lư, Xoay hip-hop, Breakdance, Robot, Quẩy.
@@ -134,6 +135,7 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
 - Dán link YouTube / SoundCloud vào cùng ô đó thì nút thành **Thêm** và bài vào thẳng hàng đợi như cũ (SoundCloud chỉ thêm bằng link).
 - Dán **link playlist YouTube** (`youtube.com/playlist?list=…`) để thêm một lần tối đa **15 bài** đầu, theo đúng thứ tự (bỏ bài riêng tư/đã xoá). Link bài hát có kèm `&list=` vẫn chỉ thêm một bài; mix tự động (`list=RD…`) không hỗ trợ.
 - Bài từ một playlist được gom dưới dòng **📃 tên playlist** trong hàng đợi, có nút **Bỏ cả playlist**: ai cũng bấm được (chat báo ai bỏ playlist của ai). Nếu bài đang phát cũng thuộc playlist đó và bạn là người thêm, chủ phòng hoặc DJ thì chuyển luôn sang bài khác.
+- Dán **link livestream YouTube** (`youtube.com/live/…`, hoặc tìm tên: kết quả đang phát trực tiếp có nhãn **🔴 Trực tiếp**) để cả phòng xem trực tiếp cùng nhau. Mọi người xem ở điểm trực tiếp mới nhất nên có thể lệch nhau vài giây; không tạm dừng hay tua được, không AutoMix. Live phát đến khi được bỏ qua, hoặc tự chuyển bài khi buổi phát kết thúc (server kiểm tra mỗi phút). Buổi live chưa bắt đầu sẽ bị từ chối.
 - Mỗi người tối đa **15 bài** đang chờ trong hàng đợi, cả phòng tối đa **100 bài** (10 người cùng dán playlist cũng không quá 100).
 - Tìm kiếm dùng API nội bộ của YouTube qua thư viện `youtubei.js`: không cần API key, không giới hạn lượt, server nhớ kết quả 30 phút. Vì không chính thức nên có thể hỏng khi YouTube đổi; lúc đó cập nhật `youtubei.js` (`npm i youtubei.js@latest`), dán link vẫn chạy bình thường.
 - **Ai cũng bỏ được bài chưa phát** (nút ✕); nếu bỏ bài của người khác thì chat báo ai đã bỏ bài nào.

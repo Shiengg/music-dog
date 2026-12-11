@@ -41,7 +41,7 @@ export class NowPlaying {
       this.applyVolume();
     });
     this.bar.addEventListener('click', (e) => {
-      if (!this.isHost || !this.duration) return;
+      if (!this.isHost || !this.duration || this.playback?.item?.live) return;
       const r = this.bar.getBoundingClientRect();
       this.actions.seek(((e.clientX - r.left) / r.width) * this.duration);
     });
@@ -87,6 +87,8 @@ export class NowPlaying {
       $('#np-title').textContent = item.title;
       $('#np-sub').textContent = `${item.author ? `${item.author} · ` : ''}${item.addedByName} chọn`;
     }
+    // A livestream: no progress, no pause, no seek; a red "TRỰC TIẾP" instead of the times.
+    this.root.classList.toggle('live', !!item?.live);
     $('#host-toggle').classList.toggle('paused', pb.pausedAt !== null);
     $('#host-toggle').setAttribute('aria-label', pb.pausedAt !== null ? 'Phát tiếp' : 'Tạm dừng');
     const skipText = item && item.addedBy === selfId ? 'Bỏ bài mình' : 'Bỏ qua';
@@ -107,6 +109,12 @@ export class NowPlaying {
       this.fill.style.width = '0%';
       this.pos.textContent = '0:00';
       this.dur.textContent = '0:00';
+      return;
+    }
+    if (pb.item.live) {
+      this.fill.style.width = '100%';
+      this.pos.textContent = '🔴 TRỰC TIẾP';
+      this.dur.textContent = '';
       return;
     }
     const p = Math.max(0, duration ? Math.min(position, duration) : position);

@@ -129,11 +129,11 @@ export class MiniPlayer {
     }
 
     const paused = pb.pausedAt !== null;
-    (e.toggle as HTMLButtonElement).hidden = !canControl || !pb.item;
+    (e.toggle as HTMLButtonElement).hidden = !canControl || !pb.item || !!pb.item.live;
     e.toggle.textContent = paused ? '▶ Phát' : '⏸ Dừng';
     (e.skip as HTMLButtonElement).hidden = !canControl || !pb.item;
     (e.mix as HTMLButtonElement).hidden = !canControl;
-    (e.mix as HTMLButtonElement).disabled = !pb.item || paused || queueLength === 0 || view.mixing;
+    (e.mix as HTMLButtonElement).disabled = !pb.item || !!pb.item.live || paused || queueLength === 0 || view.mixing;
     const vote = e.vote as HTMLButtonElement;
     vote.hidden = canControl || !pb.item;
     vote.textContent = `⏭ Bỏ qua ${votes.count}/${votes.needed}`;
@@ -148,6 +148,13 @@ export class MiniPlayer {
     if (!this.win || !this.view) return;
     this.update(this.view);
     const s = this.shown;
+    if (s?.item.live) {
+      this.els.pos.textContent = '🔴 TRỰC TIẾP';
+      this.els.dur.textContent = '';
+      this.els.fill.style.width = '100%';
+      this.syncVideo(false);
+      return;
+    }
     const pos = s ? this.position(s) : 0;
     const dur = s && this.view.playback.item?.id === s.item.id ? (this.view.playback.duration ?? 0) : (this.yt?.duration() ?? 0);
     this.els.pos.textContent = fmt(Math.max(0, pos));
@@ -201,9 +208,15 @@ export class MiniPlayer {
     const s = this.shown;
     const yt = this.yt;
     if (!s || !yt || s.item.source !== 'youtube') return;
+    const state = yt.state();
+    if (s.item.live) {
+      // A stream: just keep the mirror playing at its live edge.
+      if (force || state === 'idle') yt.load(s.item, 0, true);
+      else if (state === 'paused') yt.play();
+      return;
+    }
     const expected = this.position(s);
     const paused = s.pausedAt !== null;
-    const state = yt.state();
     if (force || state === 'idle') {
       if (this.startTimer) clearTimeout(this.startTimer);
       this.startTimer = null;

@@ -686,6 +686,15 @@ h2 {
 .qi-sub .src.soundcloud {
   color: var(--sc);
 }
+.qi-sub .src.live {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #e5243b;
+  color: #fff;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
 .empty {
   margin: 0;
   padding: 4px 16px 16px;
@@ -849,6 +858,33 @@ h2 {
 }
 .is-host .host-only {
   display: inline-grid;
+}
+/* Livestream: no pause, no seek; the bar is a solid red "on air" line. */
+.now-playing.live #host-toggle {
+  display: none;
+}
+.now-playing.live .np-progress {
+  grid-template-columns: auto 1fr;
+}
+.now-playing.live #np-pos {
+  color: #ff5a6e;
+  font-weight: 800;
+  width: auto;
+}
+.now-playing.live #np-dur {
+  display: none;
+}
+.now-playing.live .fill {
+  background: linear-gradient(90deg, #e5243b, #ff5a6e);
+  animation: live-pulse 2s ease-in-out infinite;
+}
+.now-playing.live .bar {
+  cursor: default;
+}
+@keyframes live-pulse {
+  50% {
+    opacity: 0.55;
+  }
 }
 #host-toggle .i-play {
   display: none;
@@ -1086,6 +1122,15 @@ kbd {
   display: flex;
   gap: 10px;
   z-index: 5;
+}
+/* The jump button is for touch screens; keyboards use Space. */
+@media (hover: hover) and (pointer: fine) {
+  #jump-btn {
+    display: none;
+  }
+}
+.interact.jump {
+  padding: 9px 16px;
 }
 .interact {
   display: inline-flex;

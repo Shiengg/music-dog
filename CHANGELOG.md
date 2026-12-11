@@ -38,7 +38,7 @@ Pushed, waiting for a pull request into `main`.
     `RoomManager.ts`, `index.ts`, `src/shared/protocol.ts`; tests in `tests/unit/positionBuffer.test.ts`
     and `room.test.ts`.
 
-## [Unreleased]: cinema row and YouTube playlists
+## [Unreleased]: cinema row, YouTube playlists, livestreams and jumping
 
 ### Added
 - **Cinema row.** Four red recliners in the middle back of the lounge, facing the stage, with a
@@ -72,6 +72,29 @@ Pushed, waiting for a pull request into `main`.
   - `parsePlaylistUrl` in `src/shared/media.ts`, `fetchPlaylist` / `toPlaylistTracks` in
     `src/server/search.ts`, `Room.addMany`, `queue:add` ack now carries `PlaylistAdded`. Tests in
     `tests/unit/playlist.test.ts`.
+
+- **YouTube livestreams.** A live link (`youtube.com/live/…` or a watch link of a stream that is on
+  air) queues like a song, marked **TRỰC TIẾP**; search shows live results too ("🔴 Trực tiếp").
+  Streams that have not started yet are refused.
+  - Everyone watches at the live edge instead of the shared clock, so viewers can be a few seconds
+    apart (YouTube sets each one's latency). The player loads without a start position, and a
+    player stalled for 25 s in total reloads to get back to the edge. `getDuration()` is not used
+    for that: for a stream it updates in jumps and was about an hour off in testing.
+  - A stream cannot be paused or seeked and never crossfades (AutoMix plays the track before it
+    out, then cuts). It plays until skipped (host, DJ, vote) or until it goes off air: the server
+    asks YouTube every 60 s (`LIVE_CHECK_MS`) and moves on after two "not live" answers in a row,
+    so the client's `ended` event is still never trusted. A reported "duration" is ignored.
+  - The now-playing card and the floating player show a red pulsing "🔴 TRỰC TIẾP" bar instead of
+    times; the pause button is hidden.
+  - `QueueItem.live`, `SearchHit.live`; `probeLive` (`youtubei.js` `getBasicInfo`) in
+    `src/server/search.ts`, called from `resolveMedia` and from the room through
+    `RoomHooks.isLive`; `tickLive` in `SyncEngine.ts`. Tests in `tests/unit/live.test.ts`.
+- **Jump.** **Space** jumps, like a movement key: walking carries on underneath, a dance stops.
+  A short crouch, a 1.4 m hop with the legs tucked, and a squash on landing with a soft thump; the
+  blob shadow stays on the floor and shrinks. Everyone sees it (`jump` event, 550 ms server
+  cooldown, not while seated or knocked out); a remote jump is delayed by the interpolation delay
+  so it lines up with that avatar's walk. Phones get a **Nhảy lên ⤒** button (hidden with a
+  mouse). `Avatar.playJump` / `applyJump`, `Room.jump`, `sfx.land`.
 
 ### Changed
 - Per-person queue limit 10 → **15** (`LIMITS.queuePerUser`), so one playlist fits. The room cap

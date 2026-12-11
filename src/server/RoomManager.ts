@@ -1,5 +1,6 @@
 import type { Server } from 'socket.io';
 import { LIMITS, type ClientToServerEvents, type ServerToClientEvents } from '../shared/protocol';
+import { probeLive } from './search';
 import { Room } from './Room';
 
 export const ROOM_ID = /^[A-Za-z0-9_-]{4,32}$/;
@@ -26,6 +27,7 @@ export class RoomManager {
         },
         Date.now,
         {
+          isLive: async (videoId) => (await probeLive(videoId))?.live ?? null,
           kick: (memberId) => {
             const socket = this.io.sockets.sockets.get(memberId);
             if (!socket) return;

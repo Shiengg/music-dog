@@ -61,9 +61,12 @@ const CAM = {
 export type GameCallbacks = {
   onLocalMove(x: number, z: number): void;
   onLocalEmote(id: EmoteId | null): void;
-  /** What E would do right now (null = nothing in reach), and whether someone is in punching reach. */
-  onPrompt(label: string | null, canPunch: boolean): void;
+  /** What E would do right now (null = nothing in reach), whether someone is in punching reach,
+   *  and whether a jump is possible (not seated, knocked out or mid stage hop). */
+  onPrompt(label: string | null, canPunch: boolean, canJump: boolean): void;
   onPunch(dir: number): void;
+  /** Space: we jumped; the server relays it to everyone else. */
+  onJump(): void;
   onDjClaim(): void;
   onDjLeave(): void;
   /** E at the bar: show the drinks menu. */
@@ -115,6 +118,7 @@ export class LoungeGame {
   private promptLabel: string | null = null;
   private hop: Hop | null = null;
   private promptPunch = false;
+  private promptJump = false;
   readonly fx = new StageFx();
   private readonly bursts = new BurstFx();
   /** Floating "3… 2… 1… DÔ!" over each toast, keyed by cheers id. */
@@ -349,6 +353,19 @@ export class LoungeGame {
     local.playPunch();
     sfx.whoosh(0.7);
     this.cb.onPunch(local.heading);
+  }
+
+  /** Space: jump. Walking carries on underneath; a dance stops (like moving does). */
+  jump(): void {
+    const local = this.avatars.local;
+    if (!local || this.hop || !this.inputEnabled || local.emote === 'sit') return;
+    if (!local.playJump()) return;
+    local.onLand ??= () => sfx.land(0.5);
+    if (local.emote) {
+      local.setEmote(null);
+      this.cb.onLocalEmote(null);
+    }
+    this.cb.onJump();
   }
 
   // ---------- bar ----------
@@ -883,10 +900,12 @@ export class LoungeGame {
     this.interaction = it;
     const label = it?.label ?? null;
     const canPunch = !ko && !this.hop && local.emote !== 'sit' && !this.isDj() && this.someoneInReach();
-    if (label !== this.promptLabel || canPunch !== this.promptPunch) {
+    const canJump = !ko && !this.hop && local.emote !== 'sit';
+    if (label !== this.promptLabel || canPunch !== this.promptPunch || canJump !== this.promptJump) {
       this.promptLabel = label;
       this.promptPunch = canPunch;
-      this.cb.onPrompt(label, canPunch);
+      this.promptJump = canJump;
+      this.cb.onPrompt(label, canPunch, canJump);
     }
 
     const now = performance.now();
@@ -1008,6 +1027,10 @@ export class LoungeGame {
     if (e.code === 'KeyE' && !e.repeat && this.inputEnabled) this.interact();
     if (e.code === 'KeyF' && !e.repeat && this.inputEnabled) this.punch();
     if (e.code === 'KeyC' && !e.repeat && this.inputEnabled) this.cheers();
+    if (e.code === 'Space' && !e.repeat && this.inputEnabled) {
+      e.preventDefault(); // no page scroll / button press
+      this.jump();
+    }
     if (e.code === 'Escape' && !e.repeat && this.inputEnabled && this.cineActive) this.getUp();
   };
 

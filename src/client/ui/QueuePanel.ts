@@ -92,7 +92,7 @@ export class QueuePanel {
     const text = el('div', 'qi-text');
     text.appendChild(el('span', 'qi-title', hit.title));
     text.lastElementChild!.setAttribute('title', hit.title);
-    text.appendChild(el('span', 'qi-sub', [hit.author, fmt(hit.duration)].filter(Boolean).join(' · ')));
+    text.appendChild(el('span', 'qi-sub', [hit.author, hit.live ? '🔴 Trực tiếp' : fmt(hit.duration)].filter(Boolean).join(' · ')));
     const add = el('button', 'icon-btn hit-add', '+');
     add.type = 'button';
     add.title = 'Thêm vào hàng đợi';
@@ -159,7 +159,9 @@ export class QueuePanel {
         const text = el('div', 'qi-text');
         text.appendChild(el('span', 'qi-title', item.title));
         const sub = el('span', 'qi-sub');
-        sub.append(el('span', `src ${item.source}`, sourceLabel(item.source)), document.createTextNode(` · ${item.addedByName}`));
+        sub.append(el('span', `src ${item.source}`, sourceLabel(item.source)));
+        if (item.live) sub.append(el('span', 'src live', 'TRỰC TIẾP'));
+        sub.append(document.createTextNode(` · ${item.addedByName}`));
         text.appendChild(sub);
         li.append(img, text);
         const actions = el('div', 'qi-actions');

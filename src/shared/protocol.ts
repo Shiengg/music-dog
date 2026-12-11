@@ -179,6 +179,8 @@ export const FIGHT = {
   dmgMax: 16,
   koMs: 4000,
 } as const;
+/** Space: a jump in place (or while walking). Shown to everyone; it changes nothing on the server. */
+export const JUMP = { cooldownMs: 550 } as const;
 export const DJ_FX = ['airhorn', 'strobe', 'confetti', 'smoke', 'colors'] as const;
 export type DjFx = (typeof DJ_FX)[number];
 export const KICK_VOTE_MS = 30_000;
@@ -234,6 +236,11 @@ export type QueueItem = {
   addedByName: string;
   /** Set on tracks that came in together from one pasted playlist, so they can be dropped together. */
   batch?: { id: string; title: string };
+  /**
+   * A YouTube livestream. Everyone watches at the live edge instead of a shared clock (a few seconds
+   * apart), it cannot be paused or seeked, and it plays until skipped or the stream ends.
+   */
+  live?: boolean;
 };
 
 export type Playback = {
@@ -305,7 +312,7 @@ export type JoinRequest = {
 export type Ack<T = undefined> = { ok: true; data?: T } | { ok: false; error: string; code?: string };
 
 /** One YouTube search result; the thumbnail is loaded straight from i.ytimg.com by the browser. */
-export type SearchHit = { mediaId: string; title: string; author: string; duration: number };
+export type SearchHit = { mediaId: string; title: string; author: string; duration: number; live?: boolean };
 
 /** What a pasted playlist added. `cut`: why fewer than the whole playlist went in. */
 export type PlaylistAdded = { added: number; title: string; cut: 'playlist' | 'yours' | 'full' | null };
@@ -348,6 +355,7 @@ export interface ClientToServerEvents {
   'rtc:signal': (msg: { to: string; data: unknown }) => void;
   /** dir: facing angle of the puncher (atan2(x, z)). */
   punch: (req: { dir: number }) => void;
+  jump: () => void;
   'dj:claim': () => void;
   'dj:leave': () => void;
   'dj:fx': (fx: DjFx) => void;
@@ -368,6 +376,7 @@ export interface ServerToClientEvents {
   mic: (e: { memberId: string; on: boolean }) => void;
   'rtc:signal': (msg: { from: string; data: unknown }) => void;
   punch: (e: { memberId: string; dir: number }) => void;
+  jump: (e: { memberId: string }) => void;
   hit: (hit: Hit) => void;
   hp: (e: { memberId: string; hp: number }) => void;
   'dj:update': (djId: string | null) => void;

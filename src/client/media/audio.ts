@@ -71,6 +71,31 @@ export const sfx = {
     o.stop(t + 0.35);
   },
 
+  /** Soft thump of feet landing from a jump. */
+  land(vol = 1): void {
+    if (vol < 0.02) return;
+    const { c, out } = bus();
+    const t = c.currentTime;
+    const n = c.createBufferSource();
+    n.buffer = noise(c);
+    const lp = c.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 650;
+    const ng = c.createGain();
+    env(ng, t, 0.35 * vol, 0.002, 0.06);
+    n.connect(lp).connect(ng).connect(out);
+    n.start(t);
+    n.stop(t + 0.1);
+    const o = c.createOscillator();
+    o.frequency.setValueAtTime(95, t);
+    o.frequency.exponentialRampToValueAtTime(48, t + 0.1);
+    const og = c.createGain();
+    env(og, t, 0.45 * vol, 0.003, 0.1);
+    o.connect(og).connect(out);
+    o.start(t);
+    o.stop(t + 0.2);
+  },
+
   /** Air swish for a punch that hits nothing. */
   whoosh(vol = 1): void {
     if (vol < 0.02) return;

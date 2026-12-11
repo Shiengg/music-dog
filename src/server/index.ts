@@ -226,6 +226,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('punch', (req) => limits.punch.take() && room()?.punch(socket.id, Number(req?.dir)));
+  socket.on('jump', () => limits.jump.take() && room()?.jump(socket.id));
   socket.on('dj:claim', () => limits.action.take() && room()?.claimDj(socket.id));
   socket.on('dj:leave', () => limits.action.take() && room()?.leaveDj(socket.id));
   socket.on('dj:fx', (fx) => limits.fx.take() && room()?.djFx(socket.id, fx));

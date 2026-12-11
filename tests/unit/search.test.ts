@@ -43,11 +43,10 @@ describe('toHits', () => {
     ]);
   });
 
-  it('drops live, upcoming, non-video, duplicate, bad-id, zero-length and over-long results', () => {
+  it('drops upcoming, non-video, duplicate, bad-id, zero-length and over-long results', () => {
     const hits = toHits([
       video(),
       video(), // duplicate
-      video({ video_id: 'aaaaaaaaaa1', is_live: true }),
       video({ video_id: 'aaaaaaaaaa2', is_upcoming: true }),
       { type: 'Channel', video_id: 'aaaaaaaaaa3' },
       video({ video_id: 'bad id' }),
@@ -57,6 +56,13 @@ describe('toHits', () => {
     ]);
     expect(hits.map((h) => h.mediaId)).toEqual(['dQw4w9WgXcQ', 'aaaaaaaaaa6']);
     expect(hits[1]).toMatchObject({ title: 'Video YouTube', author: '' });
+  });
+
+  it('keeps streams that are live now, flagged, with no length', () => {
+    const hits = toHits([video({ video_id: 'aaaaaaaaaa1', is_live: true, duration: { seconds: 0 } })]);
+    expect(hits).toEqual([
+      { mediaId: 'aaaaaaaaaa1', title: 'Never Gonna Give You Up', author: 'Rick Astley', duration: 0, live: true },
+    ]);
   });
 
   it('keeps at most 15', () => {

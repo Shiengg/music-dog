@@ -33,6 +33,7 @@ export function createLimits() {
     // offers/answers + a burst of ICE candidates per peer
     signal: new TokenBucket(200, 40),
     punch: new TokenBucket(4, 3),
+    jump: new TokenBucket(3, 2),
     fx: new TokenBucket(4, 1.5),
     react: new TokenBucket(8, 3),
     // password guesses / knocking

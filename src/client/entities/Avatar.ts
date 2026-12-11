@@ -47,6 +47,10 @@ function starTexture(): THREE.CanvasTexture {
 }
 
 type Action = { kind: 'punch' | 'hit' | 'ko' | 'cheers'; start: number; side: number; until: number };
+
+/** Jump timing (s) and apex height (world units): a quick crouch, the hop, a squash on landing. */
+const JUMP = { crouch: 0.07, air: 0.58, land: 0.14, height: 1.4 } as const;
+const JUMP_TOTAL = JUMP.crouch + JUMP.air + JUMP.land;
 const BOX = new THREE.Box3();
 const PART = new THREE.Box3();
 
@@ -118,6 +122,11 @@ export class Avatar {
   private drinkId: DrinkId | null = null;
   /** Smoothed height of the feet: position.y is the target; changes play as a little hop. */
   private readonly hop = new HopArc();
+  /** When the current jump started (s, performance clock; may be ahead for a delayed remote jump). */
+  private jumpStart: number | null = null;
+  /** Called once when a jump touches down (the local player plays a thump). */
+  onLand: (() => void) | null = null;
+  private readonly shadow: THREE.Mesh;
   private readonly base = neutral();
   private readonly emo = neutral();
 
@@ -127,7 +136,7 @@ export class Avatar {
     this.darkMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
     this.lightMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
 
-    const shadow = new THREE.Mesh(geo.shadow, shared.shadow);
+    const shadow = (this.shadow = new THREE.Mesh(geo.shadow, shared.shadow));
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.015;
     shadow.renderOrder = 1;
@@ -347,6 +356,22 @@ export class Avatar {
     this.action = { kind: 'punch', start: now, side: this.punchSide, until: now + 0.32 };
   }
 
+  /**
+   * Jump in place (walking carries on underneath). `delay`: start this many seconds from now, so a
+   * remote jump lines up with its interpolated walk. False while already in the air or knocked out.
+   */
+  playJump(delay = 0): boolean {
+    const now = performance.now() / 1000;
+    if (this.knockedOut || this.jumping(now)) return false;
+    this.jumpStart = now + Math.max(0, delay);
+    this.landed = false;
+    return true;
+  }
+
+  private jumping(now: number): boolean {
+    return this.jumpStart !== null && now < this.jumpStart + JUMP_TOTAL;
+  }
+
   /** Took a hit; `koSeconds` > 0 = knocked out (lie down, stars). */
   playHit(koSeconds = 0): void {
     const now = performance.now() / 1000;
@@ -363,6 +388,51 @@ export class Avatar {
   wakeUp(): void {
     if (this.action?.kind === 'ko') this.action.until = Math.min(this.action.until, performance.now() / 1000);
   }
+
+  /** Jump pose on top of everything else; returns 0..1 of the apex height (for the shadow). */
+  private applyJump(out: Pose, now: number): number {
+    if (this.jumpStart === null) return 0;
+    const u = now - this.jumpStart;
+    if (u < 0) return 0;
+    if (u >= JUMP_TOTAL) {
+      this.jumpStart = null;
+      return 0;
+    }
+    const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+    if (u < JUMP.crouch) {
+      // anticipation: dip and squash
+      const k = Math.sin((u / JUMP.crouch) * (Math.PI / 2));
+      out.y -= 0.07 * k;
+      out.sy *= 1 - 0.12 * k;
+      return 0;
+    }
+    if (u < JUMP.crouch + JUMP.air) {
+      const a = (u - JUMP.crouch) / JUMP.air;
+      const h = 4 * a * (1 - a); // parabola, 1 at the apex
+      out.y += JUMP.height * h;
+      // stretch on the way up, round out at the top
+      out.sy *= 1 + 0.1 * Math.max(0, 1 - a * 2.2);
+      const tuck = Math.sin(a * Math.PI);
+      out.legLx = mix(out.legLx, -0.55, tuck);
+      out.legRx = mix(out.legRx, -0.35, tuck);
+      out.armLz = mix(out.armLz, -1.5, tuck);
+      if (!this.drinkId) out.armRz = mix(out.armRz, 1.5, tuck); // keep the drink level
+      out.headX = mix(out.headX, -0.12, tuck);
+      return h;
+    }
+    const l = (u - JUMP.crouch - JUMP.air) / JUMP.land;
+    if (this.onLand && l < 0.5 && !this.landed) {
+      this.landed = true;
+      this.onLand();
+    }
+    // landing: squash and recover
+    const k = Math.sin(l * Math.PI);
+    out.y -= 0.08 * k;
+    out.sy *= 1 - 0.16 * k;
+    return 0;
+  }
+
+  private landed = false;
 
   private applyAction(out: Pose, now: number): void {
     const act = this.action;
@@ -570,6 +640,9 @@ export class Avatar {
       out.armRz = out.armRz + (0.12 - out.armRz) * k;
     }
     this.applyAction(out, nowS);
+    const air = this.applyJump(out, nowS);
+    // The blob shadow stays on the floor and shrinks as the body rises.
+    this.shadow.scale.setScalar(1 - 0.4 * air);
 
     // Height changes (stage, sofa) hop instead of popping.
     this.root.position.set(this.position.x, this.hop.update(this.position.y, dt), this.position.z);
