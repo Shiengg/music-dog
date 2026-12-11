@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { tracePoolAim } from '../../src/client/ui/poolAim';
+import { tracePoolAim } from '../../src/client/world/poolAim';
 import { PoolMatch } from '../../src/server/PoolMatch';
 import { POOL, rackPool, type PoolState } from '../../src/shared/pool';
 import { RING, normalizeLook, type Member } from '../../src/shared/protocol';

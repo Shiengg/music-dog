@@ -1,29 +1,18 @@
-import { POOL, POOL_COLORS, POOL_POCKETS, poolGroup, type PoolAction, type PoolBall, type PoolState } from '../../shared/pool';
+import { poolGroup, type PoolAction, type PoolState } from '../../shared/pool';
 import type { Ack } from '../../shared/protocol';
 import { $ } from './dom';
-import { tracePoolAim } from './poolAim';
+import type { PoolPreview } from '../world/PoolGuide';
 
-const SCALE = 294;
-const BALL_RADIUS = POOL.radius * SCALE;
-const SNAPSHOT_MS = 50;
-const SPRITE_SIZE = 28;
 const GROUP_LABEL = { solids: 'Trơn', stripes: 'Sọc' };
 
 export class PoolPanel {
-  private readonly dialog = $<HTMLDialogElement>('#pool-table');
-  private readonly canvas = $<HTMLCanvasElement>('#pool-board');
-  private readonly ctx = this.canvas.getContext('2d')!;
+  private readonly panel = $('#pool-table');
+  private readonly closeButton = $<HTMLButtonElement>('#pool-close');
   private readonly angle = $<HTMLInputElement>('#pool-angle');
   private readonly power = $<HTMLInputElement>('#pool-power');
   private readonly placeX = $<HTMLInputElement>('#pool-x');
   private readonly placeZ = $<HTMLInputElement>('#pool-z');
   private readonly error = $('#pool-error');
-  private readonly background = document.createElement('canvas');
-  private sprites: HTMLCanvasElement[] = [];
-  private shownBalls: PoolBall[] = [];
-  private sourceBalls: PoolBall[] = [];
-  private blendStart = 0;
-  private frame: number | null = null;
   private state: PoolState | null = null;
   private selfId: string | null = null;
   private pending = false;
@@ -34,9 +23,10 @@ export class PoolPanel {
   constructor(
     private readonly send: (action: PoolAction, done: (ack: Ack) => void) => void,
     private readonly onOpenChange: (open: boolean) => void,
+    private readonly preview: (preview: PoolPreview) => void,
   ) {
     window.addEventListener('keydown', (event) => {
-      if (!this.dialog.open) return;
+      if (this.panel.hidden) return;
       const shoot = event.code === 'Space' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
       if (!shoot && event.key !== 'Escape' && event.code !== 'F7') return;
       event.preventDefault();
@@ -45,115 +35,81 @@ export class PoolPanel {
       if (shoot) this.shoot();
       if (event.key === 'Escape') this.close();
     }, true);
-    this.dialog.addEventListener('close', () => {
-      if (this.dialog.open) return;
-      this.stopAnimation();
-      this.onOpenChange(false);
-    });
+    this.closeButton.onclick = () => this.close();
     for (const kind of ['join', 'practice', 'rematch', 'leave'] as const) {
       $(`#pool-${kind}`).onclick = () => this.act({ kind });
     }
     $('#pool-shoot').onclick = () => this.shoot();
     $('#pool-place').onclick = () => this.act({ kind: 'place', ...this.placement });
-    for (const input of [this.angle, this.power, this.placeX, this.placeZ]) input.oninput = () => this.draw();
-    this.canvas.onpointerdown = (event) => this.point(event, true);
-    this.canvas.onpointermove = (event) => {
-      if (event.pointerType === 'mouse' || event.buttons === 1) this.point(event, false);
-    };
+    for (const input of [this.angle, this.power, this.placeX, this.placeZ]) {
+      input.oninput = () => this.updatePreview();
+    }
   }
 
   open(): void {
-    if (this.dialog.open) return;
+    if (!this.panel.hidden) return;
     this.error.hidden = true;
-    this.dialog.showModal();
+    this.panel.hidden = false;
+    document.body.classList.add('pool-view');
+    $('#app').scrollTo(0, 0);
+    $('#hud').inert = true;
     this.onOpenChange(true);
-    this.prepareCanvas();
-    this.showLatestPositions();
     this.render();
+    this.closeButton.focus({ preventScroll: true });
   }
 
   close(): void {
-    this.dialog.close();
-    this.stopAnimation();
+    if (this.panel.hidden) return;
+    this.panel.hidden = true;
+    document.body.classList.remove('pool-view');
+    $('#app').scrollTo(0, 0);
+    $('#hud').inert = false;
+    this.onOpenChange(false);
+    this.preview(null);
     this.pending = false;
     this.requestId++;
+    if (!$('#interact').hidden) $('#interact').focus({ preventScroll: true });
   }
 
   sync(state: PoolState | null, selfId: string | null): void {
-    const previous = this.state;
-    const samePlayer = this.selfId === selfId;
+    const rolling = this.state?.phase === 'rolling' && state?.phase === 'rolling' && this.selfId === selfId;
     this.state = state;
     this.selfId = selfId;
-    if (!this.dialog.open) return;
-    if (samePlayer && previous?.phase === 'rolling' && state
-        && (state.phase === 'rolling' || state.phase === 'aim' || state.phase === 'finished')) {
-      this.sourceBalls = this.shownBalls.map((ball) => ({ ...ball }));
-      this.blendStart = performance.now();
-      this.scheduleFrame();
-      if (state.phase === 'rolling') return;
-    } else {
-      this.stopAnimation();
-      this.showLatestPositions();
-    }
-    this.render();
+    if (!this.panel.hidden && !rolling) this.render();
   }
-
-  private showLatestPositions(): void {
-    this.shownBalls = this.state?.balls.map((ball) => ({ ...ball })) ?? [];
-  }
-
-  private scheduleFrame(): void {
-    this.frame ??= requestAnimationFrame(this.animate);
-  }
-
-  private stopAnimation(): void {
-    if (this.frame !== null) cancelAnimationFrame(this.frame);
-    this.frame = null;
-  }
-
-  private readonly animate = (now: number): void => {
-    this.frame = null;
-    if (!this.dialog.open || !this.state) return;
-    const amount = Math.min(1, Math.max(0, (now - this.blendStart) / SNAPSHOT_MS));
-    this.state.balls.forEach((target, i) => {
-      const start = this.sourceBalls[i];
-      const ball = this.shownBalls[i];
-      ball.x = start.x + (target.x - start.x) * amount;
-      ball.z = start.z + (target.z - start.z) * amount;
-      ball.pocketed = target.pocketed && (start.pocketed || amount === 1);
-    });
-    this.draw();
-    if (amount < 1) this.scheduleFrame();
-  };
 
   private get radians(): number {
-    return Number(this.angle.value) * Math.PI / 180;
+    return this.angle.valueAsNumber * Math.PI / 180;
   }
 
   private get placement(): { x: number; z: number } {
-    return { x: Number(this.placeX.value) / 100, z: Number(this.placeZ.value) / 100 };
+    return { x: this.placeX.valueAsNumber / 100, z: this.placeZ.valueAsNumber / 100 };
   }
 
-  private point(event: PointerEvent, commit: boolean): void {
-    if (this.pending || (!this.canAim && !this.canPlace)) return;
-    const rect = this.canvas.getBoundingClientRect();
-    const x = ((event.clientX - rect.left) * this.canvas.width / rect.width - this.canvas.width / 2) / SCALE;
-    const z = ((event.clientY - rect.top) * this.canvas.height / rect.height - this.canvas.height / 2) / SCALE;
-    if (this.canPlace) {
-      if (!commit) return;
-      this.placeX.value = String(Math.round(x * 100));
-      this.placeZ.value = String(Math.round(z * 100));
+  point(x: number, z: number, commit: boolean): void {
+    if (this.panel.hidden || this.pending) return;
+    if (this.canPlace && commit) {
+      this.placeX.valueAsNumber = Math.round(x * 100);
+      this.placeZ.valueAsNumber = Math.round(z * 100);
       this.act({ kind: 'place', x, z });
-    } else {
+    } else if (this.canAim) {
       const cue = this.state!.balls[0];
       this.angle.value = (Math.atan2(z - cue.z, x - cue.x) * 180 / Math.PI).toFixed(1);
-      this.draw();
+      this.updatePreview();
     }
+  }
+
+  private updatePreview(): void {
+    if (this.panel.hidden) return;
+    const power = this.power.valueAsNumber;
+    $('#pool-force-value').textContent = `${power}%`;
+    this.preview(this.canAim ? { kind: 'aim', angle: this.radians, power: power / 100 }
+      : this.canPlace ? { kind: 'place', ...this.placement } : null);
   }
 
   private shoot(): void {
     if (!this.canAim) return;
-    this.act({ kind: 'shoot', angle: this.radians, power: Number(this.power.value) / 100 });
+    this.act({ kind: 'shoot', angle: this.radians, power: this.power.valueAsNumber / 100 });
   }
 
   private act(action: PoolAction): void {
@@ -167,7 +123,7 @@ export class PoolPanel {
       this.pending = false;
       this.error.hidden = ack.ok;
       if (!ack.ok) this.error.textContent = ack.error;
-      if (this.dialog.open) this.render();
+      if (!this.panel.hidden) this.render();
     });
   }
 
@@ -201,6 +157,8 @@ export class PoolPanel {
     const statusEl = $('#pool-status');
     if (statusEl.textContent !== status) statusEl.textContent = status;
     $('#pool-aim').hidden = !this.canAim;
+    $('#pool-force').hidden = !this.canAim;
+    this.power.disabled = this.pending;
     $('#pool-placement').hidden = !this.canPlace;
     for (const [id, visible] of Object.entries({
       join: !!s && (s.phase === 'idle' || (s.phase === 'waiting' && !seated)),
@@ -214,139 +172,9 @@ export class PoolPanel {
     }
     $<HTMLButtonElement>('#pool-shoot').disabled = this.pending;
     $<HTMLButtonElement>('#pool-place').disabled = this.pending;
-    if (focused instanceof HTMLElement && this.dialog.contains(focused) && focused.closest('[hidden]')) {
-      this.dialog.querySelector<HTMLButtonElement>('[autofocus]')?.focus();
+    if (focused instanceof HTMLElement && this.panel.contains(focused) && focused.closest('[hidden]')) {
+      this.closeButton.focus({ preventScroll: true });
     }
-    this.draw();
-  }
-
-  private prepareCanvas(): void {
-    if (this.background.width === this.canvas.width) return;
-    this.background.width = this.canvas.width;
-    this.background.height = this.canvas.height;
-    const { background: canvas } = this;
-    const ctx = canvas.getContext('2d')!;
-    const halfX = POOL.halfX * SCALE;
-    const halfZ = POOL.halfZ * SCALE;
-    ctx.fillStyle = '#382820';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.save();
-    ctx.translate(canvas.width / 2, canvas.height / 2);
-    ctx.fillStyle = '#143d31';
-    ctx.fillRect(-halfX - 11, -halfZ - 11, (halfX + 11) * 2, (halfZ + 11) * 2);
-    ctx.fillStyle = '#216f53';
-    ctx.fillRect(-halfX, -halfZ, halfX * 2, halfZ * 2);
-    for (const sign of [-1, 1]) {
-      for (const offset of [-0.75, -0.5, -0.25, 0.25, 0.5, 0.75]) {
-        ctx.fillStyle = '#c8a476';
-        ctx.fillRect(halfX * offset - 2, sign * (halfZ + 20) - 2, 4, 4);
-      }
-    }
-    for (const { x, z } of POOL_POCKETS) {
-      ctx.fillStyle = '#101716';
-      ctx.beginPath();
-      ctx.arc(x * SCALE, z * SCALE, POOL.pocketRadius * SCALE, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-    this.sprites = POOL_COLORS.map((_, id) => {
-      const sprite = document.createElement('canvas');
-      sprite.width = sprite.height = SPRITE_SIZE;
-      this.paintBall(sprite.getContext('2d')!, id, SPRITE_SIZE / 2, SPRITE_SIZE / 2, BALL_RADIUS);
-      return sprite;
-    });
-  }
-
-  private draw(): void {
-    if (!this.dialog.open) return;
-    const { ctx, canvas, state } = this;
-    ctx.drawImage(this.background, 0, 0);
-    ctx.save();
-    ctx.translate(canvas.width / 2, canvas.height / 2);
-    for (const { id, x, z, pocketed } of this.shownBalls) {
-      if (!pocketed) this.drawBall(id, x, z);
-    }
-    if (this.canAim && state) this.drawAim(state.balls);
-    if (this.canPlace) {
-      const { x, z } = this.placement;
-      ctx.globalAlpha = 0.55;
-      this.drawBall(0, x, z);
-    }
-    ctx.restore();
-  }
-
-  private drawAim(balls: PoolBall[]): void {
-    const { ctx } = this;
-    const cue = balls[0];
-    const { point, hit } = tracePoolAim(cue, this.radians, balls, cue.id);
-    ctx.save();
-    ctx.strokeStyle = '#fffcec';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 5]);
-    ctx.beginPath();
-    const inset = Math.min(POOL.radius, Math.hypot(point.x - cue.x, point.z - cue.z));
-    ctx.moveTo((cue.x + Math.cos(this.radians) * inset) * SCALE, (cue.z + Math.sin(this.radians) * inset) * SCALE);
-    ctx.lineTo(point.x * SCALE, point.z * SCALE);
-    ctx.stroke();
-    if (hit) {
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.arc(point.x * SCALE, point.z * SCALE, BALL_RADIUS, 0, Math.PI * 2);
-      ctx.stroke();
-      const angle = Math.atan2(hit.z - point.z, hit.x - point.x);
-      const travel = tracePoolAim(hit, angle, balls.filter(({ id }) => id !== cue.id), hit.id).distance;
-      const length = Math.min(travel, 0.48) * SCALE;
-      // Use a compact arrow on the ball when the next ball is already touching it.
-      const room = length > BALL_RADIUS + 8;
-      const tip = room ? length : BALL_RADIUS;
-      ctx.translate(hit.x * SCALE, hit.z * SCALE);
-      ctx.rotate(angle);
-      ctx.beginPath();
-      ctx.moveTo(room ? BALL_RADIUS : -3, 0);
-      ctx.lineTo(tip, 0);
-      ctx.moveTo(tip - 7, -4);
-      ctx.lineTo(tip, 0);
-      ctx.lineTo(tip - 7, 4);
-      ctx.strokeStyle = '#342516';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      ctx.strokeStyle = '#ffdb8c';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  private drawBall(id: number, x: number, z: number): void {
-    this.ctx.drawImage(this.sprites[id], x * SCALE - SPRITE_SIZE / 2, z * SCALE - SPRITE_SIZE / 2);
-  }
-
-  private paintBall(ctx: CanvasRenderingContext2D, id: number, x: number, y: number, radius: number): void {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, Math.PI * 2);
-    ctx.fillStyle = id > 8 ? POOL_COLORS[0] : POOL_COLORS[id];
-    ctx.shadowColor = '#0a1c16';
-    ctx.shadowBlur = 3;
-    ctx.shadowOffsetY = 2;
-    ctx.fill();
-    ctx.shadowColor = 'transparent';
-    if (id > 8) {
-      ctx.clip();
-      ctx.fillStyle = POOL_COLORS[id];
-      ctx.fillRect(x - radius, y - radius * 0.48, radius * 2, radius * 0.96);
-    }
-    if (id !== 0) {
-      ctx.fillStyle = POOL_COLORS[0];
-      ctx.beginPath();
-      ctx.arc(x, y, radius * 0.62, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.font = 'bold 8px system-ui';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#171717';
-      ctx.fillText(String(id), x, y + 0.5);
-    }
-    ctx.restore();
+    this.updatePreview();
   }
 }

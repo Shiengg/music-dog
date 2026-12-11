@@ -7,6 +7,14 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.6.0] - 2026-12-11
+
+### Changed
+
+- Play pool directly in the 3D lounge with the camera framed at the end of the table. Point or tap on the cloth to aim with the cue and object-ball guide.
+- Drag the vertical power bar down to pull the cue back and increase force. Move it up for a softer shot, then press Space or tap Shoot.
+- The 3D table interpolates ball positions between server updates and targets at least 60 FPS during play.
+
 ## [1.5.3] - 2026-12-11
 
 ### Fixed

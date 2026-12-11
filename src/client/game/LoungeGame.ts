@@ -30,7 +30,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Loop } from '../../core/Loop';
 import { AdaptiveResolution } from './AdaptiveResolution';
 import { AvatarManager, type Seat } from '../entities/AvatarManager';
-import { nearPool } from '../../shared/pool';
+import { nearPool, POOL } from '../../shared/pool';
 import { POOL_COLLIDER, PoolTable } from '../world/PoolTable';
 import { AVATAR_RADIUS, hit, nearestFree, resolveMove, type Box } from '../world/colliders';
 import { SCREEN, WATCH_SCREEN, type LoungeBuild } from '../world/LoungeScene';
@@ -84,6 +84,7 @@ export type GameCallbacks = {
   /** E at the bar: show the drinks menu. */
   onBarMenu(): void;
   onPoolMenu(): void;
+  onPoolPoint(x: number, z: number, commit: boolean): void;
   /** C with a drink in hand: "1, 2, 3, dô!". */
   onCheers(): void;
   /** Cinema mode started (sat in a cinema seat) or ended. */
@@ -125,6 +126,8 @@ export class LoungeGame {
   private readonly keys = new Set<string>();
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
+  private readonly poolPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -POOL.height - POOL.radius * POOL.scale);
+  private readonly poolPoint = new THREE.Vector3();
   private readonly floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly marker: THREE.Mesh;
   private key!: THREE.DirectionalLight;
@@ -901,14 +904,17 @@ export class LoungeGame {
   }
 
   private update(dt: number, t: number): void {
-    this.pool.update(1 - Math.exp(-dt * 34));
     const start = performance.now();
+    this.pool.update(start);
     this.elapsed = t;
     this.updateLocal(dt);
     this.avatars.updateLocal(dt, t);
-    this.updateCamera(dt);
-    this.updateCinema(dt);
-    this.avatars.updateRemotes(dt, t, this.camera, QUALITY[this.quality].avatarDetailDistance);
+    if (this.poolFocused) this.updatePoolCamera();
+    else {
+      this.updateCamera(dt);
+      this.updateCinema(dt);
+    }
+    if (!this.poolFocused) this.avatars.updateRemotes(dt, t, this.camera, QUALITY[this.quality].avatarDetailDistance);
     this.lounge.update(t);
     if (this.quality !== 'low') {
       this.fx.update(dt, t);
@@ -948,6 +954,7 @@ export class LoungeGame {
   }
 
   private updateLocal(dt: number): void {
+    if (this.poolFocused) return;
     const local = this.avatars.local;
     if (!local) return;
     const p = local.position;
@@ -1069,16 +1076,39 @@ export class LoungeGame {
 
   private maxFps(): number {
     if (!this.inputEnabled) return FPS_BACKDROP;
+    if (this.poolFocused) return Math.max(60, this.frameRate);
     return this.cine >= 1 ? FPS_CINEMA : this.frameRate;
   }
 
   setPoolFocused(focused: boolean): void {
     this.poolFocused = focused;
     this.lastFrameAt = 0;
+    this.clearKeys();
+    this.moveTarget = null;
+    this.drag = null;
+    this.touches.clear();
+    this.pinchDist = 0;
+    this.avatars.group.visible = !focused;
+    this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled;
+    this.updateViewFov();
+    if (focused) this.updatePoolCamera();
+    else this.updateCamera(0);
+  }
+
+  private updatePoolCamera(): void {
+    const fit = Math.max(1, 0.75 / this.camera.aspect);
+    const portrait = this.camera.aspect < 1;
+    this.camera.position.set(POOL.x - (portrait ? 6.4 : 7.25) * fit, POOL.height + (portrait ? 5.35 : 6) * fit, POOL.z);
+    this.camera.lookAt(POOL.x - 0.18, POOL.height, POOL.z);
+    this.camera.updateMatrixWorld();
+  }
+
+  private updateViewFov(): void {
+    this.camera.fov = this.poolFocused ? (this.camera.aspect < 1 ? 50 : 40) : this.baseFov;
+    this.camera.updateProjectionMatrix();
   }
 
   private render(): void {
-    if (this.poolFocused) return;
     const now = performance.now();
     if (this.lastFrameAt) {
       const interval = now - this.lastFrameAt;
@@ -1087,14 +1117,14 @@ export class LoungeGame {
     }
     this.lastFrameAt = now;
     const shadows = this.renderer.shadowMap;
-    shadows.autoUpdate = this.quality === 'high' && this.cine < 1;
-    if (this.quality === 'medium' && this.cine < 1 && now >= this.nextShadowAt - 1) {
+    shadows.autoUpdate = !this.poolFocused && this.quality === 'high' && this.cine < 1;
+    if (!this.poolFocused && this.quality === 'medium' && this.cine < 1 && now >= this.nextShadowAt - 1) {
       shadows.needsUpdate = true;
       this.nextShadowAt = Math.max(now, this.nextShadowAt + MEDIUM_SHADOW_INTERVAL_MS);
     }
     this.renderer.render(this.scene, this.camera);
     this.video.render(this.camera);
-    this.labelRenderer.render(this.scene, this.camera);
+    if (!this.poolFocused) this.labelRenderer.render(this.scene, this.camera);
   }
 
   private readonly onResize = () => {
@@ -1107,8 +1137,8 @@ export class LoungeGame {
     const hfov = THREE.MathUtils.degToRad(54);
     const vfov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(hfov / 2) / aspect));
     this.baseFov = Math.min(100, Math.max(58, vfov));
-    this.camera.fov = this.baseFov;
-    this.camera.updateProjectionMatrix();
+    this.updateViewFov();
+    if (this.poolFocused) this.updatePoolCamera();
     this.renderer.setPixelRatio(this.resolution.pixelRatio);
     this.renderer.setSize(w, h, false);
     this.video.resize(w, h);
@@ -1117,8 +1147,24 @@ export class LoungeGame {
 
   // Pointer: drag (mouse any button / one finger) orbits the camera; a click or tap without dragging walks there;
   // two fingers pinch to zoom.
+  private aimPoolAt(e: PointerEvent, commit: boolean): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.ndc.set((e.clientX - rect.left) / rect.width * 2 - 1, 1 - (e.clientY - rect.top) / rect.height * 2);
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    if (!this.raycaster.ray.intersectPlane(this.poolPlane, this.poolPoint)) return;
+    const x = (this.poolPoint.x - POOL.x) / POOL.scale;
+    const z = (this.poolPoint.z - POOL.z) / POOL.scale;
+    if (Math.abs(x) <= POOL.halfX + POOL.rail && Math.abs(z) <= POOL.halfZ + POOL.rail) {
+      this.cb.onPoolPoint(x, z, commit);
+    }
+  }
+
   private readonly onPointerDown = (e: PointerEvent) => {
     if (!this.inputEnabled) return;
+    if (this.poolFocused) {
+      if (e.isPrimary && e.button === 0) this.aimPoolAt(e, true);
+      return;
+    }
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.touches.size === 2) {
       const [a, b] = [...this.touches.values()];
@@ -1131,6 +1177,10 @@ export class LoungeGame {
   };
 
   private readonly onPointerMove = (e: PointerEvent) => {
+    if (this.poolFocused) {
+      if (e.isPrimary && (e.pointerType === 'mouse' || e.buttons === 1)) this.aimPoolAt(e, false);
+      return;
+    }
     if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.touches.size === 2) {
       const [a, b] = [...this.touches.values()];
@@ -1165,7 +1215,7 @@ export class LoungeGame {
   };
 
   private setDistance(d: number): void {
-    if (this.cineActive) return;
+    if (this.cineActive || this.poolFocused) return;
     this.dist = Math.min(CAM.distMax, Math.max(CAM.distMin, d));
   }
 
@@ -1175,7 +1225,7 @@ export class LoungeGame {
   };
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (!this.inputEnabled || isTyping(e.target) || (e.target instanceof Element && e.target.closest('#pool-table'))) return;
+    if (!this.inputEnabled || this.poolFocused || isTyping(e.target)) return;
     if (e.code === 'Space') {
       const target = e.target instanceof Element ? e.target : null;
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey ||

@@ -473,6 +473,7 @@ test('two players join the pool table and share an authoritative shot', async ({
   const room = `pool${Date.now().toString(36)}`;
   const a = await person(browser, room, 'An', true);
   const b = await person(browser, room, 'Binh');
+  await b.setViewportSize({ width: 390, height: 844 });
   type PoolWindow = { __lounge: { game: {
     avatars: { local: { position: { x: number; z: number } } };
   } } };
@@ -482,8 +483,9 @@ test('two players join the pool table and share an authoritative shot', async ({
       Object.assign(game.avatars.local.position, { x: 18, z: 5.55 });
     });
     await expect(page.locator('#interact-label')).toHaveText('Bi-a 8 bóng');
-    await page.keyboard.press('e');
-    await expect(page.getByRole('dialog', { name: 'Bi-a 8 bóng' })).toBeVisible();
+    if (page === b) await page.locator('#interact').click();
+    else await page.keyboard.press('e');
+    await expect(page.getByRole('region', { name: 'Bi-a 8 bóng' })).toBeVisible();
   }
   await a.locator('#pool-join').click();
   await expect(a.locator('#pool-status')).toHaveText('Đang chờ người chơi thứ hai');
@@ -492,13 +494,35 @@ test('two players join the pool table and share an authoritative shot', async ({
   await expect(b.locator('#pool-status')).toHaveText('Đến lượt An');
   await b.keyboard.press('Space');
   await expect(b.locator('#pool-status')).toHaveText('Đến lượt An');
+  const power = a.locator('#pool-power');
+  const bar = (await power.boundingBox())!;
+  const trackX = bar.x + bar.width / 2;
+  await a.mouse.move(trackX, bar.y + bar.height * 0.83);
+  await a.mouse.down();
+  await a.mouse.move(trackX, bar.y + bar.height * 0.2, { steps: 6 });
+  await expect.poll(() => power.inputValue().then(Number)).toBeLessThan(35);
+  await a.mouse.move(trackX, bar.y + bar.height * 0.49, { steps: 6 });
+  await expect.poll(() => power.inputValue().then(Number)).toBeGreaterThan(40);
+  await a.mouse.move(trackX, bar.y + bar.height * 0.31, { steps: 6 });
+  await a.mouse.up();
+  await expect(a.locator('#pool-status')).toContainText('Lượt của bạn');
   await a.locator('#pool-angle').fill('180');
-  await a.locator('#pool-power').fill('35');
-  await a.locator('#pool-power').press('Space');
+  await power.press('Space');
   await expect(b.locator('#pool-status')).toHaveText('Bi đang lăn…');
   await expect(b.locator('#pool-place')).toBeVisible();
   await b.locator('#pool-place').click();
   await expect(b.locator('#pool-shoot')).toBeVisible();
+  const canvas = (await b.locator('.layer-webgl').boundingBox())!;
+  expect(canvas).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+  const target = await b.evaluate(() => {
+    type Vector = { x: number; y: number; set(x: number, y: number, z: number): Vector; project(camera: Camera): Vector };
+    type Camera = { position: { clone(): Vector } };
+    const { camera } = (window as unknown as { __lounge: { game: { camera: Camera } } }).__lounge.game;
+    const point = camera.position.clone().set(18 + 0.5 * 2.6, 1.28 + 0.0285 * 2.6, 3 + 0.3 * 2.6).project(camera);
+    return { x: (point.x + 1) * innerWidth / 2, y: (1 - point.y) * innerHeight / 2 };
+  });
+  await b.mouse.move(target.x, target.y);
+  await expect.poll(() => b.locator('#pool-angle').inputValue().then(Number)).toBeCloseTo(14.6, 0);
   await b.keyboard.press('Escape');
   await expect(b.locator('#pool-table')).toBeHidden();
   await expect(b.locator('#graphics-settings')).toBeHidden();

@@ -70,7 +70,8 @@ export class App {
     this.socket.timeout(4000).emit('pool:act', action, (error, result) => {
       done(error ? { ok: false, error: 'Mất kết nối với bàn bi-a' } : result);
     });
-  }, (open) => this.lounge?.setPoolFocused(open));
+  }, (open) => this.lounge?.setPoolFocused(open),
+  (preview) => this.lounge?.pool.setPreview(preview));
   private readonly clock = new ClockSync(this.socket);
   private readonly sync: SyncEngine;
   private readonly video: StageVideo;
@@ -218,6 +219,7 @@ export class App {
         $('#drink-menu').hidden = true;
         this.poolPanel.open();
       },
+      onPoolPoint: (x, z, commit) => this.poolPanel.point(x, z, commit),
       onCheers: () => this.socket.emit('cheers'),
       onCinema: (on) => this.setCinema(on),
     }, lounge, this.graphics, this.frameRate);
@@ -401,6 +403,7 @@ export class App {
   }
 
   private enterRoom(snap: RoomSnapshot): void {
+    this.poolPanel.close();
     this.watchingSofa = false;
     this.sofaController = null;
     this.mainItem = snap.playback.item;
