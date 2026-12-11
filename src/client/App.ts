@@ -19,7 +19,7 @@ import {
   type SearchHit,
   type Votes,
 } from '../shared/protocol';
-import { LoungeGame } from './game/LoungeGame';
+import { LoungeGame, type GraphicsQuality } from './game/LoungeGame';
 import { setSfxVolume, unlockAudio } from './media/audio';
 import { VoiceChat } from './media/VoiceChat';
 import { SyncEngine } from './media/SyncEngine';
@@ -34,6 +34,7 @@ import { NowPlaying } from './ui/NowPlaying';
 import { MiniPlayer } from './ui/MiniPlayer';
 import { QueuePanel } from './ui/QueuePanel';
 import { StageVideo } from './world/StageVideo';
+import type { LoungeBuild } from './world/LoungeScene';
 
 type RoomState = {
   roomId: string;
@@ -52,6 +53,7 @@ type RoomState = {
 
 const COLLAPSE_KEY = 'lounge.collapsed';
 const MINIMAL_KEY = 'lounge.minimal';
+const GRAPHICS_KEY = 'lounge.graphics';
 /** sessionStorage: the room this tab created with "Tạo phòng mới" and may open. */
 const CREATED_KEY = 'lounge.created';
 
@@ -61,7 +63,10 @@ export class App {
   private readonly sync: SyncEngine;
   private readonly video: StageVideo;
   private lounge: LoungeGame | null = null;
+  private loungeLoad: Promise<LoungeBuild> | null = null;
+  private viewRequest = 0;
   private minimal = localStorage.getItem(MINIMAL_KEY) === 'true';
+  private graphics = savedGraphics(localStorage.getItem(GRAPHICS_KEY));
   private stageItem: QueueItem | null = null;
   private readonly landing: Landing;
   private readonly gate = new JoinGate();
@@ -139,13 +144,14 @@ export class App {
     setSfxVolume(this.np.currentVolume());
     this.wheel = new EmoteWheel(
       (id) => this.game?.playEmote(id),
-      () => this.state !== null && !this.minimal,
+      () => this.state !== null && !this.minimal && !$<HTMLDialogElement>('#graphics-settings').open,
     );
 
     this.wireSocket();
     this.wireSync();
     this.wireHud();
-    this.setMinimal(this.minimal);
+    this.syncGraphicsSettings();
+    void this.setMinimal(this.minimal);
     window.addEventListener('popstate', () => location.reload());
     setInterval(() => this.tickUi(), 250);
     this.route();
@@ -157,7 +163,7 @@ export class App {
     return this.minimal ? null : this.lounge;
   }
 
-  private createLounge(): LoungeGame {
+  private createLounge(lounge: LoungeBuild): LoungeGame {
     const game = new LoungeGame($('#stage-host'), this.video, {
       onLocalMove: (x, z) => {
         const self = this.state?.members.find((member) => member.id === this.state?.selfId);
@@ -180,16 +186,22 @@ export class App {
       onBarMenu: () => this.openDrinkMenu(),
       onCheers: () => this.socket.emit('cheers'),
       onCinema: (on) => this.setCinema(on),
-    });
+    }, lounge, this.graphics);
     game.avatars.serverNow = () => this.clock.now();
     return game;
   }
 
-  private setMinimal(minimal: boolean): void {
-    if (!minimal) {
+  private async setMinimal(minimal: boolean): Promise<void> {
+    const request = ++this.viewRequest;
+    if (!minimal && !this.lounge) {
       try {
-        this.lounge ??= this.createLounge();
+        this.loungeLoad ??= import('./world/loadLounge').then(({ loadLounge }) => loadLounge());
+        const lounge = await this.loungeLoad;
+        if (request !== this.viewRequest) return;
+        this.lounge = this.createLounge(lounge);
       } catch {
+        if (request !== this.viewRequest) return;
+        this.loungeLoad = null;
         minimal = true;
         toast('Thiết bị này không mở được phòng 3D. Đã bật chế độ gọn nhẹ.', 'info');
       }
@@ -198,7 +210,7 @@ export class App {
     localStorage.setItem(MINIMAL_KEY, String(minimal));
     $('#app').classList.toggle('minimal', minimal);
     $('#stage-host').hidden = minimal;
-    document.querySelectorAll('[data-minimal-toggle]').forEach((button) => button.setAttribute('aria-pressed', String(minimal)));
+    this.syncGraphicsSettings();
     this.gate.setMinimal(minimal);
 
     cancelAnimationFrame(this.voiceFrame);
@@ -221,6 +233,11 @@ export class App {
     }
     this.updateCheersButton();
     this.renderRoomDisplay();
+  }
+
+  private syncGraphicsSettings(): void {
+    $<HTMLInputElement>('#minimal-toggle').checked = this.minimal;
+    $<HTMLInputElement>(`#graphics-quality input[value="${this.graphics}"]`).checked = true;
   }
 
   // ---------- routing ----------
@@ -970,7 +987,7 @@ export class App {
     window.addEventListener(
       'keydown',
       (e) => {
-        if (e.key !== 'Escape' || !body.contains('cinema-ui')) return;
+        if (e.key !== 'Escape' || !body.contains('cinema-ui') || $<HTMLDialogElement>('#graphics-settings').open) return;
         const t = e.target as HTMLElement | null;
         if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; // the input's own Esc
         e.stopPropagation();
@@ -1011,9 +1028,21 @@ export class App {
   }
 
   private wireHud(): void {
-    document.querySelectorAll('[data-minimal-toggle]').forEach((button) =>
-      button.addEventListener('click', () => this.setMinimal(!this.minimal)),
+    const settings = $<HTMLDialogElement>('#graphics-settings');
+    document.querySelectorAll('[data-graphics-open]').forEach((button) =>
+      button.addEventListener('click', () => {
+        this.game?.clearKeys();
+        settings.showModal();
+      }),
     );
+    $<HTMLInputElement>('#minimal-toggle').addEventListener('change', (event) => {
+      void this.setMinimal((event.currentTarget as HTMLInputElement).checked);
+    });
+    $('#graphics-quality').addEventListener('change', (event) => {
+      this.graphics = savedGraphics((event.target as HTMLInputElement).value);
+      localStorage.setItem(GRAPHICS_KEY, this.graphics);
+      this.lounge?.setQuality(this.graphics);
+    });
     // collapsible panels, remembered across visits
     try {
       for (const id of JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '[]') as string[]) {
@@ -1221,5 +1250,9 @@ function playlistToast(r: PlaylistAdded): string {
   if (r.cut === 'yours') return `${head} (mỗi người tối đa ${LIMITS.queuePerUser} bài trong hàng đợi)`;
   if (r.cut === 'full') return `${head} (hàng đợi đã đầy)`;
   return head;
+}
+
+function savedGraphics(value: string | null): GraphicsQuality {
+  return value === 'low' || value === 'medium' ? value : 'high';
 }
 

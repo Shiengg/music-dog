@@ -81,6 +81,7 @@ export class Avatar {
   /** Root frame (does not spin with emotes): balloon. */
   private readonly floatSlot = new THREE.Group();
   private accessoryUpdates: NonNullable<Accessory['update']>[] = [];
+  private distantDetail = false;
   private readonly bodyMat: THREE.MeshStandardMaterial;
   private readonly darkMat: THREE.MeshStandardMaterial;
   private readonly lightMat: THREE.MeshStandardMaterial;
@@ -502,6 +503,12 @@ export class Avatar {
     return this.emoteId;
   }
 
+  setDistantDetail(distant: boolean): void {
+    if (this.distantDetail === distant) return;
+    this.distantDetail = distant;
+    this.hatSlot.visible = this.bodySlot.visible = this.floatSlot.visible = !distant;
+  }
+
   /** speed: world units / second this frame; used to blend walk animation. */
   animate(dt: number, t: number, velX: number, velZ: number): void {
     const speed = Math.hypot(velX, velZ);
@@ -587,7 +594,7 @@ export class Avatar {
         s.position.set(HEAD.x + Math.cos(a) * 0.5, HEAD.y + 0.55 + Math.sin(a * 2) * 0.06, HEAD.z + Math.sin(a) * 0.5);
       });
     }
-    for (const u of this.accessoryUpdates) u(t, this.walk);
+    if (!this.distantDetail) for (const u of this.accessoryUpdates) u(t, this.walk);
   }
 
   private applyPose(p: Pose): void {

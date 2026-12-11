@@ -58,6 +58,7 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
 
 ## Điều khiển
 
+- Mở **Cài đặt đồ họa** bằng biểu tượng bánh răng. Chọn **Thấp**, **Trung bình** hoặc **Cao** cho phòng 3D, hay bật **Chế độ gọn nhẹ** để dùng trình phát và mâm đĩa. Trình duyệt ghi nhớ lựa chọn.
 - Góc nhìn thứ ba sau lưng nhân vật, trước màn hình khổ lớn trên sân khấu.
 - **Kéo chuột** (hoặc vuốt một ngón) để xoay camera, **← / →** để xoay nhanh, **cuộn chuột** (hoặc chụm hai ngón) để zoom.
 - **Click hoặc chạm** (không kéo) lên sàn để đi tới đó, hoặc dùng **WASD** / phím mũi tên. W luôn đi theo hướng camera đang nhìn.
@@ -152,6 +153,8 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
 - Chỉ đá ra khỏi phòng, không cấm: người đó có thể vào lại bằng link.
 
 ## Test
+
+Khi đổi nội thất, ánh sáng tĩnh hoặc vị trí tương tác trong phòng 3D, chạy `npm run bake:scene` khi máy chủ Vite đang chạy. Lệnh dùng Chromium của Playwright (hoặc `CHROME_BIN`) và cập nhật asset `src/client/world/lounge.scene.bin`.
 
 ```bash
 npm test             # unit (vitest): parser link, phòng, vote, host, timer chuyển bài

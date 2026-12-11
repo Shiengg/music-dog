@@ -13,7 +13,7 @@ type Snap = {
     queue: unknown[];
   } | null;
   sync: { state: string; drift: number; blocked: boolean; expected: number };
-  render: { calls: number; triangles: number; avatars: number };
+  render: { calls: number; triangles: number; avatars: number; quality: string; pixelRatio: number; shadowSize: number };
 };
 
 /** `create`: this person opens the room, as if they had pressed "Tạo phòng mới". */
@@ -28,6 +28,7 @@ async function person(browser: Browser, room: string, name: string, create = fal
   await page.fill('#join-name', name);
   await page.click('#join-submit');
   await expect(page.locator('#hud')).toBeVisible();
+  await expect(page.locator('.layer-webgl')).toBeVisible();
   return page;
 }
 
@@ -52,8 +53,11 @@ test('minimal mode skips WebGL and switches views without replacing the music pl
   await page.click('#join-submit');
   await expect(page.locator('#turntable')).toBeVisible();
   await expect(page.locator('.layer-webgl')).toHaveCount(0);
+  expect(await page.evaluate(() => performance.getEntriesByType('resource')
+    .some((entry) => (entry as PerformanceResourceTiming).initiatorType === 'fetch' &&
+      entry.name.includes('lounge.scene')))).toBe(false);
   await expect(page.locator('#emote-open')).toBeHidden();
-  const toggle = await page.locator('#minimal-toggle').boundingBox();
+  const toggle = await page.locator('#graphics-open').boundingBox();
   const invite = await page.locator('#copy-link').boundingBox();
   expect(toggle?.height).toBe(invite?.height);
   const selfId = (await snap(page)).state?.selfId;
@@ -71,10 +75,12 @@ test('minimal mode skips WebGL and switches views without replacing the music pl
   expect(controls!.y).toBeGreaterThanOrEqual(video!.y + video!.height);
   const player = await page.locator('.fake-yt').first().elementHandle();
 
-  await page.click('#minimal-toggle');
+  await page.click('#graphics-open');
+  await page.uncheck('#minimal-toggle');
   await expect(page.locator('.layer-webgl')).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('lounge.minimal'))).toBe('false');
-  await page.click('#minimal-toggle');
+  await page.check('#minimal-toggle');
+  await page.getByRole('button', { name: 'Đóng cài đặt' }).click();
   await expect(page.locator('.layer-webgl')).toBeHidden();
   expect(await page.evaluate(() => localStorage.getItem('lounge.minimal'))).toBe('true');
   expect((await snap(page)).state?.selfId).toBe(selfId);
@@ -84,6 +90,34 @@ test('minimal mode skips WebGL and switches views without replacing the music pl
   await expect(page.locator('#room-display')).toHaveAttribute('data-playing', 'true');
   await page.click('#host-toggle');
   await expect(page.locator('#room-display')).not.toHaveAttribute('data-playing', 'true');
+});
+
+test('graphics settings apply in the room and keep the selected preset', async ({ browser }) => {
+  const room = `gfx${Date.now().toString(36)}`;
+  const page = await person(browser, room, 'An', true);
+  // The bundled room stores indexed meshes. The procedural fallback merges non-indexed meshes.
+  const preparedScene = await page.evaluate(() => {
+    type BakedMesh = { geometry?: { index: unknown } };
+    type Root = { getObjectByName(name: string): BakedMesh | undefined };
+    const { game } = (window as unknown as { __lounge: { game: { lounge: { root: Root } } } }).__lounge;
+    return Boolean(game.lounge.root.getObjectByName('baked')?.geometry?.index);
+  });
+  expect(preparedScene).toBe(true);
+  const player = (await snap(page)).state?.selfId;
+  await page.click('#graphics-open');
+  const settings = page.getByRole('dialog', { name: 'Cài đặt đồ họa' });
+  await expect(settings).toBeVisible();
+  await expect(settings.getByRole('radio', { name: 'Cao', exact: true })).toBeChecked();
+  await settings.getByRole('radio', { name: 'Trung bình' }).check();
+  await expect.poll(async () => (await snap(page)).render.shadowSize).toBe(1024);
+  await settings.getByRole('radio', { name: 'Thấp', exact: true }).check();
+  await expect.poll(async () => (await snap(page)).render.shadowSize).toBe(0);
+  expect((await snap(page)).render.pixelRatio).toBeLessThanOrEqual(0.7);
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
+  await expect(page.locator('#graphics-open')).toBeFocused();
+  expect((await snap(page)).state?.selfId).toBe(player);
+  expect(await page.evaluate(() => localStorage.getItem('lounge.graphics'))).toBe('low');
 });
 
 // Every person is a software-rendered 3D page: close them all so later tests are not starved of CPU.

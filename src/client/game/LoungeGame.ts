@@ -12,6 +12,7 @@ import {
   onRing,
   onStage,
   RING,
+  ROOM,
   STAGE,
   type DjFx,
   type EmoteId,
@@ -28,13 +29,18 @@ import { Loop } from '../../core/Loop';
 import { AdaptiveResolution } from './AdaptiveResolution';
 import { AvatarManager, type Seat } from '../entities/AvatarManager';
 import { AVATAR_RADIUS, hit, nearestFree, resolveMove, type Box } from '../world/colliders';
-import { buildLounge, ROOM, SCREEN, type LoungeBuild } from '../world/Lounge';
+import { SCREEN, type LoungeBuild } from '../world/LoungeScene';
 import { StageScreen } from '../world/StageScreen';
 import type { StageVideo } from '../world/StageVideo';
 
 const SPEED = 6;
-/** Frame-rate caps: in the room, and while the room is only a backdrop behind the landing / join screens. */
-const FPS_ROOM = 60;
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+const QUALITY = {
+  low: { fps: 30, scale: 0.7, shadowSize: 0 },
+  medium: { fps: 60, scale: 1, shadowSize: 1024 },
+  high: { fps: 60, scale: 1.5, shadowSize: 2048 },
+} as const;
+/** Frame-rate cap while the room is only a backdrop behind the landing / join screens. */
 const FPS_BACKDROP = 30;
 /** Cinema mode, once the camera has settled: the view is the stage screen, which is a DOM iframe. */
 const FPS_CINEMA = 15;
@@ -107,6 +113,10 @@ export class LoungeGame {
   private readonly floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly marker: THREE.Mesh;
   private key!: THREE.DirectionalLight;
+  private rim!: THREE.DirectionalLight;
+  private environment: THREE.WebGLRenderTarget | null = null;
+  private quality: GraphicsQuality = 'high';
+  private readonly practicalLights: THREE.Light[] = [];
   private readonly keyBasis = new THREE.Matrix4();
   private readonly keyBasisInv = new THREE.Matrix4();
   private interaction: Interaction | null = null;
@@ -155,13 +165,15 @@ export class LoungeGame {
   frameMs = 16;
   /** Smoothed interval between rendered frames (ms): the real frame rate, GPU included. */
   frameIntervalMs = 16;
-  private readonly resolution = new AdaptiveResolution(window.devicePixelRatio || 1);
+  private resolution = new AdaptiveResolution(window.devicePixelRatio || 1);
   private lastFrameAt = 0;
 
   constructor(
     private readonly host: HTMLElement,
     private readonly video: StageVideo,
     private readonly cb: GameCallbacks,
+    lounge: LoungeBuild,
+    quality: GraphicsQuality,
   ) {
     // Layers: CSS3D (YouTube iframe) < WebGL canvas (transparent) < CSS2D labels < HTML UI.
     this.labelRenderer.domElement.className = 'layer-labels';
@@ -176,18 +188,16 @@ export class LoungeGame {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
-    this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environmentIntensity = 0.28;
-    pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
 
-    this.lounge = buildLounge();
+    this.lounge = lounge;
     this.scene.add(this.lounge.root);
+    this.lounge.root.traverse((object) => {
+      if (object instanceof THREE.PointLight || object instanceof THREE.SpotLight) this.practicalLights.push(object);
+    });
     this.addLights();
 
     this.screen = new StageScreen();
@@ -221,6 +231,34 @@ export class LoungeGame {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
     window.addEventListener('resize', this.onResize);
+    this.setQuality(quality);
+  }
+
+  setQuality(quality: GraphicsQuality): void {
+    this.quality = quality;
+    const { shadowSize, scale } = QUALITY[quality];
+    this.resolution = new AdaptiveResolution(window.devicePixelRatio || 1, scale);
+    this.renderer.shadowMap.enabled = shadowSize > 0;
+    if (shadowSize > 0 && this.key.shadow.mapSize.x !== shadowSize) {
+      this.key.shadow.map?.dispose();
+      this.key.shadow.map = null;
+      this.key.shadow.mapSize.set(shadowSize, shadowSize);
+    }
+    const low = quality === 'low';
+    if (!low && !this.environment) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const room = new RoomEnvironment();
+      this.environment = pmrem.fromScene(room, 0.04);
+      room.dispose();
+      pmrem.dispose();
+    }
+    this.renderer.shadowMap.needsUpdate = !low;
+    this.scene.environment = low ? null : this.environment!.texture;
+    this.rim.visible = !low;
+    this.fx.group.visible = !low;
+    if (low) this.bursts.mesh.visible = false;
+    this.lounge.bakedShading.visible = low;
+    for (const light of this.practicalLights) light.visible = !low;
     this.onResize();
   }
 
@@ -422,7 +460,9 @@ export class LoungeGame {
         .map((id) => this.avatars.byId(id)?.drink)
         .filter((x): x is DrinkId => !!x)
         .map((x) => DRINK_COLOR[x]);
-      this.bursts.burst(new THREE.Vector3(c.x, 2.3, c.z), [...colors, '#fffaf0', '#fffaf0'], 26 + c.members.length * 8);
+      if (this.quality !== 'low') {
+        this.bursts.burst(new THREE.Vector3(c.x, 2.3, c.z), [...colors, '#fffaf0', '#fffaf0'], 26 + c.members.length * 8);
+      }
     }, 320);
   }
 
@@ -431,7 +471,9 @@ export class LoungeGame {
     const a = this.avatars.byId(memberId);
     if (!a) return;
     const color = DRINK_COLOR[drink ?? 'beer'];
-    this.bursts.burst(new THREE.Vector3(a.position.x, a.position.y + 1.1, a.position.z), [color, color, '#ffffff'], 30, false);
+    if (this.quality !== 'low') {
+      this.bursts.burst(new THREE.Vector3(a.position.x, a.position.y + 1.1, a.position.z), [color, color, '#ffffff'], 30, false);
+    }
     const local = this.avatars.local;
     const d = local ? Math.hypot(local.position.x - a.position.x, local.position.z - a.position.z) : 0;
     sfx.splash(Math.max(0, 1 - d / 22));
@@ -518,7 +560,7 @@ export class LoungeGame {
       sfx.airhorn(0.9);
       return;
     }
-    this.fx.trigger(fx, this.elapsed);
+    if (this.quality !== 'low') this.fx.trigger(fx, this.elapsed);
   }
 
   private startHop(toX: number, toZ: number, then?: () => void): void {
@@ -642,6 +684,7 @@ export class LoungeGame {
     this.scene.add(key);
     const rim = new THREE.DirectionalLight('#7b6cff', 0.6);
     rim.position.set(-10, 8, -12);
+    this.rim = rim;
     this.scene.add(rim);
   }
 
@@ -678,14 +721,16 @@ export class LoungeGame {
     this.camDist = Math.min(this.camDist, allowed);
     this.camera.position.copy(this.camTarget).addScaledVector(back, this.camDist);
     // Shadows follow the player: centre the key light's frustum a little ahead of the camera target.
-    const anchor = new THREE.Vector3(this.camTarget.x - back.x * 6, 0, this.camTarget.z - back.z * 6);
-    anchor.applyMatrix4(this.keyBasisInv);
-    const texel = (2 * SHADOW_HALF) / this.key.shadow.mapSize.x;
-    anchor.x = Math.round(anchor.x / texel) * texel;
-    anchor.y = Math.round(anchor.y / texel) * texel;
-    anchor.applyMatrix4(this.keyBasis);
-    this.key.target.position.copy(anchor);
-    this.key.position.copy(anchor).add(KEY_OFFSET);
+    if (this.renderer.shadowMap.enabled) {
+      const anchor = new THREE.Vector3(this.camTarget.x - back.x * 6, 0, this.camTarget.z - back.z * 6);
+      anchor.applyMatrix4(this.keyBasisInv);
+      const texel = (2 * SHADOW_HALF) / this.key.shadow.mapSize.x;
+      anchor.x = Math.round(anchor.x / texel) * texel;
+      anchor.y = Math.round(anchor.y / texel) * texel;
+      anchor.applyMatrix4(this.keyBasis);
+      this.key.target.position.copy(anchor);
+      this.key.position.copy(anchor).add(KEY_OFFSET);
+    }
     this.camera.lookAt(this.camTarget);
     this.camera.rotateX(this.camera.aspect < 1 ? CAM.lookUpPortrait : CAM.lookUp);
     // When pressed against a wall the camera ends up inside our own head: hide it.
@@ -776,10 +821,12 @@ export class LoungeGame {
     const start = performance.now();
     this.elapsed = t;
     this.updateLocal(dt);
-    this.avatars.update(dt, t);
+    this.avatars.update(dt, t, this.quality === 'low' ? this.camTarget : undefined);
     this.lounge.update(t);
-    this.fx.update(dt, t);
-    this.bursts.update(dt);
+    if (this.quality !== 'low') {
+      this.fx.update(dt, t);
+      this.bursts.update(dt);
+    }
     this.updateToasts();
 
     this.updateCamera(dt);
@@ -809,7 +856,7 @@ export class LoungeGame {
     wash.color.copy(this.accent);
     wash.intensity = 60 + pulse * 30;
     // DJ strobe: hard white flashes at ~10 Hz
-    const strobing = t < this.fx.strobeUntil;
+    const strobing = this.quality !== 'low' && t < this.fx.strobeUntil;
     this.strobe.intensity = strobing && Math.floor(t * 20) % 2 === 0 ? 3.2 : 0;
 
     this.screen.update(performance.now(), t);
@@ -936,7 +983,7 @@ export class LoungeGame {
 
   private maxFps(): number {
     if (!this.inputEnabled) return FPS_BACKDROP;
-    return this.cine >= 1 ? FPS_CINEMA : FPS_ROOM;
+    return this.cine >= 1 ? FPS_CINEMA : QUALITY[this.quality].fps;
   }
 
   private render(): void {
@@ -1066,6 +1113,9 @@ export class LoungeGame {
       frameMs: Math.round(this.frameMs * 100) / 100,
       fps: Math.round(1000 / this.frameIntervalMs),
       pixelRatio: this.resolution.pixelRatio,
+      quality: this.quality,
+      shadows: this.renderer.shadowMap.enabled,
+      shadowSize: this.renderer.shadowMap.enabled ? this.key.shadow.mapSize.x : 0,
       avatars: this.avatars.count(),
       elapsed: this.elapsed,
     };
@@ -1078,6 +1128,7 @@ export class LoungeGame {
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
     this.avatars.dispose();
+    this.environment?.dispose();
     this.renderer.dispose();
   }
 }
@@ -1101,7 +1152,8 @@ function clampStage(x: number, z: number): { x: number; z: number } {
 
 function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
-  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+  return el instanceof HTMLElement &&
+    (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable || !!el.closest('dialog[open]'));
 }
 
 const colorCache = new Map<string, THREE.Color | null>();

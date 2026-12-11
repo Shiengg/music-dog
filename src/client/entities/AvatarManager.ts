@@ -222,7 +222,7 @@ export class AvatarManager {
     return this.remotes.size + (this.local ? 1 : 0);
   }
 
-  update(dt: number, t: number): void {
+  update(dt: number, t: number, detailOrigin?: THREE.Vector3): void {
     const now = performance.now();
     for (const [id, r] of this.remotes) {
       r.prev.copy(r.avatar.position);
@@ -233,6 +233,7 @@ export class AvatarManager {
       }
       this.place(r.avatar);
       this.showHp(id, r.avatar);
+      r.avatar.setDistantDetail(detailOrigin !== undefined && pos.distanceToSquared(detailOrigin) > 18 ** 2);
       const vx = (r.avatar.position.x - r.prev.x) / Math.max(dt, 1e-3);
       const vz = (r.avatar.position.z - r.prev.z) / Math.max(dt, 1e-3);
       r.avatar.animate(dt, t, vx, vz);

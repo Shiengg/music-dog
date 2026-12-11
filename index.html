@@ -42,7 +42,7 @@
             <input id="join-code" type="text" placeholder="Hoặc nhập mã phòng" autocomplete="off" maxlength="64" aria-label="Mã phòng" />
             <button class="btn" type="submit">Vào</button>
           </form>
-          <button class="btn btn-small" type="button" data-minimal-toggle aria-pressed="false">Chế độ gọn nhẹ</button>
+          <button class="btn btn-small graphics-open" type="button" data-graphics-open aria-label="Cài đặt đồ họa" aria-haspopup="dialog" title="Cài đặt đồ họa">⚙</button>
           <ul class="sources">
             <li><span class="dot dot-yt"></span>YouTube</li>
             <li><span class="dot dot-sc"></span>SoundCloud</li>
@@ -94,7 +94,7 @@
               <input id="join-pass" type="password" maxlength="32" autocomplete="off" placeholder="Hỏi chủ phòng nhé" />
             </label>
             <button id="join-submit" class="btn btn-primary btn-lg" type="submit">Vào phòng</button>
-            <button class="btn btn-small" type="button" data-minimal-toggle aria-pressed="false">Chế độ gọn nhẹ</button>
+            <button class="btn btn-small graphics-open" type="button" data-graphics-open aria-label="Cài đặt đồ họa" aria-haspopup="dialog" title="Cài đặt đồ họa">⚙</button>
             <p id="join-error" class="error" role="alert"></p>
           </div>
         </form>
@@ -125,7 +125,7 @@
             <svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1m2 5a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></svg>
             <span>Mời</span>
           </button>
-          <button id="minimal-toggle" class="btn btn-small" type="button" data-minimal-toggle aria-pressed="false">Gọn nhẹ</button>
+          <button id="graphics-open" class="btn btn-small graphics-open" type="button" data-graphics-open aria-label="Cài đặt đồ họa" aria-haspopup="dialog" title="Cài đặt đồ họa">⚙</button>
         </header>
 
         <!-- Right column (desktop): queue, then the player card, then the DJ deck. Phones lay these out on their own. -->
@@ -350,6 +350,25 @@
           </div>
         </div>
       </div>
+
+      <dialog id="graphics-settings" aria-labelledby="graphics-title">
+        <form method="dialog">
+          <div class="graphics-header">
+            <h2 id="graphics-title">Cài đặt đồ họa</h2>
+            <button class="icon-btn" type="submit" aria-label="Đóng cài đặt" autofocus>✕</button>
+          </div>
+          <fieldset id="graphics-quality">
+            <legend>Chất lượng 3D</legend>
+            <label><input type="radio" name="graphics-quality" value="low" /> Thấp</label>
+            <label><input type="radio" name="graphics-quality" value="medium" /> Trung bình</label>
+            <label><input type="radio" name="graphics-quality" value="high" /> Cao</label>
+          </fieldset>
+          <label class="graphics-minimal">
+            <input id="minimal-toggle" type="checkbox" />
+            <span>Chế độ gọn nhẹ <small>Chỉ hiện trình phát và mâm đĩa.</small></span>
+          </label>
+        </form>
+      </dialog>
 
       <div id="toasts" class="toasts" aria-live="assertive"></div>
     </main>

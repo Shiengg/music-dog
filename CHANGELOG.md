@@ -7,6 +7,17 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.1.0] - 2026-12-11
+
+### Added
+
+- The graphics settings menu offers Low, Medium, High, and Minimal Mode. Preferences are saved in each browser.
+- Low 3D uses a smaller render surface, baked floor contact shading, and simpler effects and distant accessories.
+
+### Changed
+
+- The browser loads a shared, prebuilt lounge scene with merged geometry and compressed textures.
+
 ## [1.0.1] - 2026-12-11
 
 ### Added
