@@ -1097,7 +1097,7 @@ kbd {
   }
 }
 
-.debug {
+#hud > .debug {
   pointer-events: none;
   position: absolute;
   top: 70px;
