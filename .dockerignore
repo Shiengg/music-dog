@@ -4,3 +4,9 @@ artifacts
 test-results
 playwright-report
 .claude
+.git
+.vercel
+.codegraph
+.ua
+.env
+.env.*

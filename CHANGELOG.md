@@ -4,14 +4,59 @@ Everything that has shipped in **Lounge**, newest first, for anyone joining the 
 Each entry says what changed, why, and where the code lives. User-facing behaviour is described in
 `README.md` (Vietnamese); project rules for contributors are in `CLAUDE.md`.
 
-Format: loosely [Keep a Changelog](https://keepachangelog.com). Dates are when the change reached
-`main`. Production deploys from `main` on Render (see `render.yaml`).
+Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
+for the frontend and a Docker-hosted backend behind Tailscale Funnel.
+
+## [1.0.0] - 2026-12-11
+
+The first stable Music Dog release brings synced listening, a multiplayer 3D lounge, and a
+lightweight turntable into the same shareable room.
+
+### Listening together
+
+- Search YouTube by song or artist, paste YouTube or SoundCloud track links, or import up to
+  15 playable tracks from a YouTube playlist. Remove a playlist's queued tracks together.
+- Listen in sync across browsers, including when joining mid-track. The room advances tracks
+  automatically and supports skip votes, per-listener volume, and a shared queue.
+- Hosts and DJs can pause, resume, seek, skip, reorder tracks, and trigger AutoMix. The queue
+  supports Off, 5, 10, or 15-second crossfades.
+- Keep playback controls in an always-on-top player on supported desktop browsers.
+
+### Three ways to experience the room
+
+- **3D Lounge** includes a stage, video screen, DJ booth, cinema seats, bar, and boxing ring.
+  Customize avatars, explore with keyboard or touch, and use shared emotes and reactions.
+- **Cinema Mode** frames the stage video and folds the room controls into a floating menu.
+  It lowers the 3D frame rate and skips shadow updates once the camera settles.
+- **Minimal Mode** (`Gọn nhẹ`) skips WebGL when enabled at startup and remembers the choice
+  in the browser. Switch views mid-track while keeping playback and the room connection.
+  YouTube shows the video above an integrated vinyl deck. SoundCloud gets a full-size
+  turntable. The track artwork spins with playback and respects reduced-motion settings.
+
+### Rooms and multiplayer
+
+- Create and share invite links, automatically reconnect, and hand off host privileges when
+  the host leaves. Choose open, password, or approval-based admission and use vote kick.
+- Chat in a panel and through avatar bubbles. Talk over spatial WebRTC voice or sing from
+  the stage in karaoke mode. Order drinks, toast nearby friends, box, or run DJ effects.
+- Use a responsive Vietnamese interface with collapsible chat and queue panels.
+
+### Performance and deployment
+
+- Remote avatars move more smoothly through timestamped interpolation. Fixed excessive
+  avatar height when rapidly switching between sitting and standing.
+- Lower GPU load with frame-rate caps, adaptive render resolution, and fewer dynamic lights.
+- Serve the web app on [music-dog.vercel.app](https://music-dog.vercel.app/) with a Docker
+  backend behind Tailscale Funnel. Use direct WebSockets with HTTP polling as a fallback.
+- Run the server as a non-root container user, with per-connection rate limits and caps of
+  128 real-time connections, 64 rooms, and 16 members per room.
+
+Room state is held in memory. A backend restart clears existing rooms. YouTube search and
+playlist import depend on YouTube availability.
 
 ---
 
-## [Unreleased]: branch `fix/smooth-avatars`
-
-Pushed, waiting for a pull request into `main`.
+## 2026-12-10: Avatar movement (PR #2)
 
 ### Fixed
 - **Avatars flew into the sky when E (sit / stand) was spammed.** Re-targeting a hop mid-air restarted it
@@ -38,7 +83,7 @@ Pushed, waiting for a pull request into `main`.
     `RoomManager.ts`, `index.ts`, `src/shared/protocol.ts`; tests in `tests/unit/positionBuffer.test.ts`
     and `room.test.ts`.
 
-## [Unreleased]: cinema row and YouTube playlists
+## 2026-12-11: Cinema row and YouTube playlists (PR #3)
 
 ### Added
 - **Cinema row.** Four red recliners in the middle back of the lounge, facing the stage, with a

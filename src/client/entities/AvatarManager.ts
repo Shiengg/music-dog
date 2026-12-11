@@ -172,6 +172,7 @@ export class AvatarManager {
         this.remotes.set(m.id, r);
         this.group.add(avatar.root);
         this.applyEmote(avatar, m.emote);
+        if (m.hp === 0) avatar.playHit(FIGHT.koMs / 1000);
       }
       r.avatar.setName(m.name);
       r.avatar.setHost(m.id === hostId);
@@ -248,7 +249,9 @@ export class AvatarManager {
 
   dispose(): void {
     this.local?.dispose();
+    this.local = null;
     for (const r of this.remotes.values()) r.avatar.dispose();
     this.remotes.clear();
+    this.hp.clear();
   }
 }

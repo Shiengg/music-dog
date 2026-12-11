@@ -33,6 +33,59 @@ async function person(browser: Browser, room: string, name: string, create = fal
 
 const snap = (p: Page) => p.evaluate(() => (window as unknown as { __lounge: { snapshot(): Snap } }).__lounge.snapshot());
 
+test('minimal mode skips WebGL and switches views without replacing the music player', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const room = `lite${Date.now().toString(36)}`;
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.addInitScript((id) => {
+    localStorage.setItem('lounge.minimal', 'true');
+    sessionStorage.setItem('lounge.created', id);
+  }, room);
+  await ctx.route('https://www.youtube.com/iframe_api', (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: fakeYouTube }),
+  );
+  const page = await ctx.newPage();
+  await page.goto(`/r/${room}?debug`);
+  await expect(page.locator('#join-name')).toBeVisible();
+  await expect(page.locator('#avatar-preview')).toBeHidden();
+  await page.fill('#join-name', 'An');
+  await page.click('#join-submit');
+  await expect(page.locator('#turntable')).toBeVisible();
+  await expect(page.locator('.layer-webgl')).toHaveCount(0);
+  await expect(page.locator('#emote-open')).toBeHidden();
+  const toggle = await page.locator('#minimal-toggle').boundingBox();
+  const invite = await page.locator('#copy-link').boundingBox();
+  expect(toggle?.height).toBe(invite?.height);
+  const selfId = (await snap(page)).state?.selfId;
+
+  await page.fill('#add-url', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  await page.click('#add-btn');
+  await expect.poll(async () => (await snap(page)).sync.state).toBe('playing');
+  await expect(page.locator('#now-playing #turntable')).toBeVisible();
+  await expect(page.locator('#record-art')).toHaveAttribute('src', /dQw4w9WgXcQ/);
+  await expect(page.locator('.turntable-arm')).toBeVisible();
+  await expect(page.locator('#room-video')).toBeVisible();
+  await expect(page.locator('#room-display > #now-playing')).toBeVisible();
+  const video = await page.locator('#room-video').boundingBox();
+  const controls = await page.locator('#now-playing').boundingBox();
+  expect(controls!.y).toBeGreaterThanOrEqual(video!.y + video!.height);
+  const player = await page.locator('.fake-yt').first().elementHandle();
+
+  await page.click('#minimal-toggle');
+  await expect(page.locator('.layer-webgl')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('lounge.minimal'))).toBe('false');
+  await page.click('#minimal-toggle');
+  await expect(page.locator('.layer-webgl')).toBeHidden();
+  expect(await page.evaluate(() => localStorage.getItem('lounge.minimal'))).toBe('true');
+  expect((await snap(page)).state?.selfId).toBe(selfId);
+  expect(await player?.evaluate((element) => element === document.querySelector('.fake-yt'))).toBe(true);
+  await expect.poll(async () => (await snap(page)).sync.state).toBe('playing');
+  await expect(page.locator('#now-playing #turntable')).toBeVisible();
+  await expect(page.locator('#room-display')).toHaveAttribute('data-playing', 'true');
+  await page.click('#host-toggle');
+  await expect(page.locator('#room-display')).not.toHaveAttribute('data-playing', 'true');
+});
+
 // Every person is a software-rendered 3D page: close them all so later tests are not starved of CPU.
 test.afterEach(async ({ browser }) => {
   await Promise.all(browser.contexts().map((ctx) => ctx.close()));

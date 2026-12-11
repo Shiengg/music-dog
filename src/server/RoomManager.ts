@@ -9,16 +9,20 @@ export class RoomManager {
   private readonly flushTimer: ReturnType<typeof setInterval>;
   private readonly gcTimer: ReturnType<typeof setInterval>;
 
-  constructor(private readonly io: Server<ClientToServerEvents, ServerToClientEvents>) {
+  constructor(
+    private readonly io: Server<ClientToServerEvents, ServerToClientEvents>,
+    private readonly maxRooms = 64,
+  ) {
     this.flushTimer = setInterval(() => {
       for (const room of this.rooms.values()) room.flushPositions();
     }, 1000 / LIMITS.broadcastHz);
     this.gcTimer = setInterval(() => this.collect(), 60_000);
   }
 
-  getOrCreate(roomId: string): Room {
+  getOrCreate(roomId: string): Room | undefined {
     let room = this.rooms.get(roomId);
     if (!room) {
+      if (this.rooms.size >= this.maxRooms) return undefined;
       room = new Room(
         roomId,
         (event, ...args) => {

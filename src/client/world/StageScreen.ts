@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 import type { QueueItem } from '../../shared/protocol';
 import { SCREEN } from './Lounge';
 
@@ -20,7 +19,6 @@ export function proxied(url: string | null): string | null {
  */
 export class StageScreen {
   readonly group = new THREE.Group();
-  readonly cssObject: CSS3DObject;
   private readonly display: THREE.Mesh;
   private readonly holeMat = new THREE.MeshBasicMaterial({ color: 0x000000, opacity: 0, blending: THREE.NoBlending });
   private readonly canvas = document.createElement('canvas');
@@ -33,7 +31,7 @@ export class StageScreen {
   private progress = { pos: 0, dur: 0 };
   private lastDraw = 0;
 
-  constructor(ytElement: HTMLElement) {
+  constructor() {
     this.canvas.width = CW;
     this.canvas.height = CH;
     this.ctx = this.canvas.getContext('2d')!;
@@ -47,12 +45,6 @@ export class StageScreen {
     this.group.add(this.display);
     this.group.position.set(SCREEN.x, SCREEN.y, SCREEN.z);
 
-    ytElement.style.width = `${CW}px`;
-    ytElement.style.height = `${CH}px`;
-    this.cssObject = new CSS3DObject(ytElement);
-    this.cssObject.position.copy(this.group.position);
-    this.cssObject.scale.setScalar(SCREEN.width / CW);
-    this.cssObject.visible = false;
     this.draw(0);
   }
 
@@ -91,8 +83,6 @@ export class StageScreen {
   private setMode(mode: Mode): void {
     this.mode = mode;
     this.display.material = mode === 'youtube' ? this.holeMat : this.artMat;
-    this.cssObject.visible = mode === 'youtube';
-    (this.cssObject.element as HTMLElement).style.visibility = mode === 'youtube' ? 'visible' : 'hidden';
   }
 
   private draw(now: number, _force = false, elapsed = now / 1000): void {

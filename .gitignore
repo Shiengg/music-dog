@@ -7,3 +7,6 @@ artifacts/
 .env
 .env.*
 .claude/settings.local.json
+.vercel
+.codegraph/
+.ua/
