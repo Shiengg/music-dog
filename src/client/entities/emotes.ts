@@ -152,8 +152,7 @@ export function emotePose(id: EmoteId, t: number, p: Pose): void {
       return;
     }
     case 'jump': {
-      const hopT = t % 0.65;
-      const air = Math.max(0, Math.sin(Math.min(hopT / 0.6, 1) * Math.PI));
+      const air = Math.max(0, Math.sin(Math.min(t / 0.65, 1) * Math.PI));
       p.y = air * 0.75;
       p.sy = air > 0.08 ? 1 + air * 0.08 : 0.9;
       p.armLz = -0.35 - air * 2.3;

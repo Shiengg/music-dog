@@ -235,7 +235,7 @@ describe('Room', () => {
     expect(batch.find((p) => p.id === 'b')!.t).toBeLessThanOrEqual(sentAt);
   });
 
-  it('broadcasts valid emotes, ignores unknown ones, and cancels them when the member walks', () => {
+  it('broadcasts valid emotes and keeps jumps active during movement', () => {
     const { room, events } = setup();
     room.join('a', 'An', look);
     const emotes = () => events.filter((e) => e.event === 'emote').map((e) => e.args[0]);
@@ -253,6 +253,10 @@ describe('Room', () => {
     expect(emotes().at(-1)).toEqual({ memberId: 'a', emote: null });
     room.emote('a', null); // already idle: no extra event
     expect(emotes()).toHaveLength(2);
+    room.emote('a', 'jump');
+    room.move('a', m.x + 1, m.z);
+    expect(m.emote?.id).toBe('jump');
+    expect(emotes()).toHaveLength(3);
   });
 
   it('accepts the appended dark skin colour', () => {

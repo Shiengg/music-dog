@@ -542,13 +542,13 @@ export class Avatar {
     b.headX = -0.05 + Math.abs(s) * 0.05 * w;
     b.sy = 1 / (1 + idle * 0.012 * (1 - w));
 
-    // Emote layer: one-shots end on their own; walking always wins.
+    // One-shots end on their own. The jump pose also plays while moving.
     const et = performance.now() / 1000 - this.emoteStart;
     if (this.emoteId) {
       const def = ALL_EMOTES.find((e) => e.id === this.emoteId)!;
       if (!def.loop && et >= def.duration - 0.15) this.emoteId = null;
     }
-    const target = this.emoteId && w < 0.35 ? 1 : 0;
+    const target = this.emoteId && (w < 0.35 || this.emoteId === 'jump') ? 1 : 0;
     this.emoteW += (target - this.emoteW) * (1 - Math.exp(-dt * 12));
     if (this.emoteW < 0.002 && !this.emoteId) this.fadingEmote = null;
 

@@ -7,6 +7,16 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.0.1] - 2026-12-11
+
+### Added
+
+- Press **Space** to jump in the 3D lounge while standing or moving. Each press triggers one jump, visible to other people in the room. Space still types normally in chat.
+
+### Fixed
+
+- Remote avatars move more smoothly when position updates arrive with network delay or jitter. The game adjusts buffering separately for each player.
+
 ## [1.0.0] - 2026-12-11
 
 The first stable Music Dog release brings synced listening, a multiplayer 3D lounge, and a

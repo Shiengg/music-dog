@@ -283,8 +283,12 @@ export class LoungeGame {
   playEmote(id: EmoteId | null): void {
     const local = this.avatars.local;
     if (!local || this.hop) return;
-    this.moveTarget = null;
-    if (local.emote === 'sit' && id !== 'sit') this.standUp(); // dance next to the sofa, not inside it
+    if (id === 'jump' && (local.knockedOut || local.emote === 'jump')) return;
+    if (id !== 'jump') this.moveTarget = null;
+    if (local.emote === 'sit' && id !== 'sit') {
+      this.standUp(); // animate next to the sofa
+      if (id === 'jump') this.flushPosition();
+    }
     local.setEmote(id);
     this.cb.onLocalEmote(id);
   }
@@ -874,10 +878,10 @@ export class LoungeGame {
       this.knock.multiplyScalar(Math.exp(-dt * 7));
     } else this.knock.set(0, 0);
     if (dx || dz) {
-      // Walking cancels the emote, GTA style; walking off a sofa stands up first.
+      // Walking ends poses and dances. Jumps continue while moving.
       if (walking) {
         if (local.emote === 'sit') this.standUp();
-        if (local.emote) {
+        if (local.emote && local.emote !== 'jump') {
           local.setEmote(null);
           this.cb.onLocalEmote(null);
         }
@@ -1027,6 +1031,14 @@ export class LoungeGame {
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
     if (!this.inputEnabled || isTyping(e.target)) return;
+    if (e.code === 'Space') {
+      const target = e.target instanceof Element ? e.target : null;
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey ||
+          target?.closest('button, a[href], select, summary, [role="button"]')) return;
+      e.preventDefault();
+      if (!e.repeat) this.playEmote('jump');
+      return;
+    }
     this.keys.add(e.code);
     if (e.code === 'KeyE' && !e.repeat) this.interact();
     if (e.code === 'KeyF' && !e.repeat) this.punch();

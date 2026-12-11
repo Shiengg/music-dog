@@ -226,6 +226,39 @@ test('F7 emotes play for everyone, survive a late join, and stop when walking', 
   await expect.poll(async () => (await remoteEmotes(c)).sort()).toEqual(['breakdance', null]);
 });
 
+test('Space jumps while walking and still types a space in chat', async ({ browser }) => {
+  const room = `jump${Date.now().toString(36)}`;
+  const page = await person(browser, room, 'An', true);
+  const avatar = () => page.evaluate(() => {
+    type Avatar = { emote: string | null; position: { z: number }; rig: { position: { y: number } } };
+    const { game } = (window as unknown as { __lounge: { game: { avatars: { local: Avatar } } } }).__lounge;
+    const local = game.avatars.local;
+    return { emote: local.emote, z: local.position.z, height: local.rig.position.y };
+  });
+
+  const chat = page.locator('#chat-input');
+  await chat.fill('hello');
+  await chat.press('End');
+  await chat.press('Space');
+  await expect(chat).toHaveValue('hello ');
+  expect((await avatar()).emote).toBeNull();
+  await chat.press('Escape');
+
+  const start = (await avatar()).z;
+  await page.keyboard.down('KeyW');
+  try {
+    await expect.poll(async () => (await avatar()).z).toBeLessThan(start - 0.15);
+    await page.keyboard.down('Space');
+    await expect.poll(async () => (await avatar()).height, { intervals: [40, 70, 100] }).toBeGreaterThan(0.2);
+    await expect.poll(async () => (await avatar()).emote).toBeNull();
+    await page.keyboard.down('Space'); // Repeated keydown while Space is held.
+    expect((await avatar()).emote).toBeNull();
+  } finally {
+    await page.keyboard.up('Space');
+    await page.keyboard.up('KeyW');
+  }
+});
+
 test('third-person camera: dragging orbits without walking, clicking walks, camera stays inside the room', async ({ browser }) => {
   const room = `e2h${Date.now().toString(36)}`;
   const a = await person(browser, room, 'An', true);

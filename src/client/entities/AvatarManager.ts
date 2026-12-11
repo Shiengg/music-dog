@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FIGHT, LIMITS, onRing, onStage, RING, STAGE, type Cheers, type DrinkId, type EmoteState, type Hit, type Member } from '../../shared/protocol';
 import { Avatar } from './Avatar';
-import { INTERP_DELAY_MS, PositionBuffer, ServerTimeMapper } from './PositionBuffer';
+import { PositionBuffer, ServerTimeMapper } from './PositionBuffer';
 
 /** A place to sit: feet height (cushion top) and the direction a seated avatar faces.
  *  `cinema`: sitting here frames the stage screen (cinema mode, see LoungeGame). */
@@ -197,7 +197,7 @@ export class AvatarManager {
       const r = this.remotes.get(p.id);
       if (!r) continue;
       r.target.set(p.x, 0, p.z);
-      r.path.push(this.serverTime.toLocal(p.t, now), p.x, p.z, r.avatar.position);
+      r.path.push(this.serverTime.toLocal(p.t, now), p.x, p.z, r.avatar.position, now);
     }
   }
 
@@ -223,11 +223,11 @@ export class AvatarManager {
   }
 
   update(dt: number, t: number): void {
-    const drawAt = performance.now() - INTERP_DELAY_MS;
+    const now = performance.now();
     for (const [id, r] of this.remotes) {
       r.prev.copy(r.avatar.position);
       const pos = r.avatar.position;
-      if (r.path.sample(drawAt, this.drawn)) {
+      if (r.path.draw(now, this.drawn)) {
         pos.x = this.drawn.x;
         pos.z = this.drawn.z;
       }
