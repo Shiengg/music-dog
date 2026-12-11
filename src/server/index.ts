@@ -97,6 +97,7 @@ if (existsSync(distDir)) {
 io.on('connection', (socket) => {
   const limits = createLimits();
   const room = () => rooms.get(socket.data.roomId);
+  const mediaRoom = (sofa: unknown) => room()?.mediaRoom(socket.id, sofa);
 
   socket.on('time:ping', (t0, ack) => {
     if (typeof ack !== 'function' || !limits.ping.take()) return;
@@ -144,7 +145,7 @@ io.on('connection', (socket) => {
     (socket.data as { knocking?: string }).knocking = undefined;
     socket.data.roomId = roomId;
     void socket.join(roomId);
-    r.join(socket.id, req.name, req.look);
+    r.join(socket.id, req.name, req.look, req.watch === true);
     ack({ ok: true, data: { ...r.snapshot(socket.id), iceServers } });
   });
 
@@ -171,9 +172,11 @@ io.on('connection', (socket) => {
     ack(r.say(socket.id, msg?.text));
   });
 
+  socket.on('watch:leave', () => room()?.leaveWatch(socket.id));
+
   socket.on('queue:add', async (req, ack) => {
     if (typeof ack !== 'function') return;
-    const r = room();
+    const r = mediaRoom(req?.sofa);
     if (!r) return ack({ ok: false, error: 'Bạn chưa vào phòng' });
     if (!limits.add.take()) return ack({ ok: false, error: 'Thêm bài chậm lại chút nhé' });
     const pre = r.canAdd(socket.id);
@@ -183,8 +186,7 @@ io.on('connection', (socket) => {
     if (listId) {
       const list = await fetchPlaylist(listId);
       if (!list.ok) return ack(list);
-      const room = rooms.get(socket.data.roomId);
-      if (!room) return ack({ ok: false, error: 'Phòng đã đóng' });
+      if (mediaRoom(req?.sofa) !== r) return ack({ ok: false, error: 'Bạn đã đổi khu xem' });
       const items = list.tracks.map((t) => ({
         source: 'youtube' as const,
         mediaId: t.mediaId,
@@ -193,13 +195,12 @@ io.on('connection', (socket) => {
         author: t.author,
         thumbnail: `https://i.ytimg.com/vi/${t.mediaId}/hqdefault.jpg`,
       }));
-      return ack(room.addMany(socket.id, items, list.title, list.more));
+      return ack(r.addMany(socket.id, items, list.title, list.more));
     }
     const result = await resolveMedia(url);
     if (!result.ok) return ack(result);
-    const still = rooms.get(socket.data.roomId);
-    if (!still) return ack({ ok: false, error: 'Phòng đã đóng' });
-    ack(still.add(socket.id, result.item));
+    if (mediaRoom(req?.sofa) !== r) return ack({ ok: false, error: 'Bạn đã đổi khu xem' });
+    ack(r.add(socket.id, result.item));
   });
 
   socket.on('search', async (req, ack) => {
@@ -211,24 +212,24 @@ io.on('connection', (socket) => {
 
   socket.on('queue:remove', (req) => {
     if (!limits.action.take()) return;
-    room()?.remove(socket.id, String(req?.itemId ?? ''));
+    mediaRoom(req?.sofa)?.remove(socket.id, String(req?.itemId ?? ''));
   });
 
   socket.on('queue:removeBatch', (req) => {
     if (!limits.action.take()) return;
-    room()?.removeBatch(socket.id, String(req?.batchId ?? '').slice(0, 20));
+    mediaRoom(req?.sofa)?.removeBatch(socket.id, String(req?.batchId ?? '').slice(0, 20));
   });
 
-  socket.on('skip:vote', () => {
+  socket.on('skip:vote', (sofa) => {
     if (!limits.action.take()) return;
-    room()?.voteSkip(socket.id);
+    mediaRoom(sofa)?.voteSkip(socket.id);
   });
-  socket.on('host:skip', () => limits.action.take() && room()?.hostSkip(socket.id));
-  socket.on('mix:now', () => limits.action.take() && room()?.mixNow(socket.id));
-  socket.on('mix:set', (sec) => limits.action.take() && room()?.setMix(socket.id, Number(sec)));
-  socket.on('host:pause', () => limits.action.take() && room()?.pause(socket.id));
-  socket.on('host:resume', () => limits.action.take() && room()?.resume(socket.id));
-  socket.on('host:seek', (req) => limits.action.take() && room()?.seek(socket.id, Number(req?.sec)));
+  socket.on('host:skip', (sofa) => limits.action.take() && mediaRoom(sofa)?.hostSkip(socket.id));
+  socket.on('mix:now', (sofa) => limits.action.take() && mediaRoom(sofa)?.mixNow(socket.id));
+  socket.on('mix:set', (sec, sofa) => limits.action.take() && mediaRoom(sofa)?.setMix(socket.id, Number(sec)));
+  socket.on('host:pause', (sofa) => limits.action.take() && mediaRoom(sofa)?.pause(socket.id));
+  socket.on('host:resume', (sofa) => limits.action.take() && mediaRoom(sofa)?.resume(socket.id));
+  socket.on('host:seek', (req) => limits.action.take() && mediaRoom(req?.sofa)?.seek(socket.id, Number(req?.sec)));
 
   socket.on('mic', (on) => limits.action.take() && room()?.setMic(socket.id, on));
 
@@ -246,7 +247,7 @@ io.on('connection', (socket) => {
   socket.on('dj:claim', () => limits.action.take() && room()?.claimDj(socket.id));
   socket.on('dj:leave', () => limits.action.take() && room()?.leaveDj(socket.id));
   socket.on('dj:fx', (fx) => limits.fx.take() && room()?.djFx(socket.id, fx));
-  socket.on('queue:promote', (req) => limits.action.take() && room()?.promote(socket.id, String(req?.itemId ?? '')));
+  socket.on('queue:promote', (req) => limits.action.take() && mediaRoom(req?.sofa)?.promote(socket.id, String(req?.itemId ?? '')));
   socket.on('kick:start', (req, ack) => {
     if (typeof ack !== 'function') return;
     const r = room();
@@ -260,7 +261,7 @@ io.on('connection', (socket) => {
     if (!limits.action.take()) return;
     const duration = req?.duration === undefined ? undefined : Number(req.duration);
     const error = typeof req?.error === 'string' ? req.error.slice(0, 20) : undefined;
-    room()?.report(socket.id, String(req?.itemId ?? ''), duration, error);
+    mediaRoom(req?.sofa)?.report(socket.id, String(req?.itemId ?? ''), duration, error);
   });
 
   socket.on('drink:set', (d) => limits.action.take() && room()?.setDrink(socket.id, d));

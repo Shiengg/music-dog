@@ -9,7 +9,7 @@ type Snap = {
     selfId: string;
     hostId: string | null;
     members: { id: string; name: string; x: number; z: number }[];
-    playback: { item: { title: string } | null; pausedAt: number | null; duration: number | null };
+    playback: { item: { title: string } | null; startedAt: number; pausedAt: number | null; duration: number | null };
     queue: unknown[];
   } | null;
   sync: { state: string; drift: number; blocked: boolean; expected: number };
@@ -259,6 +259,46 @@ test('two people share a room: presence, chat bubbles, synced YouTube playback, 
   await expect.poll(() => remotePos(b)).toEqual({ x: 23, z: 22, visible: false });
   await b.evaluate(() => { (window as unknown as W).__lounge.game.yaw = Math.PI; });
   await expect.poll(() => remotePos(b)).toEqual({ x: 23, z: 22, visible: true });
+});
+
+test('sofa viewers share a separate TV queue and return to the stage on standing', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const room = `sofa${Date.now().toString(36)}`;
+  const a = await person(browser, room, 'An', true);
+  const b = await person(browser, room, 'Bình');
+  const add = async (page: Page, id: string) => {
+    await page.fill('#add-url', `https://www.youtube.com/watch?v=${id}`);
+    await page.click('#add-btn');
+  };
+  const sit = async (page: Page, x: number) => {
+    await page.evaluate((seatX) => {
+      type DebugWindow = { __lounge: { game: { avatars: { local: { position: { x: number; z: number } } } } } };
+      Object.assign((window as unknown as DebugWindow).__lounge.game.avatars.local.position, { x: seatX, z: 21.5 });
+    }, x);
+    await expect(page.locator('#interact-label')).toHaveText('Xem TV cùng nhóm');
+    await page.click('#interact', { timeout: 5000 });
+    await expect(page.locator('#watch-session')).toBeVisible();
+  };
+  await add(a, 'dQw4w9WgXcQ');
+  await expect(b.locator('#np-title')).toContainText('Never Gonna Give You Up');
+  const mainTrack = (await snap(a)).state?.playback.item?.title;
+  await sit(b, 22);
+  await expect(b.locator('#np-title')).toHaveText('Chưa phát bài nào');
+  await add(b, '9bZkp7q19f0');
+  await expect(b.locator('#np-title')).toContainText('GANGNAM', { ignoreCase: true });
+  await expect(a.locator('#np-title')).toHaveText(mainTrack!);
+  await sit(a, 20.8);
+  await expect(a.locator('#np-title')).toContainText('GANGNAM', { ignoreCase: true });
+  await expect.poll(async () => (await snap(a)).sync.state).toBe('playing');
+  await expect.poll(async () => (await snap(b)).sync.state).toBe('playing');
+  expect((await snap(a)).state?.playback.startedAt).toBe((await snap(b)).state?.playback.startedAt);
+  await expect.poll(async () => Math.abs((await snap(a)).sync.drift)).toBeLessThan(0.35);
+  await expect.poll(async () => Math.abs((await snap(b)).sync.drift)).toBeLessThan(0.35);
+  await b.click('#watch-leave', { timeout: 5000 });
+  await expect(b.locator('#watch-session')).toBeHidden();
+  await expect(b.locator('#np-title')).toHaveText(mainTrack!);
+  await expect(a.locator('#watch-session')).toBeVisible();
+  await expect(a.locator('#host-toggle')).toBeVisible();
 });
 
 test('an unknown YouTube video is rejected before it reaches the queue', async ({ browser }) => {

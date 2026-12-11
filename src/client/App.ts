@@ -18,6 +18,8 @@ import {
   type RoomSnapshot,
   type SearchHit,
   type Votes,
+  type WatchMedia,
+  type WatchStatus,
 } from '../shared/protocol';
 import { LoungeGame, type FrameRate, type GraphicsQuality } from './game/LoungeGame';
 import { setSfxVolume, unlockAudio } from './media/audio';
@@ -72,6 +74,10 @@ export class App {
   private frameRate = FRAME_RATES.find((fps) => fps === Number(localStorage.getItem(FPS_KEY))) ??
     (this.graphics === 'low' ? 30 : 60);
   private stageItem: QueueItem | null = null;
+  private mainItem: QueueItem | null = null;
+  private watchingSofa = false;
+  private sofaController: string | null = null;
+  private watchStatus: WatchStatus = { viewers: 0, item: null };
   private readonly landing: Landing;
   private readonly gate = new JoinGate();
   private readonly chat: ChatPanel;
@@ -113,11 +119,14 @@ export class App {
     $('#interact').addEventListener('click', () => this.game?.interact());
     $('#punch-btn').addEventListener('click', () => this.game?.punch());
     $('#jump-btn').addEventListener('click', () => this.game?.jump());
+    $('#watch-leave').addEventListener('click', () => {
+      if (!this.game?.leaveWatchSeat()) this.socket.emit('watch:leave');
+    });
     this.voice = new VoiceChat((to, data) => this.socket.emit('rtc:signal', { to, data }));
     this.mini = new MiniPlayer({
-      voteSkip: () => this.socket.emit('skip:vote'),
-      togglePause: () => this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause'),
-      skip: () => this.socket.emit('host:skip'),
+      voteSkip: () => this.socket.emit('skip:vote', this.watchingSofa),
+      togglePause: () => this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause', this.watchingSofa),
+      skip: () => this.socket.emit('host:skip', this.watchingSofa),
       mixNow: () => this.mixNow(),
       volume: (v) => this.np.setVolume(v),
       now: () => this.clock.now(),
@@ -135,15 +144,15 @@ export class App {
     this.chat = new ChatPanel((text) => this.sendChat(text));
     this.queue = new QueuePanel(
       (url) => this.addTrack(url),
-      (itemId) => this.socket.emit('queue:remove', { itemId }),
-      (itemId) => this.socket.emit('queue:promote', { itemId }),
+      (itemId) => this.socket.emit('queue:remove', { itemId, sofa: this.watchingSofa }),
+      (itemId) => this.socket.emit('queue:promote', { itemId, sofa: this.watchingSofa }),
       (q) => this.searchTracks(q),
-      (batchId) => this.socket.emit('queue:removeBatch', { batchId }),
+      (batchId) => this.socket.emit('queue:removeBatch', { batchId, sofa: this.watchingSofa }),
     );
     this.np = new NowPlaying({
-      voteSkip: () => this.socket.emit('skip:vote'),
-      togglePause: () => this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause'),
-      seek: (sec) => this.socket.emit('host:seek', { sec }),
+      voteSkip: () => this.socket.emit('skip:vote', this.watchingSofa),
+      togglePause: () => this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause', this.watchingSofa),
+      seek: (sec) => this.socket.emit('host:seek', { sec, sofa: this.watchingSofa }),
       volume: (v) => {
         this.sync.setVolume(v);
         setSfxVolume(v);
@@ -239,6 +248,7 @@ export class App {
         this.lounge.avatars.sync(s.members, s.hostId);
         this.lounge.setDj(s.djId);
       }
+      this.refreshWatchScreens();
       this.lounge.setItem(this.stageItem);
       this.lounge.start();
       this.voiceFrame = requestAnimationFrame(this.updateSpatialVoice);
@@ -301,6 +311,9 @@ export class App {
   private exitRoom(): void {
     this.kickedOut = true;
     this.state = null;
+    this.watchingSofa = false;
+    this.sofaController = null;
+    this.refreshWatchScreens();
     if (this.mini.isOpen) void this.mini.toggle();
     void this.voice.setMic(false);
     this.voice.dispose();
@@ -309,6 +322,7 @@ export class App {
     if (this.screenTimer) clearTimeout(this.screenTimer);
     this.screenTimer = null;
     this.showStageItem(null);
+    this.sync.apply({ item: null, startedAt: 0, pausedAt: null, duration: null });
     $('#hud').hidden = true;
   }
 
@@ -332,7 +346,7 @@ export class App {
 
   private sendJoin(roomId: string, profile: Profile): void {
     const create = this.isCreating(roomId);
-    const req = { roomId, name: profile.name, look: profile.look, password: this.password || undefined, create };
+    const req = { roomId, name: profile.name, look: profile.look, password: this.password || undefined, create, watch: true };
     this.socket.emit('room:join', req, async (res) => {
       if (!res.ok || !res.data) {
         const code = res.ok ? undefined : res.code;
@@ -365,6 +379,10 @@ export class App {
   }
 
   private enterRoom(snap: RoomSnapshot): void {
+    this.watchingSofa = false;
+    this.sofaController = null;
+    this.mainItem = snap.playback.item;
+    this.watchStatus = snap.watch ?? { viewers: 0, item: null };
     this.state = {
       roomId: snap.roomId,
       selfId: snap.selfId,
@@ -381,6 +399,7 @@ export class App {
     };
     $('#hud').hidden = false;
     $('#room-code').textContent = snap.roomId;
+    this.refreshWatchScreens();
     if (this.game) this.game.inputEnabled = true;
     this.renderRoomDisplay();
 
@@ -414,7 +433,7 @@ export class App {
         // Someone who was just inside may reopen the room (e.g. the server restarted under us),
         // but only within the time an empty room is kept anyway.
         const create = Date.now() - this.disconnectedAt < LIMITS.emptyRoomTtlMs;
-        const req = { roomId, name: this.profile.name, look: this.profile.look, token: rejoinToken, password: this.password || undefined, create };
+        const req = { roomId, name: this.profile.name, look: this.profile.look, token: rejoinToken, password: this.password || undefined, create, watch: true };
         s.emit('room:join', req, (res) => {
           if (res.ok && res.data) {
             this.enterRoom(res.data);
@@ -484,7 +503,7 @@ export class App {
       }
     });
     s.on('mix:update', (sec) => {
-      if (!this.state) return;
+      if (!this.state || this.watchingSofa) return;
       this.state.mixSec = sec;
       this.renderMix();
     });
@@ -531,19 +550,53 @@ export class App {
       if (msg.kind === 'user') this.game?.avatars.say(msg.memberId, msg.text);
     });
     s.on('queue:update', (queue) => {
-      if (!this.state) return;
+      if (!this.state || this.watchingSofa) return;
       this.state.queue = queue;
       this.queue.render(queue);
       this.renderMix();
     });
-    s.on('playback:update', (pb) => this.onPlayback(pb));
-    s.on('votes:update', (v) => this.onVotes(v));
+    s.on('playback:update', (pb) => {
+      this.mainItem = pb.item;
+      if (this.watchingSofa) this.refreshWatchScreens();
+      else this.onPlayback(pb);
+    });
+    s.on('votes:update', (v) => { if (!this.watchingSofa) this.onVotes(v); });
+    s.on('watch:media', (media) => this.onWatchMedia(media));
+    s.on('watch:status', (status) => {
+      this.watchStatus = status;
+      this.refreshWatchScreens();
+    });
+  }
+
+  private onWatchMedia(media: WatchMedia): void {
+    const state = this.state;
+    if (!state) return;
+    const switched = this.watchingSofa !== media.sofa;
+    this.watchingSofa = media.sofa;
+    this.sofaController = media.controllerId;
+    if (!media.sofa) this.mainItem = media.playback.item;
+    this.refreshWatchScreens();
+    state.queue = media.queue;
+    state.mixSec = media.mixSec;
+    this.applyControl();
+    this.queue.render(media.queue);
+    this.onPlayback(media.playback, switched, switched);
+    this.onVotes(media.votes);
+  }
+
+  private refreshWatchScreens(): void {
+    $('#watch-session').hidden = !this.watchingSofa;
+    $('#dj-panel').hidden = this.watchingSofa || !this.state || this.state.djId !== this.state.selfId;
+    this.video.setWatchScreen(this.watchingSofa);
+    const stageViewers = Math.max(0, (this.state?.members.length ?? 0) - this.watchStatus.viewers);
+    this.game?.setWatchScreens(this.watchingSofa, this.mainItem, this.watchStatus, stageViewers);
   }
 
   private onMembers(members: Member[], hostId: string | null): void {
     if (!this.state) return;
     this.state.members = members;
     this.state.hostId = hostId;
+    if (this.watchingSofa) this.refreshWatchScreens();
     this.game?.avatars.sync(members, hostId);
     this.chat.setMembers(members);
     $('#people-count').textContent = String(members.length);
@@ -556,8 +609,8 @@ export class App {
   /** Host and DJ share the music controls. */
   private applyControl(): void {
     if (!this.state) return;
-    const { selfId, hostId, djId } = this.state;
-    const control = selfId === hostId || selfId === djId;
+    const { selfId } = this.state;
+    const control = this.canControl();
     this.np.setHost(control);
     this.queue.setIdentity(selfId, control);
     this.renderMix();
@@ -701,6 +754,7 @@ export class App {
 
   private canControl(): boolean {
     const s = this.state;
+    if (this.watchingSofa) return !!s && s.selfId === this.sofaController;
     return !!s && (s.selfId === s.hostId || s.selfId === s.djId);
   }
 
@@ -733,7 +787,7 @@ export class App {
   }
 
   private mixNow(): void {
-    this.socket.emit('mix:now');
+    this.socket.emit('mix:now', this.watchingSofa);
   }
 
   private onDj(djId: string | null): void {
@@ -741,7 +795,7 @@ export class App {
     this.state.djId = djId;
     this.game?.setDj(djId);
     const me = djId === this.state.selfId;
-    $('#dj-panel').hidden = !me;
+    $('#dj-panel').hidden = this.watchingSofa || !me;
     this.applyControl();
     this.renderPeople();
   }
@@ -868,7 +922,7 @@ export class App {
     $('#kick-time').textContent = `${left}s`;
   }
 
-  private onPlayback(pb: Playback, force = false): void {
+  private onPlayback(pb: Playback, force = false, switched = false): void {
     if (!this.state) return;
     const prevId = this.state.playback.item?.id ?? null;
     this.state.playback = pb;
@@ -886,7 +940,8 @@ export class App {
     }
     this.renderMix();
     this.np.setPlayback(pb, this.state.selfId);
-    this.sync.apply(pb);
+    if (switched) this.sync.switchSession(pb);
+    else this.sync.apply(pb);
     this.renderRoomDisplay();
   }
 
@@ -1023,7 +1078,7 @@ export class App {
 
   private addTrack(url: string): Promise<boolean> {
     return new Promise((resolve) => {
-      this.socket.timeout(15000).emit('queue:add', { url }, (err, res) => {
+      this.socket.timeout(15000).emit('queue:add', { url, sofa: this.watchingSofa }, (err, res) => {
         if (err) {
           toast('Máy chủ phản hồi chậm, thử lại nhé', 'error');
           return resolve(false);
@@ -1039,9 +1094,9 @@ export class App {
   // ---------- sync / HUD ----------
 
   private wireSync(): void {
-    this.sync.onReportDuration = (itemId, duration) => this.socket.emit('player:report', { itemId, duration });
+    this.sync.onReportDuration = (itemId, duration) => this.socket.emit('player:report', { itemId, duration, sofa: this.watchingSofa });
     this.sync.onReportError = (itemId, error) => {
-      this.socket.emit('player:report', { itemId, error });
+      this.socket.emit('player:report', { itemId, error, sofa: this.watchingSofa });
       toast(`Bài này không phát được trên trình duyệt của bạn (${error}). Nếu đa số cũng lỗi, phòng sẽ tự bỏ qua.`, 'error', 6000);
     };
     this.sync.onStatus = (s) => {
@@ -1065,7 +1120,8 @@ export class App {
         if (settings.open) event.preventDefault();
         return;
       }
-      if (event.defaultPrevented || event.isComposing || settings.open || this.game?.cinema) return;
+      if (event.defaultPrevented || event.isComposing || settings.open || this.game?.cinema ||
+          (this.watchingSofa && this.game)) return;
       const target = event.target;
       if (target instanceof HTMLElement &&
           (target.isContentEditable || target.closest('input, textarea, select, dialog'))) return;
@@ -1172,7 +1228,7 @@ export class App {
     };
     $('#mix-btn').addEventListener('click', () => this.mixNow());
     document.querySelectorAll<HTMLButtonElement>('#mix-options [data-mix]').forEach((b) =>
-      b.addEventListener('click', () => this.socket.emit('mix:set', Number(b.dataset.mix))),
+      b.addEventListener('click', () => this.socket.emit('mix:set', Number(b.dataset.mix), this.watchingSofa)),
     );
     $('#mic-btn').addEventListener('click', () => void this.toggleMic());
     window.addEventListener('keydown', (e) => {
@@ -1202,8 +1258,8 @@ export class App {
     document.querySelectorAll<HTMLButtonElement>('#dj-panel [data-dj]').forEach((b) =>
       b.addEventListener('click', () => {
         const action = b.dataset.dj;
-        if (action === 'skip') this.socket.emit('host:skip');
-        else if (action === 'pause') this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause');
+        if (action === 'skip') this.socket.emit('host:skip', this.watchingSofa);
+        else if (action === 'pause') this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause', this.watchingSofa);
         else if (action === 'mix') this.mixNow();
       }),
     );

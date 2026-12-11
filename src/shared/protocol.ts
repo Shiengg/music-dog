@@ -128,6 +128,10 @@ export const LIMITS = {
 
 /** Interior of the lounge (inside faces of the walls). */
 export const ROOM = { minX: -32, maxX: 32, minZ: -24, maxZ: 26, height: 24 } as const;
+export const WATCH_SOFA = { x: 22, z: ROOM.maxZ - 1.1 } as const;
+export function atWatchSofa(x: number, z: number): boolean {
+  return Math.abs(x - WATCH_SOFA.x) <= 1.8 && Math.abs(z - WATCH_SOFA.z) <= 0.55;
+}
 /** Raised stage across the back wall. People get on it with E (see the client game). */
 export const STAGE = { minX: -22, maxX: 22, minZ: -24, maxZ: -15, height: 1.3 } as const;
 /** Anywhere an avatar may stand, stage included (world units). Shared so the server can clamp. */
@@ -273,6 +277,15 @@ export type ChatMessage = {
 };
 
 export type Votes = { count: number; needed: number; voters: string[] };
+export type WatchStatus = { viewers: number; item: QueueItem | null };
+export type WatchMedia = {
+  sofa: boolean;
+  controllerId: string | null;
+  queue: QueueItem[];
+  playback: Playback;
+  votes: Votes;
+  mixSec: number;
+};
 
 export type RoomSnapshot = {
   roomId: string;
@@ -282,6 +295,7 @@ export type RoomSnapshot = {
   queue: QueueItem[];
   playback: Playback;
   votes: Votes;
+  watch?: WatchStatus;
   chat: ChatMessage[];
   serverTime: number;
   djId: string | null;
@@ -295,6 +309,7 @@ export type RoomSnapshot = {
 };
 
 export type JoinRequest = {
+  watch?: boolean;
   roomId: string;
   name: string;
   look: AvatarLook;
@@ -326,14 +341,15 @@ export interface ClientToServerEvents {
   emote: (id: EmoteId | null) => void;
   'chat:send': (msg: { text: string }, ack: (res: Ack) => void) => void;
   /** A track link, or a YouTube playlist link (adds up to LIMITS.playlistMax tracks; `data` says how many). */
-  'queue:add': (req: { url: string }, ack: (res: Ack<PlaylistAdded | undefined>) => void) => void;
+  'queue:add': (req: { url: string; sofa?: boolean }, ack: (res: Ack<PlaylistAdded | undefined>) => void) => void;
+  'watch:leave': () => void;
   /** Search YouTube by name; add a hit with queue:add and its watch URL. */
   search: (req: { q: string }, ack: (res: Ack<SearchHit[]>) => void) => void;
-  'queue:remove': (req: { itemId: string }) => void;
+  'queue:remove': (req: { itemId: string; sofa?: boolean }) => void;
   /** Drop every waiting track of one pasted playlist (and skip its current track if allowed to). */
-  'queue:removeBatch': (req: { batchId: string }) => void;
-  'skip:vote': () => void;
-  'host:skip': () => void;
+  'queue:removeBatch': (req: { batchId: string; sofa?: boolean }) => void;
+  'skip:vote': (sofa?: boolean) => void;
+  'host:skip': (sofa?: boolean) => void;
   /** At the bar: order (or, anywhere, put down with null). */
   'drink:set': (drink: DrinkId | null) => void;
   /** Start a toast, or join the one nearby. */
@@ -343,13 +359,13 @@ export interface ClientToServerEvents {
   'access:set': (req: { mode: AccessMode; password?: string }, ack: (res: Ack) => void) => void;
   'access:decide': (req: { id: string; allow: boolean }) => void;
   /** Host/DJ: crossfade into the next track now. */
-  'mix:now': () => void;
+  'mix:now': (sofa?: boolean) => void;
   /** Host/DJ: AutoMix length, one of MIX_OPTIONS. */
-  'mix:set': (sec: number) => void;
-  'host:pause': () => void;
-  'host:resume': () => void;
-  'host:seek': (req: { sec: number }) => void;
-  'player:report': (req: { itemId: string; duration?: number; error?: string }) => void;
+  'mix:set': (sec: number, sofa?: boolean) => void;
+  'host:pause': (sofa?: boolean) => void;
+  'host:resume': (sofa?: boolean) => void;
+  'host:seek': (req: { sec: number; sofa?: boolean }) => void;
+  'player:report': (req: { itemId: string; duration?: number; error?: string; sofa?: boolean }) => void;
   'time:ping': (t0: number, ack: (res: { t0: number; serverTime: number }) => void) => void;
   mic: (on: boolean) => void;
   'rtc:signal': (msg: { to: string; data: unknown }) => void;
@@ -359,12 +375,14 @@ export interface ClientToServerEvents {
   'dj:claim': () => void;
   'dj:leave': () => void;
   'dj:fx': (fx: DjFx) => void;
-  'queue:promote': (req: { itemId: string }) => void;
+  'queue:promote': (req: { itemId: string; sofa?: boolean }) => void;
   'kick:start': (req: { targetId: string }, ack: (res: Ack) => void) => void;
   'kick:vote': (yes: boolean) => void;
 }
 
 export interface ServerToClientEvents {
+  'watch:media': (media: WatchMedia) => void;
+  'watch:status': (status: WatchStatus) => void;
   'members:update': (members: Member[], hostId: string | null) => void;
   /** `t` per entry: when that member was there (server clock). `at`: server time of this broadcast. */
   positions: (positions: { id: string; x: number; z: number; t: number }[], at: number) => void;

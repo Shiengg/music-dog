@@ -99,12 +99,12 @@ export class AvatarManager {
     this.byId(djId)?.setBadges({ dj: true });
   }
 
-  nearestSeat(x: number, z: number, maxDist: number): Seat | null {
+  nearestSeat(x: number, z: number, maxDist: number, available = false): Seat | null {
     let best: Seat | null = null;
     let bd = maxDist;
     for (const s of this.seats) {
       const d = Math.hypot(s.x - x, s.z - z);
-      if (d < bd) {
+      if (d < bd && (!available || !this.seatTaken(s))) {
         bd = d;
         best = s;
       }

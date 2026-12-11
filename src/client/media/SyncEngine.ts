@@ -100,6 +100,9 @@ export class SyncEngine {
   private fadeTimer: ReturnType<typeof setInterval> | null = null;
   private playback: Playback | null = null;
   private volume = 80;
+  private sessionGain = 1;
+  private sessionFade: ReturnType<typeof setInterval> | null = null;
+  private pendingSession: Playback | null = null;
   private tickTimer: ReturnType<typeof setInterval>;
   private enabled = false;
 
@@ -158,6 +161,10 @@ export class SyncEngine {
   }
 
   apply(pb: Playback): void {
+    if (this.pendingSession) {
+      this.pendingSession = pb;
+      return;
+    }
     this.playback = pb;
     if (!this.enabled) return;
 
@@ -197,6 +204,31 @@ export class SyncEngine {
     if (deck.active && deck.active !== adapter) deck.active.stop();
     this.setGain(deck, 1);
     this.load(deck, pb);
+  }
+
+  switchSession(playback: Playback): void {
+    if (this.sessionFade) clearInterval(this.sessionFade);
+    this.pendingSession = playback;
+    const started = performance.now();
+    const initial = this.sessionGain;
+    this.sessionFade = setInterval(() => {
+      const elapsed = performance.now() - started;
+      if (elapsed < 100) this.sessionGain = initial * (1 - elapsed / 100);
+      else {
+        if (this.pendingSession) {
+          const next = this.pendingSession;
+          this.pendingSession = null;
+          this.sessionGain = 0;
+          this.apply(next);
+        }
+        this.sessionGain = Math.min(1, (elapsed - 100) / 200);
+      }
+      this.setVolume(this.volume);
+      if (this.sessionGain === 1 && !this.pendingSession && this.sessionFade) {
+        clearInterval(this.sessionFade);
+        this.sessionFade = null;
+      }
+    }, 25);
   }
 
   setVolume(volume: number): void {
@@ -264,7 +296,7 @@ export class SyncEngine {
 
   private setGain(deck: Deck, gain: number): void {
     deck.gain = gain;
-    const v = Math.round(this.volume * gain);
+    const v = Math.round(this.volume * gain * this.sessionGain);
     deck.yt.setVolume(v);
     deck.sc.setVolume(v);
   }

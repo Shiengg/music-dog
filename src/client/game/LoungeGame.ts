@@ -3,6 +3,7 @@ import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   atBar,
+  atWatchSofa,
   BAR,
   type Cheers,
   type DrinkId,
@@ -19,6 +20,7 @@ import {
   type Hit,
   type Member,
   type QueueItem,
+  type WatchStatus,
 } from '../../shared/protocol';
 import { sfx } from '../media/audio';
 import { StageFx } from '../world/StageFx';
@@ -29,7 +31,7 @@ import { Loop } from '../../core/Loop';
 import { AdaptiveResolution } from './AdaptiveResolution';
 import { AvatarManager, type Seat } from '../entities/AvatarManager';
 import { AVATAR_RADIUS, hit, nearestFree, resolveMove, type Box } from '../world/colliders';
-import { SCREEN, type LoungeBuild } from '../world/LoungeScene';
+import { SCREEN, WATCH_SCREEN, type LoungeBuild } from '../world/LoungeScene';
 import { StageScreen } from '../world/StageScreen';
 import type { StageVideo } from '../world/StageVideo';
 
@@ -107,7 +109,11 @@ export class LoungeGame {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   readonly avatars = new AvatarManager();
-  readonly screen: StageScreen;
+  private readonly stageScreen: StageScreen;
+  private readonly sofaScreen: StageScreen;
+  private readonly sofaView = new THREE.PerspectiveCamera();
+  private watchingSofa = false;
+  private sofaBlend = 0;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly labelRenderer = new CSS2DRenderer();
   private readonly lounge: LoungeBuild;
@@ -208,8 +214,27 @@ export class LoungeGame {
     });
     this.addLights();
 
-    this.screen = new StageScreen();
-    this.scene.add(this.screen.group);
+    this.stageScreen = new StageScreen();
+    this.sofaScreen = new StageScreen(WATCH_SCREEN);
+    this.scene.add(this.stageScreen.group, this.sofaScreen.group);
+    const bezel = new THREE.Mesh(
+      new THREE.BoxGeometry(WATCH_SCREEN.width + 0.24, WATCH_SCREEN.height + 0.24, 0.18),
+      new THREE.MeshStandardMaterial({ color: '#191522', roughness: 0.65 }),
+    );
+    bezel.position.set(WATCH_SCREEN.x, WATCH_SCREEN.y, WATCH_SCREEN.z - 0.13);
+    const stand = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 0.48, 0.8),
+      new THREE.MeshStandardMaterial({ color: '#36283c', roughness: 0.8 }),
+    );
+    stand.position.set(WATCH_SCREEN.x, 0.24, WATCH_SCREEN.z - 0.14);
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.2, 0.24), bezel.material);
+    pole.position.set(WATCH_SCREEN.x, 0.94, WATCH_SCREEN.z - 0.24);
+    this.scene.add(bezel, stand, pole);
+    this.lounge.colliders.push({ minX: WATCH_SCREEN.x - 1.4, maxX: WATCH_SCREEN.x + 1.4,
+      minZ: WATCH_SCREEN.z - 0.6, maxZ: WATCH_SCREEN.z + 0.27 });
+    this.sofaView.position.set(WATCH_SCREEN.x, 2.9, 25.65);
+    this.sofaView.lookAt(WATCH_SCREEN.x, WATCH_SCREEN.y, WATCH_SCREEN.z);
+    this.setWatchScreens(false, null, { viewers: 0, item: null });
 
     this.scene.add(this.avatars.group);
     this.avatars.seats = this.lounge.seats;
@@ -329,6 +354,23 @@ export class LoungeGame {
       this.accentTarget.copy(c);
       document.documentElement.style.setProperty('--accent', `#${c.getHexString()}`);
     });
+  }
+
+  get screen(): StageScreen {
+    return this.watchingSofa ? this.sofaScreen : this.stageScreen;
+  }
+
+  setWatchScreens(watching: boolean, stageItem: QueueItem | null, sofa: WatchStatus, stageViewers = 0): void {
+    this.watchingSofa = watching;
+    if (watching) this.stageScreen.setPreview(stageItem, 'Sân khấu chính', `${stageViewers} đang xem`);
+    else this.sofaScreen.setPreview(sofa.item, 'TV góc sofa', `${sofa.viewers} đang xem · E để ngồi xem`);
+  }
+
+  leaveWatchSeat(): boolean {
+    const local = this.avatars.local;
+    if (!local || local.emote !== 'sit' || !atWatchSofa(local.position.x, local.position.z)) return false;
+    this.getUp();
+    return true;
   }
 
   /** Play an emote on our own avatar right away; the server relays it to everyone else. */
@@ -648,8 +690,11 @@ export class LoungeGame {
     if (p.z < STAGE.maxZ + 2.6 && p.x > STAGE.minX - 0.5 && p.x < STAGE.maxX + 0.5) return { kind: 'stageUp', label: 'Lên sân khấu quẩy' };
     if (Math.abs(p.x - RING.x) < RING.half + 1.9 && Math.abs(p.z - RING.z) < RING.half + 1.9)
       return { kind: 'ringIn', label: 'Vào võ đài 🥊' };
-    const seat = this.avatars.nearestSeat(p.x, p.z, 4); // coffee tables sit in front of most sofas
-    if (seat && !this.avatars.seatTaken(seat)) return { kind: 'sit', label: seat.cinema ? 'Xem phim' : 'Ngồi', seat };
+    const seat = this.avatars.nearestSeat(p.x, p.z, 4, true); // coffee tables sit in front of most sofas
+    if (seat) {
+      const label = seat.cinema ? 'Xem phim' : atWatchSofa(seat.x, seat.z) ? 'Xem TV cùng nhóm' : 'Ngồi';
+      return { kind: 'sit', label, seat };
+    }
     return null;
   }
 
@@ -850,6 +895,13 @@ export class LoungeGame {
     this.avatars.updateLocal(dt, t);
     this.updateCamera(dt);
     this.updateCinema(dt);
+    this.sofaBlend = THREE.MathUtils.clamp(this.sofaBlend + (this.watchingSofa ? 1 : -1) * dt * 3, 0, 1);
+    if (this.sofaBlend > 0) {
+      const k = this.sofaBlend * this.sofaBlend * (3 - 2 * this.sofaBlend);
+      this.camera.position.lerp(this.sofaView.position, k);
+      this.camera.quaternion.slerp(this.sofaView.quaternion, k);
+      if (this.sofaBlend > 0.75 && this.avatars.local) this.avatars.local.root.visible = false;
+    }
     this.avatars.updateRemotes(dt, t, this.camera, QUALITY[this.quality].avatarDetailDistance);
     this.lounge.update(t);
     if (this.quality !== 'low') {
@@ -1124,7 +1176,7 @@ export class LoungeGame {
     if (e.code === 'KeyE' && !e.repeat) this.interact();
     if (e.code === 'KeyF' && !e.repeat) this.punch();
     if (e.code === 'KeyC' && !e.repeat) this.cheers();
-    if (e.code === 'Escape' && !e.repeat && this.cineActive) this.getUp();
+    if (e.code === 'Escape' && !e.repeat && (this.cineActive || this.watchingSofa)) this.getUp();
   };
 
   private readonly onKeyUp = (e: KeyboardEvent) => {

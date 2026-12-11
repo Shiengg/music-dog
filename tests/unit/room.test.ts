@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Room, votesNeeded, type NewItem } from '../../src/server/Room';
+import { WATCH_SOFA, type WatchMedia } from '../../src/shared/protocol';
 import { AVATAR_COLORS, BAR, CHEERS, DJ_SPOT, FIGHT, LIMITS, MIX_LEAD_MS, RING, ROOM_BOUNDS, readableColor } from '../../src/shared/protocol';
 
 const look = { color: 0, hat: 'none' as const };
@@ -58,6 +59,43 @@ describe('Room', () => {
     expect(room.playback.startedAt).toBe(Date.now() + LIMITS.trackLeadInMs);
     room.add('a', item(2));
     expect(room.queue.map((q) => q.title)).toEqual(['Song 2']);
+  });
+
+  it('isolates the sofa queue and restores the stage when viewers stand up', async () => {
+    const media: { id: string; state: WatchMedia }[] = [];
+    const room = new Room('test-room', () => {}, Date.now,
+      { watchMedia: (id, state) => media.push({ id, state }) });
+    room.join('a', 'An', look);
+    room.join('b', 'Bình', look, true);
+    room.join('c', 'Chi', look, true);
+    room.add('a', item(1));
+    room.move('a', WATCH_SOFA.x, WATCH_SOFA.z);
+    room.emote('a', 'sit');
+    expect(room.mediaRoom('a', false)).toBe(room);
+    room.move('c', 0, 0);
+    room.emote('c', 'sit');
+    expect(room.mediaRoom('c', true)).toBeUndefined();
+    room.move('b', WATCH_SOFA.x, WATCH_SOFA.z);
+    room.emote('b', 'sit');
+    const sofa = room.mediaRoom('b', true)!;
+    expect(room.mediaRoom('b', false)).toBeUndefined();
+    expect(room.mediaRoom('a', true)).toBeUndefined();
+    sofa.add('b', item(2));
+    sofa.add('b', item(3));
+    await Promise.resolve();
+    expect(media.at(-1)?.state).toMatchObject({ sofa: true, controllerId: 'b' });
+    expect(room.snapshot('a').watch?.item?.title).toBe('Song 2');
+    expect(room.playback.item?.title).toBe('Song 1');
+    expect(room.queue).toHaveLength(0);
+    room.move('c', WATCH_SOFA.x + 1.2, WATCH_SOFA.z);
+    room.emote('c', 'sit');
+    room.move('b', WATCH_SOFA.x, WATCH_SOFA.z - 2);
+    expect(room.mediaRoom('b', false)).toBe(room);
+    expect(media.at(-1)?.state).toMatchObject({ sofa: false, playback: { item: { title: 'Song 1' } } });
+    expect(sofa.hostId).toBe('c');
+    room.leave('c');
+    expect(room.snapshot('a').watch).toEqual({ viewers: 0, item: null });
+    room.dispose();
   });
 
   it('advances when the reported duration elapses, ignoring later duration reports', () => {

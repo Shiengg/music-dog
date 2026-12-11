@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { QueueItem } from '../../shared/protocol';
 import { SCREEN } from './LoungeScene';
 
-type Mode = 'idle' | 'youtube' | 'art';
+type Mode = 'idle' | 'youtube' | 'art' | 'preview';
 
 const CW = 1280;
 const CH = 720;
@@ -30,8 +30,10 @@ export class StageScreen {
   private art: HTMLImageElement | null = null;
   private progress = { pos: 0, dur: 0 };
   private lastDraw = 0;
+  private previewTitle = '';
+  private previewCaption = '';
 
-  constructor() {
+  constructor(surface = SCREEN) {
     this.canvas.width = CW;
     this.canvas.height = CH;
     this.ctx = this.canvas.getContext('2d')!;
@@ -40,10 +42,10 @@ export class StageScreen {
     this.texture.anisotropy = 8;
     this.artMat = new THREE.MeshBasicMaterial({ map: this.texture, toneMapped: false });
 
-    this.display = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN.width, SCREEN.height), this.artMat);
+    this.display = new THREE.Mesh(new THREE.PlaneGeometry(surface.width, surface.height), this.artMat);
     this.display.name = 'stageDisplay';
     this.group.add(this.display);
-    this.group.position.set(SCREEN.x, SCREEN.y, SCREEN.z);
+    this.group.position.set(surface.x, surface.y, surface.z);
 
     this.draw(0);
   }
@@ -56,19 +58,36 @@ export class StageScreen {
     else if (item.source === 'youtube') this.setMode('youtube');
     else {
       this.setMode('art');
-      const src = proxied(item.thumbnail);
-      if (src) {
-        const img = new Image();
-        img.onload = () => {
-          if (this.item === item) {
-            this.art = img;
-            this.draw(performance.now(), true);
-          }
-        };
-        img.src = src;
-      }
+      this.loadArt(item);
     }
     this.draw(performance.now(), true);
+  }
+
+  setPreview(item: QueueItem | null, title: string, caption = ''): void {
+    const changedItem = this.item?.id !== item?.id;
+    const entering = this.mode !== 'preview';
+    if (!entering && !changedItem && this.previewTitle === title && this.previewCaption === caption) return;
+    this.previewTitle = title;
+    this.previewCaption = caption;
+    this.setMode('preview');
+    if (changedItem || entering) {
+      this.item = item;
+      this.art = null;
+      if (item) this.loadArt(item);
+    }
+    this.draw(performance.now());
+  }
+
+  private loadArt(item: QueueItem): void {
+    const src = proxied(item.thumbnail);
+    if (!src) return;
+    const img = new Image();
+    img.onload = () => {
+      if (this.item?.id !== item.id || (this.mode !== 'art' && this.mode !== 'preview')) return;
+      this.art = img;
+      this.draw(performance.now());
+    };
+    img.src = src;
   }
 
   setProgress(pos: number, dur: number): void {
@@ -76,7 +95,7 @@ export class StageScreen {
   }
 
   update(now: number, elapsed: number): void {
-    if (this.mode === 'youtube') return;
+    if (this.mode === 'youtube' || this.mode === 'preview') return;
     if (now - this.lastDraw > 120) this.draw(now, false, elapsed);
   }
 
@@ -90,10 +109,29 @@ export class StageScreen {
     const g = this.ctx;
     g.save();
     g.clearRect(0, 0, CW, CH);
-    if (this.mode === 'art' && this.item) this.drawArt(g, elapsed);
+    if (this.mode === 'preview') this.drawPreview(g);
+    else if (this.mode === 'art' && this.item) this.drawArt(g, elapsed);
     else this.drawIdle(g, elapsed);
     g.restore();
     this.texture.needsUpdate = true;
+  }
+
+  private drawPreview(g: CanvasRenderingContext2D): void {
+    g.fillStyle = '#161023';
+    g.fillRect(0, 0, CW, CH);
+    if (this.art) {
+      g.globalAlpha = 0.38;
+      g.drawImage(this.art, 0, 0, CW, CH);
+      g.globalAlpha = 1;
+    }
+    g.fillStyle = '#fff4fa';
+    g.textAlign = 'center';
+    g.font = '700 82px system-ui, sans-serif';
+    g.fillText(this.previewTitle, CW / 2, 296);
+    g.font = '600 45px system-ui, sans-serif';
+    g.fillText(ellipsis(g, this.item?.title ?? 'Chưa có bài nào', CW - 100), CW / 2, 383);
+    g.font = '500 39px system-ui, sans-serif';
+    g.fillText(this.previewCaption, CW / 2, 464);
   }
 
   private drawIdle(g: CanvasRenderingContext2D, t: number): void {

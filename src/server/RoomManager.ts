@@ -32,6 +32,9 @@ export class RoomManager {
         Date.now,
         {
           isLive: async (videoId) => (await probeLive(videoId))?.live ?? null,
+          watchMedia: (memberId, media) => {
+            this.io.to(memberId).emit('watch:media', media);
+          },
           kick: (memberId) => {
             const socket = this.io.sockets.sockets.get(memberId);
             if (!socket) return;

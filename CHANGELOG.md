@@ -7,6 +7,13 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.4.0] - 2026-12-11
+
+### Added
+
+- Sit on the sofa beside the TV to join a synchronized watch party with its own queue and host controls. Standing up returns you to the main stage.
+- The inactive screen shows the current thumbnail without loading another video player.
+
 ## [1.3.1] - 2026-12-11
 
 ### Changed
