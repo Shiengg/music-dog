@@ -99,6 +99,17 @@ describe('8-ball pool', () => {
     expect(match.act(b, { kind: 'practice' }).ok).toBe(true);
     expect(last).toMatchObject({ phase: 'aim', turn: b.id, practice: true });
   });
+
+  it('stops the simulation when the solo player leaves during a shot', () => {
+    match.act(a, { kind: 'practice' });
+    match.act(a, { kind: 'shoot', angle: 0, power: 1 });
+    match.leave(a.id);
+    const idle = last;
+    vi.advanceTimersByTime(8000);
+    expect(last).toBe(idle);
+    expect(last).toMatchObject({ phase: 'idle', players: [] });
+    expect(match.act(b, { kind: 'practice' }).ok).toBe(true);
+  });
 });
 
 describe('pool aiming guide', () => {

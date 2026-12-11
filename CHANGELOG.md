@@ -7,6 +7,12 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.5.3] - 2026-12-11
+
+### Fixed
+
+- Cancel the pool simulation when a solo player leaves during a shot.
+
 ## [1.5.2] - 2026-12-11
 
 ### Changed

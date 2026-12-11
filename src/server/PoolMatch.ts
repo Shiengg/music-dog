@@ -83,11 +83,11 @@ export class PoolMatch {
 
   leave(id: string): void {
     if (!this.players.some((player) => player.id === id)) return;
+    this.dispose();
     this.players = this.players.filter((player) => player.id !== id);
     const awarded = this.players.length > 0 && (this.phase === 'aim' || this.phase === 'rolling');
     const finished = this.phase === 'finished' && this.players.length > 0;
     if (awarded || finished) {
-      this.dispose();
       this.ballInHand = false;
       if (awarded) this.winner = this.players[0].id;
       this.phase = 'finished';
