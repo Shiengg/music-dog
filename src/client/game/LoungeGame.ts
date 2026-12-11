@@ -183,6 +183,7 @@ export class LoungeGame {
   frameIntervalMs = 16;
   private resolution = new AdaptiveResolution(window.devicePixelRatio || 1);
   private lastFrameAt = 0;
+  private poolFocused = false;
   private nextShadowAt = 0;
 
   constructor(
@@ -1071,7 +1072,13 @@ export class LoungeGame {
     return this.cine >= 1 ? FPS_CINEMA : this.frameRate;
   }
 
+  setPoolFocused(focused: boolean): void {
+    this.poolFocused = focused;
+    this.lastFrameAt = 0;
+  }
+
   private render(): void {
+    if (this.poolFocused) return;
     const now = performance.now();
     if (this.lastFrameAt) {
       const interval = now - this.lastFrameAt;

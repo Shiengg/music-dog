@@ -1,8 +1,12 @@
-import { POOL, POOL_COLORS, POOL_POCKETS, poolGroup, type PoolAction, type PoolState } from '../../shared/pool';
+import { POOL, POOL_COLORS, POOL_POCKETS, poolGroup, type PoolAction, type PoolBall, type PoolState } from '../../shared/pool';
 import type { Ack } from '../../shared/protocol';
 import { $ } from './dom';
+import { tracePoolAim } from './poolAim';
 
 const SCALE = 294;
+const BALL_RADIUS = POOL.radius * SCALE;
+const SNAPSHOT_MS = 50;
+const SPRITE_SIZE = 28;
 const GROUP_LABEL = { solids: 'Trơn', stripes: 'Sọc' };
 
 export class PoolPanel {
@@ -14,6 +18,12 @@ export class PoolPanel {
   private readonly placeX = $<HTMLInputElement>('#pool-x');
   private readonly placeZ = $<HTMLInputElement>('#pool-z');
   private readonly error = $('#pool-error');
+  private readonly background = document.createElement('canvas');
+  private sprites: HTMLCanvasElement[] = [];
+  private shownBalls: PoolBall[] = [];
+  private sourceBalls: PoolBall[] = [];
+  private blendStart = 0;
+  private frame: number | null = null;
   private state: PoolState | null = null;
   private selfId: string | null = null;
   private pending = false;
@@ -21,7 +31,10 @@ export class PoolPanel {
   private canAim = false;
   private canPlace = false;
 
-  constructor(private readonly send: (action: PoolAction, done: (ack: Ack) => void) => void) {
+  constructor(
+    private readonly send: (action: PoolAction, done: (ack: Ack) => void) => void,
+    private readonly onOpenChange: (open: boolean) => void,
+  ) {
     window.addEventListener('keydown', (event) => {
       if (!this.dialog.open) return;
       const shoot = event.code === 'Space' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
@@ -32,6 +45,11 @@ export class PoolPanel {
       if (shoot) this.shoot();
       if (event.key === 'Escape') this.close();
     }, true);
+    this.dialog.addEventListener('close', () => {
+      if (this.dialog.open) return;
+      this.stopAnimation();
+      this.onOpenChange(false);
+    });
     for (const kind of ['join', 'practice', 'rematch', 'leave'] as const) {
       $(`#pool-${kind}`).onclick = () => this.act({ kind });
     }
@@ -48,23 +66,65 @@ export class PoolPanel {
     if (this.dialog.open) return;
     this.error.hidden = true;
     this.dialog.showModal();
+    this.onOpenChange(true);
+    this.prepareCanvas();
+    this.showLatestPositions();
     this.render();
   }
 
   close(): void {
     this.dialog.close();
+    this.stopAnimation();
     this.pending = false;
     this.requestId++;
   }
 
   sync(state: PoolState | null, selfId: string | null): void {
-    const rolling = this.state?.phase === 'rolling' && state?.phase === 'rolling' && this.selfId === selfId;
+    const previous = this.state;
+    const samePlayer = this.selfId === selfId;
     this.state = state;
     this.selfId = selfId;
     if (!this.dialog.open) return;
-    if (rolling) this.draw();
-    else this.render();
+    if (samePlayer && previous?.phase === 'rolling' && state
+        && (state.phase === 'rolling' || state.phase === 'aim' || state.phase === 'finished')) {
+      this.sourceBalls = this.shownBalls.map((ball) => ({ ...ball }));
+      this.blendStart = performance.now();
+      this.scheduleFrame();
+      if (state.phase === 'rolling') return;
+    } else {
+      this.stopAnimation();
+      this.showLatestPositions();
+    }
+    this.render();
   }
+
+  private showLatestPositions(): void {
+    this.shownBalls = this.state?.balls.map((ball) => ({ ...ball })) ?? [];
+  }
+
+  private scheduleFrame(): void {
+    this.frame ??= requestAnimationFrame(this.animate);
+  }
+
+  private stopAnimation(): void {
+    if (this.frame !== null) cancelAnimationFrame(this.frame);
+    this.frame = null;
+  }
+
+  private readonly animate = (now: number): void => {
+    this.frame = null;
+    if (!this.dialog.open || !this.state) return;
+    const amount = Math.min(1, Math.max(0, (now - this.blendStart) / SNAPSHOT_MS));
+    this.state.balls.forEach((target, i) => {
+      const start = this.sourceBalls[i];
+      const ball = this.shownBalls[i];
+      ball.x = start.x + (target.x - start.x) * amount;
+      ball.z = start.z + (target.z - start.z) * amount;
+      ball.pocketed = target.pocketed && (start.pocketed || amount === 1);
+    });
+    this.draw();
+    if (amount < 1) this.scheduleFrame();
+  };
 
   private get radians(): number {
     return Number(this.angle.value) * Math.PI / 180;
@@ -86,7 +146,7 @@ export class PoolPanel {
       this.act({ kind: 'place', x, z });
     } else {
       const cue = this.state!.balls[0];
-      this.angle.value = String(Math.round(Math.atan2(z - cue.z, x - cue.x) * 180 / Math.PI));
+      this.angle.value = (Math.atan2(z - cue.z, x - cue.x) * 180 / Math.PI).toFixed(1);
       this.draw();
     }
   }
@@ -160,11 +220,14 @@ export class PoolPanel {
     this.draw();
   }
 
-  private draw(): void {
-    const { ctx, canvas, state } = this;
+  private prepareCanvas(): void {
+    if (this.background.width === this.canvas.width) return;
+    this.background.width = this.canvas.width;
+    this.background.height = this.canvas.height;
+    const { background: canvas } = this;
+    const ctx = canvas.getContext('2d')!;
     const halfX = POOL.halfX * SCALE;
     const halfZ = POOL.halfZ * SCALE;
-    const radius = POOL.radius * SCALE;
     ctx.fillStyle = '#382820';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.save();
@@ -185,52 +248,80 @@ export class PoolPanel {
       ctx.arc(x * SCALE, z * SCALE, POOL.pocketRadius * SCALE, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (this.canAim && state) {
-      const cue = state.balls[0];
-      const dx = Math.cos(this.radians);
-      const dz = Math.sin(this.radians);
-      const edgeX = Math.sign(dx) * (POOL.halfX - POOL.radius);
-      const edgeZ = Math.sign(dz) * (POOL.halfZ - POOL.radius);
-      let distance = Math.min(
-        dx ? (edgeX - cue.x) / dx : Infinity,
-        dz ? (edgeZ - cue.z) / dz : Infinity,
-      );
-      for (const ball of state.balls) {
-        if (ball.id === 0 || ball.pocketed) continue;
-        const x = ball.x - cue.x;
-        const z = ball.z - cue.z;
-        const along = x * dx + z * dz;
-        const across = x * dz - z * dx;
-        if (along <= 0 || Math.abs(across) >= 2 * POOL.radius) continue;
-        const contact = along - Math.sqrt(4 * POOL.radius ** 2 - across ** 2);
-        distance = Math.min(distance, Math.max(0, contact));
-      }
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(-halfX, -halfZ, halfX * 2, halfZ * 2);
-      ctx.clip();
-      ctx.strokeStyle = '#fffcec';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([6, 5]);
-      ctx.beginPath();
-      ctx.moveTo(cue.x * SCALE, cue.z * SCALE);
-      ctx.lineTo((cue.x + dx * distance) * SCALE, (cue.z + dz * distance) * SCALE);
-      ctx.stroke();
-      ctx.restore();
+    ctx.restore();
+    this.sprites = POOL_COLORS.map((_, id) => {
+      const sprite = document.createElement('canvas');
+      sprite.width = sprite.height = SPRITE_SIZE;
+      this.paintBall(sprite.getContext('2d')!, id, SPRITE_SIZE / 2, SPRITE_SIZE / 2, BALL_RADIUS);
+      return sprite;
+    });
+  }
+
+  private draw(): void {
+    if (!this.dialog.open) return;
+    const { ctx, canvas, state } = this;
+    ctx.drawImage(this.background, 0, 0);
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    for (const { id, x, z, pocketed } of this.shownBalls) {
+      if (!pocketed) this.drawBall(id, x, z);
     }
-    for (const { id, x, z, pocketed } of state?.balls ?? []) {
-      if (!pocketed) this.ball(id, x * SCALE, z * SCALE, radius);
-    }
+    if (this.canAim && state) this.drawAim(state.balls);
     if (this.canPlace) {
       const { x, z } = this.placement;
       ctx.globalAlpha = 0.55;
-      this.ball(0, x * SCALE, z * SCALE, radius);
+      this.drawBall(0, x, z);
     }
     ctx.restore();
   }
 
-  private ball(id: number, x: number, y: number, radius: number): void {
+  private drawAim(balls: PoolBall[]): void {
     const { ctx } = this;
+    const cue = balls[0];
+    const { point, hit } = tracePoolAim(cue, this.radians, balls, cue.id);
+    ctx.save();
+    ctx.strokeStyle = '#fffcec';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    const inset = Math.min(POOL.radius, Math.hypot(point.x - cue.x, point.z - cue.z));
+    ctx.moveTo((cue.x + Math.cos(this.radians) * inset) * SCALE, (cue.z + Math.sin(this.radians) * inset) * SCALE);
+    ctx.lineTo(point.x * SCALE, point.z * SCALE);
+    ctx.stroke();
+    if (hit) {
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(point.x * SCALE, point.z * SCALE, BALL_RADIUS, 0, Math.PI * 2);
+      ctx.stroke();
+      const angle = Math.atan2(hit.z - point.z, hit.x - point.x);
+      const travel = tracePoolAim(hit, angle, balls.filter(({ id }) => id !== cue.id), hit.id).distance;
+      const length = Math.min(travel, 0.48) * SCALE;
+      // Use a compact arrow on the ball when the next ball is already touching it.
+      const room = length > BALL_RADIUS + 8;
+      const tip = room ? length : BALL_RADIUS;
+      ctx.translate(hit.x * SCALE, hit.z * SCALE);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.moveTo(room ? BALL_RADIUS : -3, 0);
+      ctx.lineTo(tip, 0);
+      ctx.moveTo(tip - 7, -4);
+      ctx.lineTo(tip, 0);
+      ctx.lineTo(tip - 7, 4);
+      ctx.strokeStyle = '#342516';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffdb8c';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawBall(id: number, x: number, z: number): void {
+    this.ctx.drawImage(this.sprites[id], x * SCALE - SPRITE_SIZE / 2, z * SCALE - SPRITE_SIZE / 2);
+  }
+
+  private paintBall(ctx: CanvasRenderingContext2D, id: number, x: number, y: number, radius: number): void {
     ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);

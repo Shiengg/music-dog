@@ -70,7 +70,7 @@ export class App {
     this.socket.timeout(4000).emit('pool:act', action, (error, result) => {
       done(error ? { ok: false, error: 'Mất kết nối với bàn bi-a' } : result);
     });
-  });
+  }, (open) => this.lounge?.setPoolFocused(open));
   private readonly clock = new ClockSync(this.socket);
   private readonly sync: SyncEngine;
   private readonly video: StageVideo;

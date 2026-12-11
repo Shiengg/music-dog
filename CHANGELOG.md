@@ -7,6 +7,13 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.5.2] - 2026-12-11
+
+### Changed
+
+- The overhead pool guide marks where the cue ball will make contact and shows the object ball’s direction after impact.
+- The overhead table interpolates ball positions between server updates and pauses 3D drawing behind the open table.
+
 ## [1.5.1] - 2026-12-11
 
 ### Added
