@@ -7,7 +7,7 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
-## [Unreleased]: livestreams and jumping
+## [1.3.0] - 2026-12-11
 
 ### Added
 - **YouTube livestreams.** A live link (`youtube.com/live/…` or a watch link of a stream that is on
