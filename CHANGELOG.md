@@ -7,6 +7,12 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.5.1] - 2026-12-11
+
+### Added
+
+- Press Space to shoot on your turn at the pool table. Space still jumps in the lounge.
+
 ## [1.5.0] - 2026-12-11
 
 ### Added

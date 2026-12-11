@@ -23,15 +23,19 @@ export class PoolPanel {
 
   constructor(private readonly send: (action: PoolAction, done: (ack: Ack) => void) => void) {
     window.addEventListener('keydown', (event) => {
-      if (!this.dialog.open || (event.key !== 'Escape' && event.code !== 'F7')) return;
+      if (!this.dialog.open) return;
+      const shoot = event.code === 'Space' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+      if (!shoot && event.key !== 'Escape' && event.code !== 'F7') return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.key === 'Escape' && !event.repeat) this.close();
+      if (event.repeat || event.isComposing) return;
+      if (shoot) this.shoot();
+      if (event.key === 'Escape') this.close();
     }, true);
     for (const kind of ['join', 'practice', 'rematch', 'leave'] as const) {
       $(`#pool-${kind}`).onclick = () => this.act({ kind });
     }
-    $('#pool-shoot').onclick = () => this.act({ kind: 'shoot', angle: this.radians, power: Number(this.power.value) / 100 });
+    $('#pool-shoot').onclick = () => this.shoot();
     $('#pool-place').onclick = () => this.act({ kind: 'place', ...this.placement });
     for (const input of [this.angle, this.power, this.placeX, this.placeZ]) input.oninput = () => this.draw();
     this.canvas.onpointerdown = (event) => this.point(event, true);
@@ -85,6 +89,11 @@ export class PoolPanel {
       this.angle.value = String(Math.round(Math.atan2(z - cue.z, x - cue.x) * 180 / Math.PI));
       this.draw();
     }
+  }
+
+  private shoot(): void {
+    if (!this.canAim) return;
+    this.act({ kind: 'shoot', angle: this.radians, power: Number(this.power.value) / 100 });
   }
 
   private act(action: PoolAction): void {

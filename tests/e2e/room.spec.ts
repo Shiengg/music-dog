@@ -490,9 +490,11 @@ test('two players join the pool table and share an authoritative shot', async ({
   await b.locator('#pool-join').click();
   await expect(a.locator('#pool-shoot')).toBeVisible();
   await expect(b.locator('#pool-status')).toHaveText('Đến lượt An');
+  await b.keyboard.press('Space');
+  await expect(b.locator('#pool-status')).toHaveText('Đến lượt An');
   await a.locator('#pool-angle').fill('180');
   await a.locator('#pool-power').fill('35');
-  await a.locator('#pool-shoot').click();
+  await a.locator('#pool-power').press('Space');
   await expect(b.locator('#pool-status')).toHaveText('Bi đang lăn…');
   await expect(b.locator('#pool-place')).toBeVisible();
   await b.locator('#pool-place').click();
