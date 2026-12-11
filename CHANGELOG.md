@@ -38,6 +38,46 @@ Pushed, waiting for a pull request into `main`.
     `RoomManager.ts`, `index.ts`, `src/shared/protocol.ts`; tests in `tests/unit/positionBuffer.test.ts`
     and `room.test.ts`.
 
+## [Unreleased]: cinema row and YouTube playlists
+
+### Added
+- **Cinema row.** Four red recliners in the middle back of the lounge, facing the stage, with a
+  "cinema" neon panel on their back. E on a seat ("Xem phim") enters **cinema mode**: the camera
+  glides (0.9 s) until the stage screen fills the window edge to edge (16:9 inside the window),
+  and the rest of the room fades to black around a hairline border. Rendering then drops to
+  **15 fps** and the shadow pass is skipped. The screen is a DOM iframe, so the video itself still
+  plays at full rate. E, Esc or walking stands up. Dragging, zoom and click-to-walk are off while
+  seated. Others just see you sitting.
+- **Cinema HUD.** While seated, the whole HUD (room bar, queue, now playing, chat, reactions) folds
+  into one faint floating ☰ button in the top-right corner, which fades further when the mouse is
+  still. It opens the panels as see-through overlays on the video (no backdrop blur, so the video is
+  not re-blurred every frame); clicking the picture or Esc hides them again, and Esc with them
+  hidden stands up. A dot on the button marks new chat messages. Enter (or tabbing into the HUD)
+  opens the panels, so chatting works as usual.
+  - The dark surround is `.cine-mask`, a hole the size of the projected screen with a huge box
+    shadow, placed each frame by `LoungeGame.cinemaFraming`.
+  - `src/client/world/Lounge.ts` (`CINEMA`, `buildCinemaRow`), `Seat.cinema` in `AvatarManager.ts`,
+    cinema code in `LoungeGame.ts` (`updateCinema`, `cinemaFraming`), `setCinema`/`wireCinema` in
+    `App.ts`, `#cinema-fab` in `index.html`, `body.cinema` / `body.cinema-ui` styles.
+- **YouTube playlists.** Pasting `youtube.com/playlist?list=…` adds the first **15** playable tracks
+  (`LIMITS.playlistMax`) in one go, with one chat line and a toast that says why it stopped short
+  (playlist cap, your limit, or a full queue). A watch link with `&list=` still adds one song; mixes
+  (`RD…`) are refused. Read with `youtubei.js` `getPlaylist` (current `LockupView` items and older
+  `PlaylistVideo`), cached 30 min.
+  - Tracks from one paste share `QueueItem.batch` (`{ id, title }`). The queue shows a
+    "📃 title · N bài" header with **Bỏ cả playlist** (`queue:removeBatch` → `Room.removeBatch`):
+    anyone may drop the waiting tracks, as with single tracks, and the chat says who dropped whose.
+    The playing track is skipped too if it is from that playlist and the person could skip it anyway
+    (adder, host, DJ).
+  - `parsePlaylistUrl` in `src/shared/media.ts`, `fetchPlaylist` / `toPlaylistTracks` in
+    `src/server/search.ts`, `Room.addMany`, `queue:add` ack now carries `PlaylistAdded`. Tests in
+    `tests/unit/playlist.test.ts`.
+
+### Changed
+- Per-person queue limit 10 → **15** (`LIMITS.queuePerUser`), so one playlist fits. The room cap
+  stays 100, so ten people pasting playlists at once still stop at 100.
+- `youtubei.js` log level set to errors only (its parser warned on every search result).
+
 ---
 
 ## 2026-12-10: Performance (PR #1, `7d0abaa`)
@@ -111,7 +151,7 @@ The first commit brought in the whole app. Feature map below, with code pointers
 - Karaoke-style **search** by song or artist (YouTube via `youtubei.js`: no API key, cached 30 min on the
   server; unofficial, so update the package if YouTube breaks it). Pasting a YouTube / SoundCloud link adds
   it directly; metadata comes from oEmbed.
-- Limits: 100 tracks per room, 10 per person, 3 h max duration (`LIMITS` in `src/shared/protocol.ts`).
+- Limits: 100 tracks per room, 10 per person (15 since the playlist change), 3 h max duration (`LIMITS` in `src/shared/protocol.ts`).
 - Anyone can remove an unplayed track; the chat says who removed whose.
 - Code: `src/server/search.ts`, `oembed.ts`, `src/client/ui/QueuePanel.ts`.
 

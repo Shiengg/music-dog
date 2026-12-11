@@ -615,6 +615,39 @@ h2 {
   padding: 6px;
   border-radius: 9px;
 }
+.queue-batch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 2px;
+  padding: 7px 8px 7px 10px;
+  border-radius: 9px;
+  border-left: 3px solid var(--accent, #ff4fa3);
+  background: rgba(255, 255, 255, 0.05);
+}
+.queue-batch:first-child {
+  margin-top: 0;
+}
+.qb-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.qb-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qb-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+.qb-remove {
+  flex: none;
+}
 .queue-item:hover {
   background: rgba(255, 255, 255, 0.05);
 }
@@ -1969,4 +2002,95 @@ kbd {
 }
 .search-hit.added .hit-add {
   color: var(--ok);
+}
+
+/* ---------- Cinema mode (sitting in the cinema row) ----------
+   The stage screen fills the window; the room around it is blacked out by .cine-mask (a hole with
+   a huge shadow, placed by LoungeGame). The HUD folds into one faint floating button; opening it
+   brings the panels back as see-through overlays on the video. No backdrop blur over a playing
+   video: that would re-blur every video frame. */
+.cine-mask {
+  display: none;
+  position: absolute;
+  z-index: 3; /* above the css3d (0), webgl (1) and label (2) layers */
+  pointer-events: none;
+  border-radius: 3px;
+  outline: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 0 0 200vmax #040208;
+}
+.cine-mask.on {
+  display: block;
+}
+.cinema-fab {
+  display: none;
+}
+body.cinema .cinema-fab {
+  position: absolute;
+  top: calc(var(--safe-t) + 4px);
+  right: calc(var(--safe-r, 14px) + 4px);
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 50%;
+  background: rgba(14, 9, 24, 0.45);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0.6;
+  transition: opacity 0.35s, background 0.2s;
+}
+body.cinema .cinema-fab svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+body.cinema .cinema-fab:hover,
+body.cinema .cinema-fab:focus-visible,
+body.cinema.cinema-ui .cinema-fab {
+  opacity: 1;
+  background: rgba(14, 9, 24, 0.7);
+}
+body.cinema.cinema-idle:not(.cinema-ui) .cinema-fab {
+  opacity: 0.15;
+}
+.cinema-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent, #ff4fa3);
+  box-shadow: 0 0 0 2px rgba(14, 9, 24, 0.8);
+}
+/* visibility (not pointer-events) so nothing inside stays clickable while hidden */
+body.cinema #hud > :is(.room-chip, .side-col, #chat-panel, .mobile-tabs, .world-actions, .react-bar) {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.25s, visibility 0s 0.25s;
+}
+body.cinema.cinema-ui #hud > :is(.room-chip, .side-col, #chat-panel, .mobile-tabs, .world-actions, .react-bar) {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.25s;
+}
+body.cinema.cinema-ui :is(.panel, .now-playing, .room-chip, .react-bar) {
+  backdrop-filter: none;
+  background: rgba(14, 9, 24, 0.5);
+}
+@media (max-width: 760px) {
+  /* phones: the room chip spans the top, so it moves under the floating button */
+  body.cinema.cinema-ui .room-chip {
+    top: calc(var(--safe-t) + 56px);
+  }
+}
+@media (min-width: 761px) {
+  /* leave the top-right corner to the floating button */
+  body.cinema.cinema-ui .side-col {
+    top: calc(var(--safe-t) + 56px);
+    max-height: calc(100% - var(--safe-t) - var(--safe-b) - 56px);
+  }
 }

@@ -22,6 +22,8 @@ const CZ = (ROOM.minZ + ROOM.maxZ) / 2;
 const W = ROOM.maxX - ROOM.minX;
 const D = ROOM.maxZ - ROOM.minZ;
 /** The giant cinema-style display on the back wall (16:9), floating just above the stage. */
+/** The cinema row: its centre line (z) and how many recliners. */
+export const CINEMA = { z: 17.5, seats: 4 } as const;
 export const SCREEN = { x: 0, y: 12.6, z: ROOM.minZ + 0.22, width: 34, height: 19.125 };
 /** Where the (invisible) stage spotlights hang: above the screen, a little in front of the wall. */
 const SPOT_Y = 22.3;
@@ -431,6 +433,33 @@ export function buildLounge(): LoungeBuild {
     sofa(x, 14.4, Math.PI, 3.6, colors[x < 0 ? 0 : 3], [x, 12]);
   }
 
+  // cinema row in the middle back, facing the screen: sit here (E) for cinema mode
+  {
+    const n = CINEMA.seats;
+    const row = buildCinemaRow(velvet('#7a1424'), darkMetal, brass, n);
+    row.position.set(0, 0, CINEMA.z);
+    row.rotation.y = Math.PI; // backs toward the door, seats facing the stage
+    root.add(row);
+    const half = (n * CINEMA_PITCH) / 2 + 0.25;
+    box(0, CINEMA.z + 0.1, half, 0.95);
+    for (let i = 0; i < n; i++) {
+      // the row is turned 180°: local +x is world −x, local +z (seat front) is world −z
+      const lx = -((n - 1) / 2) * CINEMA_PITCH + i * CINEMA_PITCH;
+      seats.push({ x: -lx, z: CINEMA.z - 0.1, y: SEAT_Y, facing: Math.PI, cinema: true });
+    }
+    // low neon panel on the back of the row, facing the door: says what the row is for
+    // without blocking anyone's view of the stage
+    const board = new THREE.Mesh(new THREE.BoxGeometry(n * CINEMA_PITCH + 0.3, 0.95, 0.08), trimMat);
+    board.position.set(0, 0.68, CINEMA.z + 0.92);
+    root.add(board);
+    const marquee = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.8, 0.95),
+      new THREE.MeshBasicMaterial({ map: neonSignTexture('cinema', '#ffd166'), transparent: true, toneMapped: false }),
+    );
+    marquee.position.set(0, 0.7, CINEMA.z + 0.97);
+    root.add(marquee);
+  }
+
   // bar along the right wall: two counter modules + six stools
   const barX = ROOM.maxX - 3.1;
   for (const z of [-6, -2.2]) {
@@ -704,6 +733,47 @@ function buildSpeaker(metal: THREE.Material): THREE.Group {
     const cap = new THREE.Mesh(new THREE.SphereGeometry(r * 0.25, 16, 10), metal);
     cap.position.set(0, y, 0.43);
     g.add(ring, cone, cap);
+  }
+  g.traverse((o) => (o.castShadow = true));
+  return g;
+}
+
+const CINEMA_PITCH = 1.3;
+
+/**
+ * A row of theatre recliners (seats face local +z): tall reclined backs, armrests with brass cup
+ * holders between seats, on a low plinth. Cushion tops at y 0.8 like the sofas.
+ */
+function buildCinemaRow(fabric: THREE.Material, frame: THREE.Material, brass: THREE.Material, n: number): THREE.Group {
+  const g = new THREE.Group();
+  const width = n * CINEMA_PITCH + 0.3;
+  const plinth = new THREE.Mesh(new RoundedBoxGeometry(width, 0.2, 1.6, 2, 0.06), frame);
+  plinth.position.y = 0.1;
+  g.add(plinth);
+  for (let i = 0; i < n; i++) {
+    const x = -((n - 1) / 2) * CINEMA_PITCH + i * CINEMA_PITCH;
+    const seat = new THREE.Mesh(new RoundedBoxGeometry(1.0, 0.42, 1.1, 3, 0.14), fabric);
+    seat.position.set(x, 0.59, 0.12);
+    g.add(seat);
+    const back = new THREE.Mesh(new RoundedBoxGeometry(1.0, 1.55, 0.32, 3, 0.15), fabric);
+    back.position.set(x, 1.38, -0.5);
+    back.rotation.x = -0.2;
+    g.add(back);
+    // headrest roll
+    const head = new THREE.Mesh(new RoundedBoxGeometry(0.86, 0.3, 0.26, 3, 0.12), fabric);
+    head.position.set(x, 2.08, -0.62);
+    head.rotation.x = -0.2;
+    g.add(head);
+  }
+  for (let i = 0; i <= n; i++) {
+    const x = -(n / 2) * CINEMA_PITCH + i * CINEMA_PITCH;
+    const arm = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.62, 1.2, 2, 0.08), frame);
+    arm.position.set(x, 0.51, 0.02);
+    g.add(arm);
+    const cup = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.018, 6, 20), brass);
+    cup.rotation.x = Math.PI / 2;
+    cup.position.set(x, 0.83, 0.42);
+    g.add(cup);
   }
   g.traverse((o) => (o.castShadow = true));
   return g;

@@ -16,6 +16,7 @@ import {
   type Cheers,
   type DrinkId,
   type JoinRequest,
+  type PlaylistAdded,
   LIMITS,
   MIX_DEFAULT,
   MIX_LEAD_MS,
@@ -464,6 +465,57 @@ export class Room {
       if (this.queue.length === 1) this.scheduleEnd(); // there is now something to mix into
     }
     return { ok: true };
+  }
+
+  /**
+   * A pasted playlist: as many of `items` as fit (room and per-person limits), in order, with one
+   * queue update and one chat line. `more`: the playlist itself had more tracks than `items`.
+   */
+  addMany(memberId: string, items: NewItem[], title: string, more: boolean): Ack<PlaylistAdded> {
+    const err = this.canAdd(memberId);
+    if (err) return { ok: false, error: err };
+    const member = this.members.get(memberId)!;
+    const mine = this.queue.filter((q) => q.addedBy === memberId).length;
+    const roomLeft = LIMITS.queueMax - this.queue.length;
+    const mineLeft = LIMITS.queuePerUser - mine;
+    const n = Math.min(items.length, roomLeft, mineLeft);
+    const cut: PlaylistAdded['cut'] =
+      n < items.length ? (roomLeft <= mineLeft ? 'full' : 'yours') : more ? 'playlist' : null;
+    const wasEmpty = this.queue.length === 0;
+    const batch = { id: nanoid(8), title };
+    for (const item of items.slice(0, n)) {
+      this.queue.push({ ...item, id: nanoid(10), addedBy: memberId, addedByName: member.name, batch });
+    }
+    this.emit('queue:update', this.queue);
+    this.system(`${member.name} đã thêm ${n} bài từ playlist “${title}”`);
+    if (!this.playback.item) this.advance();
+    else if (wasEmpty) this.scheduleEnd(); // there is now something to mix into
+    return { ok: true, data: { added: n, title, cut } };
+  }
+
+  /**
+   * Drop the rest of a pasted playlist in one go. Like single tracks, anyone may (the room sees
+   * who did). If the playing track is from it too, it is skipped when this person could skip it
+   * anyway: whoever added it, the host or the DJ.
+   */
+  removeBatch(memberId: string, batchId: string): void {
+    const member = this.members.get(memberId);
+    if (!member || !batchId) return;
+    const dropped = this.queue.filter((q) => q.batch?.id === batchId);
+    const cur = this.playback.item;
+    const skipCurrent =
+      cur?.batch?.id === batchId && (cur.addedBy === memberId || this.canControl(memberId));
+    if (!dropped.length && !skipCurrent) return;
+    const sample = dropped[0] ?? cur!;
+    const { title } = sample.batch!;
+    if (dropped.length) {
+      this.queue = this.queue.filter((q) => q.batch?.id !== batchId);
+      this.emit('queue:update', this.queue);
+      const whose = sample.addedBy === memberId ? '' : `, ${sample.addedByName} chọn`;
+      this.system(`${member.name} đã bỏ playlist “${title}” (${dropped.length} bài${whose})`);
+    }
+    if (skipCurrent) this.advance(`${member.name} đã bỏ qua playlist “${title}”`);
+    else if (this.queue.length === 0) this.scheduleEnd(); // nothing left to mix into
   }
 
   remove(memberId: string, itemId: string): void {

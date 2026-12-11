@@ -7,7 +7,8 @@ import { Server } from 'socket.io';
 import type { ClientToServerEvents, IceServer, ServerToClientEvents } from '../shared/protocol';
 import { resolveMedia } from './oembed';
 import { createLimits } from './rateLimit';
-import { searchYouTube } from './search';
+import { fetchPlaylist, searchYouTube } from './search';
+import { parsePlaylistUrl } from '../shared/media';
 import { ROOM_ID, RoomManager } from './RoomManager';
 
 type SocketData = { roomId?: string };
@@ -161,7 +162,24 @@ io.on('connection', (socket) => {
     if (!limits.add.take()) return ack({ ok: false, error: 'Thêm bài chậm lại chút nhé' });
     const pre = r.canAdd(socket.id);
     if (pre) return ack({ ok: false, error: pre });
-    const result = await resolveMedia(String(req?.url ?? ''));
+    const url = String(req?.url ?? '');
+    const listId = parsePlaylistUrl(url);
+    if (listId) {
+      const list = await fetchPlaylist(listId);
+      if (!list.ok) return ack(list);
+      const room = rooms.get(socket.data.roomId);
+      if (!room) return ack({ ok: false, error: 'Phòng đã đóng' });
+      const items = list.tracks.map((t) => ({
+        source: 'youtube' as const,
+        mediaId: t.mediaId,
+        url: `https://www.youtube.com/watch?v=${t.mediaId}`,
+        title: t.title,
+        author: t.author,
+        thumbnail: `https://i.ytimg.com/vi/${t.mediaId}/hqdefault.jpg`,
+      }));
+      return ack(room.addMany(socket.id, items, list.title, list.more));
+    }
+    const result = await resolveMedia(url);
     if (!result.ok) return ack(result);
     const still = rooms.get(socket.data.roomId);
     if (!still) return ack({ ok: false, error: 'Phòng đã đóng' });
@@ -178,6 +196,11 @@ io.on('connection', (socket) => {
   socket.on('queue:remove', (req) => {
     if (!limits.action.take()) return;
     room()?.remove(socket.id, String(req?.itemId ?? ''));
+  });
+
+  socket.on('queue:removeBatch', (req) => {
+    if (!limits.action.take()) return;
+    room()?.removeBatch(socket.id, String(req?.batchId ?? '').slice(0, 20));
   });
 
   socket.on('skip:vote', () => {

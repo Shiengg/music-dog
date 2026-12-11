@@ -53,6 +53,29 @@ export function parseMediaUrl(raw: string): ParsedMedia | null {
   return null;
 }
 
+const YT_LIST = /^[A-Za-z0-9_-]{12,64}$/;
+
+/**
+ * The list id of a YouTube playlist page link (youtube.com/playlist?list=…), or null.
+ * A watch link that also carries `list=` stays a single track: that is how people share one song.
+ * Auto-generated mixes (RD…) are endless and not supported.
+ */
+export function parsePlaylistUrl(raw: string): string | null {
+  const input = raw.trim();
+  if (!input || input.length > 500) return null;
+  let url: URL;
+  try {
+    url = new URL(/^https?:\/\//i.test(input) ? input : `https://${input}`);
+  } catch {
+    return null;
+  }
+  if (!YT_HOSTS.has(url.hostname.toLowerCase())) return null;
+  if (url.pathname.replace(/\/+$/, '') !== '/playlist') return null;
+  const list = url.searchParams.get('list');
+  if (!list || !YT_LIST.test(list) || list.startsWith('RD')) return null;
+  return list;
+}
+
 function youtube(id: string | null | undefined): ParsedMedia | null {
   if (!id || !YT_ID.test(id)) return null;
   return { source: 'youtube', mediaId: id, url: `https://www.youtube.com/watch?v=${id}` };
