@@ -33,6 +33,7 @@ import { Landing } from './ui/Landing';
 import { NowPlaying } from './ui/NowPlaying';
 import { MiniPlayer } from './ui/MiniPlayer';
 import { QueuePanel } from './ui/QueuePanel';
+import { StageVideo } from './world/StageVideo';
 
 type RoomState = {
   roomId: string;
@@ -50,6 +51,7 @@ type RoomState = {
 };
 
 const COLLAPSE_KEY = 'lounge.collapsed';
+const MINIMAL_KEY = 'lounge.minimal';
 /** sessionStorage: the room this tab created with "Tạo phòng mới" and may open. */
 const CREATED_KEY = 'lounge.created';
 
@@ -57,7 +59,10 @@ export class App {
   private readonly socket = connectSocket();
   private readonly clock = new ClockSync(this.socket);
   private readonly sync: SyncEngine;
-  private readonly game: LoungeGame;
+  private readonly video: StageVideo;
+  private lounge: LoungeGame | null = null;
+  private minimal = localStorage.getItem(MINIMAL_KEY) === 'true';
+  private stageItem: QueueItem | null = null;
   private readonly landing: Landing;
   private readonly gate = new JoinGate();
   private readonly chat: ChatPanel;
@@ -75,6 +80,11 @@ export class App {
   private lastStorm = 0;
   /** AutoMix: the stage keeps showing the outgoing track until the new one starts. */
   private screenTimer: ReturnType<typeof setTimeout> | null = null;
+  private voiceFrame = 0;
+  private readonly updateSpatialVoice = () => {
+    this.updateVoice();
+    this.voiceFrame = requestAnimationFrame(this.updateSpatialVoice);
+  };
   private kickedOut = false;
   /** When the socket last dropped (for reopening the room after a server restart). */
   private disconnectedAt = 0;
@@ -86,30 +96,10 @@ export class App {
 
   constructor() {
     this.sync = new SyncEngine(this.clock, $('#sc-host'));
-    this.game = new LoungeGame($('#stage-host'), this.sync.screenElement, {
-      onLocalMove: (x, z) => this.socket.emit('move', { x, z, t: Math.round(this.clock.now()) }),
-      onLocalEmote: (id) => {
-        this.socket.emit('emote', id);
-        this.wheel?.setActive(id === 'sit' ? null : id);
-      },
-      onPrompt: (label, canPunch, canJump) => {
-        const btn = $('#interact');
-        btn.hidden = !label;
-        if (label) $('#interact-label').textContent = label;
-        $('#punch-btn').hidden = !canPunch;
-        $('#jump-btn').hidden = !canJump;
-      },
-      onPunch: (dir) => this.socket.emit('punch', { dir }),
-      onJump: () => this.socket.emit('jump'),
-      onDjClaim: () => this.socket.emit('dj:claim'),
-      onDjLeave: () => this.socket.emit('dj:leave'),
-      onBarMenu: () => this.openDrinkMenu(),
-      onCheers: () => this.socket.emit('cheers'),
-      onCinema: (on) => this.setCinema(on),
-    });
-    $('#interact').addEventListener('click', () => this.game.interact());
-    $('#punch-btn').addEventListener('click', () => this.game.punch());
-    $('#jump-btn').addEventListener('click', () => this.game.jump());
+    this.video = new StageVideo($('#room-video'), this.sync.screenElement);
+    $('#interact').addEventListener('click', () => this.game?.interact());
+    $('#punch-btn').addEventListener('click', () => this.game?.punch());
+    $('#jump-btn').addEventListener('click', () => this.game?.jump());
     this.voice = new VoiceChat((to, data) => this.socket.emit('rtc:signal', { to, data }));
     this.mini = new MiniPlayer({
       voteSkip: () => this.socket.emit('skip:vote'),
@@ -120,12 +110,9 @@ export class App {
       now: () => this.clock.now(),
     });
     this.voice.onSpeaking = (id, on) => {
-      this.game.avatars.byId(id)?.setSpeaking(on);
+      this.game?.avatars.byId(id)?.setSpeaking(on);
       if (id === this.state?.selfId) $('#mic-btn').classList.toggle('speaking', on);
     };
-    this.game.avatars.serverNow = () => this.clock.now();
-    this.game.inputEnabled = false;
-    this.game.start();
 
     this.landing = new Landing((id, created) => {
       if (created) sessionStorage.setItem(CREATED_KEY, id);
@@ -152,23 +139,91 @@ export class App {
     this.sync.setVolume(this.np.currentVolume());
     setSfxVolume(this.np.currentVolume());
     this.wheel = new EmoteWheel(
-      (id) => this.game.playEmote(id),
-      () => this.state !== null,
+      (id) => this.game?.playEmote(id),
+      () => this.state !== null && !this.minimal,
     );
 
     this.wireSocket();
     this.wireSync();
     this.wireHud();
+    this.setMinimal(this.minimal);
     window.addEventListener('popstate', () => location.reload());
     setInterval(() => this.tickUi(), 250);
-    const voiceLoop = () => {
-      this.updateVoice();
-      requestAnimationFrame(voiceLoop);
-    };
-    requestAnimationFrame(voiceLoop);
     this.route();
 
     if (this.debug) (window as unknown as { __lounge: unknown }).__lounge = this;
+  }
+
+  private get game(): LoungeGame | null {
+    return this.minimal ? null : this.lounge;
+  }
+
+  private createLounge(): LoungeGame {
+    const game = new LoungeGame($('#stage-host'), this.video, {
+      onLocalMove: (x, z) => {
+        const self = this.state?.members.find((member) => member.id === this.state?.selfId);
+        if (self) Object.assign(self, { x, z });
+        this.socket.emit('move', { x, z, t: Math.round(this.clock.now()) });
+      },
+      onLocalEmote: (id) => {
+        this.socket.emit('emote', id);
+        this.wheel?.setActive(id === 'sit' ? null : id);
+      },
+      onPrompt: (label, canPunch, canJump) => {
+        const btn = $('#interact');
+        btn.hidden = !label;
+        if (label) $('#interact-label').textContent = label;
+        $('#punch-btn').hidden = !canPunch;
+        $('#jump-btn').hidden = !canJump;
+      },
+      onPunch: (dir) => this.socket.emit('punch', { dir }),
+      onJump: () => this.socket.emit('jump'),
+      onDjClaim: () => this.socket.emit('dj:claim'),
+      onDjLeave: () => this.socket.emit('dj:leave'),
+      onBarMenu: () => this.openDrinkMenu(),
+      onCheers: () => this.socket.emit('cheers'),
+      onCinema: (on) => this.setCinema(on),
+    });
+    game.avatars.serverNow = () => this.clock.now();
+    return game;
+  }
+
+  private setMinimal(minimal: boolean): void {
+    if (!minimal) {
+      try {
+        this.lounge ??= this.createLounge();
+      } catch {
+        minimal = true;
+        toast('Thiết bị này không mở được phòng 3D. Đã bật chế độ gọn nhẹ.', 'info');
+      }
+    }
+    this.minimal = minimal;
+    localStorage.setItem(MINIMAL_KEY, String(minimal));
+    $('#app').classList.toggle('minimal', minimal);
+    $('#stage-host').hidden = minimal;
+    document.querySelectorAll('[data-minimal-toggle]').forEach((button) => button.setAttribute('aria-pressed', String(minimal)));
+    this.gate.setMinimal(minimal);
+
+    cancelAnimationFrame(this.voiceFrame);
+    if (minimal) {
+      this.lounge?.suspend();
+      this.wheel.close();
+      $('#drink-menu').hidden = true;
+    } else if (this.lounge) {
+      const s = this.state;
+      this.lounge.inputEnabled = !!s;
+      if (s) {
+        const self = s.members.find((m) => m.id === s.selfId);
+        if (self) this.lounge.setSelf(self);
+        this.lounge.avatars.sync(s.members, s.hostId);
+        this.lounge.setDj(s.djId);
+      }
+      this.lounge.setItem(this.stageItem);
+      this.lounge.start();
+      this.voiceFrame = requestAnimationFrame(this.updateSpatialVoice);
+    }
+    this.updateCheersButton();
+    this.renderRoomDisplay();
   }
 
   // ---------- routing ----------
@@ -214,7 +269,11 @@ export class App {
     if (this.mini.isOpen) void this.mini.toggle();
     void this.voice.setMic(false);
     this.voice.dispose();
-    this.game.inputEnabled = false;
+    if (this.game) this.game.inputEnabled = false;
+    this.setCinema(false);
+    if (this.screenTimer) clearTimeout(this.screenTimer);
+    this.screenTimer = null;
+    this.showStageItem(null);
     $('#hud').hidden = true;
   }
 
@@ -287,10 +346,11 @@ export class App {
     };
     $('#hud').hidden = false;
     $('#room-code').textContent = snap.roomId;
-    this.game.inputEnabled = true;
+    if (this.game) this.game.inputEnabled = true;
+    this.renderRoomDisplay();
 
     const self = snap.members.find((m) => m.id === snap.selfId);
-    if (self) this.game.setSelf(self);
+    if (self) this.game?.setSelf(self);
     this.voice.setSelf(snap.selfId, snap.iceServers);
     this.onMembers(snap.members, snap.hostId);
     this.onDj(snap.djId);
@@ -339,19 +399,27 @@ export class App {
     s.on('mic', ({ memberId, on }) => {
       const m = this.state?.members.find((x) => x.id === memberId);
       if (m) m.mic = on;
-      this.game.avatars.setMic(memberId, on);
+      this.game?.avatars.setMic(memberId, on);
       this.voice.setRemoteMic(memberId, on);
       this.renderPeople();
     });
     s.on('rtc:signal', ({ from, data }) => void this.voice.onSignal(from, data as never));
-    s.on('punch', ({ memberId }) => this.game.avatars.punch(memberId));
-    s.on('jump', ({ memberId }) => this.game.avatars.jump(memberId));
-    s.on('hit', (h) => this.game.onHit(h));
-    s.on('hp', ({ memberId, hp }) => this.game.avatars.setHp(memberId, hp));
+    s.on('punch', ({ memberId }) => this.game?.avatars.punch(memberId));
+    s.on('jump', ({ memberId }) => this.game?.avatars.jump(memberId));
+    s.on('hit', (h) => {
+      const member = this.state?.members.find((m) => m.id === h.victimId);
+      if (member) member.hp = h.hp;
+      this.game?.onHit(h);
+    });
+    s.on('hp', ({ memberId, hp }) => {
+      const member = this.state?.members.find((m) => m.id === memberId);
+      if (member) member.hp = hp;
+      this.game?.avatars.setHp(memberId, hp);
+    });
     s.on('dj:update', (djId) => this.onDj(djId));
     s.on('drink', ({ memberId, drink, spilled }) => {
-      if (spilled) this.game.spill(memberId, this.game.avatars.byId(memberId)?.drink ?? null);
-      this.game.avatars.setDrink(memberId, drink);
+      if (spilled) this.game?.spill(memberId, this.game?.avatars.byId(memberId)?.drink ?? null);
+      this.game?.avatars.setDrink(memberId, drink);
       const m = this.state?.members.find((x) => x.id === memberId);
       if (m) m.drink = drink;
       if (memberId === this.state?.selfId) {
@@ -359,8 +427,8 @@ export class App {
         if (spilled) toast('Bị đấm rớt ly rồi 😭', 'info', 2500);
       }
     });
-    s.on('cheers:update', (c) => this.game.cheersCountdown(c, c.at - this.clock.now()));
-    s.on('cheers:go', (c) => this.game.cheersGo(c));
+    s.on('cheers:update', (c) => this.game?.cheersCountdown(c, c.at - this.clock.now()));
+    s.on('cheers:go', (c) => this.game?.cheersGo(c));
     s.on('react', ({ memberId, emoji }) => this.onReact(memberId, emoji));
     s.on('access:update', (mode) => {
       if (!this.state) return;
@@ -385,7 +453,7 @@ export class App {
       this.state.mixSec = sec;
       this.renderMix();
     });
-    s.on('dj:fx', ({ fx }) => this.game.playFx(fx));
+    s.on('dj:fx', ({ fx }) => this.game?.playFx(fx));
     s.on('kick:update', (vote) => {
       if (!this.state) return;
       this.state.kick = vote;
@@ -399,13 +467,19 @@ export class App {
     s.on('members:update', (members, hostId) => this.onMembers(members, hostId));
     s.on('positions', (batch, at) => {
       const selfId = this.state?.selfId;
-      this.game.avatars.applyPositions(
+      for (const { id, x, z } of batch) {
+        const member = this.state?.members.find((m) => m.id === id);
+        if (member && id !== selfId) Object.assign(member, { x, z });
+      }
+      this.game?.avatars.applyPositions(
         batch.filter((p) => p.id !== selfId),
         at,
       );
     });
     s.on('emote', ({ memberId, emote }) => {
-      this.game.avatars.setEmote(memberId, emote);
+      const member = this.state?.members.find((m) => m.id === memberId);
+      if (member) member.emote = emote;
+      this.game?.avatars.setEmote(memberId, emote);
       // The server cancels our emote when we walk; keep the wheel highlight honest.
       if (memberId === this.state?.selfId && !emote) this.wheel.setActive(null);
     });
@@ -419,7 +493,7 @@ export class App {
         badge.hidden = false;
         badge.textContent = this.chatUnread > 99 ? '99+' : String(this.chatUnread);
       }
-      if (msg.kind === 'user') this.game.avatars.say(msg.memberId, msg.text);
+      if (msg.kind === 'user') this.game?.avatars.say(msg.memberId, msg.text);
     });
     s.on('queue:update', (queue) => {
       if (!this.state) return;
@@ -435,7 +509,7 @@ export class App {
     if (!this.state) return;
     this.state.members = members;
     this.state.hostId = hostId;
-    this.game.avatars.sync(members, hostId);
+    this.game?.avatars.sync(members, hostId);
     this.chat.setMembers(members);
     $('#people-count').textContent = String(members.length);
     this.voice.setMembers(members);
@@ -458,7 +532,7 @@ export class App {
   // ---------- bar ----------
 
   private openDrinkMenu(): void {
-    const local = this.game.avatars.local;
+    const local = this.game?.avatars.local;
     const menu = $('#drink-menu');
     menu.hidden = false;
     const cur = local?.drink ?? null;
@@ -469,20 +543,21 @@ export class App {
   }
 
   private orderDrink(drink: DrinkId | null): void {
-    this.game.flushPosition(); // the server only pours at the bar
+    this.game?.flushPosition(); // the server only pours at the bar
     this.socket.emit('drink:set', drink);
     $('#drink-menu').hidden = true;
     if (drink) toast('Có ngay! Đứng gần bạn bè rồi bấm C để cụng ly 🍻', 'ok', 3000);
   }
 
   private updateCheersButton(): void {
-    $('#cheers-btn').hidden = !this.game.avatars.local?.drink;
+    $('#cheers-btn').hidden = !this.game?.avatars.local?.drink;
   }
 
   // ---------- reactions ----------
 
   private onReact(memberId: string, emoji: string): void {
-    this.game.avatars.react(memberId, emoji);
+    if (this.minimal) return;
+    this.game?.avatars.react(memberId, emoji);
     // A burst of reactions from the room turns into a storm across the screen.
     const now = performance.now();
     this.reactTimes.push(now);
@@ -629,7 +704,7 @@ export class App {
   private onDj(djId: string | null): void {
     if (!this.state) return;
     this.state.djId = djId;
-    this.game.setDj(djId);
+    this.game?.setDj(djId);
     const me = djId === this.state.selfId;
     $('#dj-panel').hidden = !me;
     this.applyControl();
@@ -659,23 +734,32 @@ export class App {
     btn.setAttribute('aria-pressed', String(on));
     $('#mic-label').textContent = on ? 'Mic bật' : 'Mic';
     this.socket.emit('mic', on);
-    this.game.avatars.setMic(this.state.selfId, on);
-    const local = this.game.avatars.local;
+    this.game?.avatars.setMic(this.state.selfId, on);
+    const local = this.game?.avatars.local;
     const onStageNow = !!local && onStage(local.position.x, local.position.z);
     // On stage the karaoke tip (updateVoice) says it better; one toast at a time.
-    if (on && !onStageNow) toast('🎤 Mic bật — gần nghe rõ, xa nghe nhỏ. Lên sân khấu để hát cho cả phòng', 'ok', 4000);
+    if (this.game && on && !onStageNow) toast('🎤 Mic bật — gần nghe rõ, xa nghe nhỏ. Lên sân khấu để hát cho cả phòng', 'ok', 4000);
   }
 
   private updateVoice(): void {
-    if (!this.state) return;
-    this.voice.update(this.game.listenerPose(), (id) => {
-      const a = this.game.avatars.byId(id);
-      if (!a) return null;
-      const p = a.position;
-      return { x: p.x, y: p.y + 1.6, z: p.z, singer: onStage(p.x, p.z) };
+    const state = this.state;
+    if (!state) return;
+    const self = state.members.find((m) => m.id === state.selfId);
+    const listener = this.game?.listenerPose() ??
+      (self ? { x: self.x, y: 1.6, z: self.z, fx: 0, fz: -1 } : null);
+    this.voice.update(listener, (id) => {
+      const a = this.game?.avatars.byId(id);
+      if (a) {
+        const p = a.position;
+        return { x: p.x, y: p.y + 1.6, z: p.z, singer: onStage(p.x, p.z) };
+      }
+      const member = state.members.find((m) => m.id === id);
+      if (!member) return null;
+      const singer = onStage(member.x, member.z);
+      return { x: member.x, y: singer ? 2.6 : 1.6, z: member.z, singer };
     });
     // One-time karaoke tip when we take the stage with the mic on.
-    const local = this.game.avatars.local;
+    const local = this.game?.avatars.local;
     if (!this.karaokeHinted && this.voice.micOn && local && onStage(local.position.x, local.position.z)) {
       this.karaokeHinted = true;
       toast('🎤 Đang hát trên sân khấu — cả phòng nghe rõ. Nên đeo tai nghe', 'info', 5000);
@@ -753,17 +837,57 @@ export class App {
     if (!this.state) return;
     const prevId = this.state.playback.item?.id ?? null;
     this.state.playback = pb;
-    if (force || prevId !== (pb.item?.id ?? null)) {
+    if (force || prevId !== (pb.item?.id ?? null) || this.screenTimer !== null) {
       if (this.screenTimer) clearTimeout(this.screenTimer);
       this.screenTimer = null;
       const wait = pb.mix && pb.pausedAt === null ? pb.startedAt - this.clock.now() : 0;
       // AutoMix: the old video stays on the big screen (and dissolves) until the new track starts.
-      if (wait > 0 && !force) this.screenTimer = setTimeout(() => this.game.setItem(pb.item), wait);
-      else this.game.setItem(pb.item);
+      if (wait > 0 && !force) {
+        this.screenTimer = setTimeout(() => {
+          this.screenTimer = null;
+          this.showStageItem(pb.item);
+        }, wait);
+      } else this.showStageItem(pb.item);
     }
     this.renderMix();
     this.np.setPlayback(pb, this.state.selfId);
     this.sync.apply(pb);
+    this.renderRoomDisplay();
+  }
+
+  private showStageItem(item: QueueItem | null): void {
+    this.stageItem = item;
+    this.game?.setItem(item);
+    const label = $('#record-label');
+    label.replaceChildren();
+    if (item?.thumbnail) {
+      const art = new Image();
+      art.id = 'record-art';
+      art.alt = '';
+      art.addEventListener('error', () => art.remove(), { once: true });
+      art.src = `/api/img?u=${encodeURIComponent(item.thumbnail)}`;
+      label.append(art);
+    }
+    this.renderRoomDisplay();
+  }
+
+  private renderRoomDisplay(): void {
+    const display = $('#room-display');
+    const controls = $('#now-playing');
+    const turntable = $('#turntable');
+    const compactRoom = this.minimal && this.state !== null;
+    const youtube = this.stageItem?.source === 'youtube';
+    turntable.hidden = !compactRoom;
+    this.video.show(youtube);
+    if (compactRoom && controls.parentElement !== display) display.append(controls);
+    else if (!compactRoom && controls.parentElement === display) $('#dj-panel').before(controls);
+    if (compactRoom && youtube) {
+      if (turntable.parentElement !== controls) controls.prepend(turntable);
+    } else if (turntable.parentElement !== display) display.prepend(turntable);
+    const playing = String(
+      !!this.stageItem && this.state?.playback.pausedAt === null && this.sync.status.state === 'playing',
+    );
+    if (display.dataset.playing !== playing) display.dataset.playing = playing;
   }
 
   private onVotes(v: Votes): void {
@@ -887,10 +1011,14 @@ export class App {
     };
     this.sync.onStatus = (s) => {
       $('#unblock').hidden = !s.blocked;
+      this.renderRoomDisplay();
     };
   }
 
   private wireHud(): void {
+    document.querySelectorAll('[data-minimal-toggle]').forEach((button) =>
+      button.addEventListener('click', () => this.setMinimal(!this.minimal)),
+    );
     // collapsible panels, remembered across visits
     try {
       for (const id of JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? '[]') as string[]) {
@@ -919,7 +1047,7 @@ export class App {
     );
     $('#drink-drop').addEventListener('click', () => this.orderDrink(null));
     $('#drink-close').addEventListener('click', () => ($('#drink-menu').hidden = true));
-    $('#cheers-btn').addEventListener('click', () => this.game.cheers());
+    $('#cheers-btn').addEventListener('click', () => this.game?.cheers());
     this.wireCinema();
     window.addEventListener('keydown', (e) => {
       const menu = $('#drink-menu');
@@ -1034,7 +1162,7 @@ export class App {
     // Keep keyboard focus from leaking movement keys into the world while typing.
     document.addEventListener('focusin', (e) => {
       const t = e.target as HTMLElement;
-      if (t.tagName === 'INPUT') this.game.clearKeys();
+      if (t.tagName === 'INPUT') this.game?.clearKeys();
     });
     $('#debug').hidden = !this.debug;
   }
@@ -1054,9 +1182,10 @@ export class App {
   }
 
   private tickUi(): void {
+    if (this.minimal) this.updateVoice();
     this.tickKick();
     // walked away from the bar: put the menu away
-    const local = this.game.avatars.local;
+    const local = this.game?.avatars.local;
     if (!$('#drink-menu').hidden && local && !atBar(local.position.x, local.position.z)) $('#drink-menu').hidden = true;
     if (this.mini.isOpen) {
       this.updateMini();
@@ -1073,21 +1202,21 @@ export class App {
     const pos = this.sync.expectedPosition(pb);
     const dur = pb.duration ?? 0;
     this.np.tick(pos, dur);
-    this.game.screen.setProgress(Math.max(0, pos), dur);
+    this.game?.screen.setProgress(Math.max(0, pos), dur);
     if (this.debug) {
       const s = this.sync.status;
       $('#debug').textContent = [
         `clock offset ${this.clock.offset.toFixed(0)}ms rtt ${this.clock.rtt.toFixed(0)}ms`,
         `player ${s.state} drift ${(s.drift * 1000).toFixed(0)}ms`,
         `expected ${s.expected.toFixed(2)}s`,
-        JSON.stringify(this.game.diagnostics()),
+        JSON.stringify(this.game?.diagnostics()),
       ].join('\n');
     }
   }
 
   /** Test/debug hook (only exposed with ?debug). */
   snapshot() {
-    return { state: this.state, sync: this.sync.status, render: this.game.diagnostics() };
+    return { state: this.state, sync: this.sync.status, render: this.game?.diagnostics() };
   }
 }
 

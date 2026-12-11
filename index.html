@@ -13,6 +13,17 @@
   </head>
   <body>
     <main id="app">
+      <div id="room-display">
+        <div id="turntable" hidden aria-hidden="true">
+          <div class="turntable-base">
+            <div class="turntable-record">
+              <div id="record-label" class="record-label"></div>
+            </div>
+            <div class="turntable-arm"></div>
+          </div>
+        </div>
+        <div id="room-video" class="layer-css3d" hidden></div>
+      </div>
       <div id="stage-host"></div>
       <div id="sc-host" aria-hidden="true"></div>
 
@@ -31,6 +42,7 @@
             <input id="join-code" type="text" placeholder="Hoặc nhập mã phòng" autocomplete="off" maxlength="64" aria-label="Mã phòng" />
             <button class="btn" type="submit">Vào</button>
           </form>
+          <button class="btn btn-small" type="button" data-minimal-toggle aria-pressed="false">Chế độ gọn nhẹ</button>
           <ul class="sources">
             <li><span class="dot dot-yt"></span>YouTube</li>
             <li><span class="dot dot-sc"></span>SoundCloud</li>
@@ -82,6 +94,7 @@
               <input id="join-pass" type="password" maxlength="32" autocomplete="off" placeholder="Hỏi chủ phòng nhé" />
             </label>
             <button id="join-submit" class="btn btn-primary btn-lg" type="submit">Vào phòng</button>
+            <button class="btn btn-small" type="button" data-minimal-toggle aria-pressed="false">Chế độ gọn nhẹ</button>
             <p id="join-error" class="error" role="alert"></p>
           </div>
         </form>
@@ -108,10 +121,11 @@
             <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z" /></svg>
             <span id="mic-label">Mic</span><kbd>M</kbd>
           </button>
-          <button id="copy-link" class="btn btn-small" type="button">
+          <button id="copy-link" class="btn btn-small" type="button" aria-label="Mời">
             <svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1m2 5a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></svg>
             <span>Mời</span>
           </button>
+          <button id="minimal-toggle" class="btn btn-small" type="button" data-minimal-toggle aria-pressed="false">Gọn nhẹ</button>
         </header>
 
         <!-- Right column (desktop): queue, then the player card, then the DJ deck. Phones lay these out on their own. -->

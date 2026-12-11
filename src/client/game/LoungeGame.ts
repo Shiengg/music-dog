@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
-import { CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   atBar,
@@ -31,6 +30,7 @@ import { AvatarManager, type Seat } from '../entities/AvatarManager';
 import { AVATAR_RADIUS, hit, nearestFree, resolveMove, type Box } from '../world/colliders';
 import { buildLounge, ROOM, SCREEN, type LoungeBuild } from '../world/Lounge';
 import { StageScreen } from '../world/StageScreen';
+import type { StageVideo } from '../world/StageVideo';
 
 const SPEED = 6;
 /** Frame-rate caps: in the room, and while the room is only a backdrop behind the landing / join screens. */
@@ -101,9 +101,7 @@ export class LoungeGame {
   readonly avatars = new AvatarManager();
   readonly screen: StageScreen;
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly cssRenderer = new CSS3DRenderer();
   private readonly labelRenderer = new CSS2DRenderer();
-  private readonly cssScene = new THREE.Scene();
   private readonly lounge: LoungeBuild;
   private readonly loop: Loop;
   private readonly keys = new Set<string>();
@@ -166,20 +164,18 @@ export class LoungeGame {
 
   constructor(
     private readonly host: HTMLElement,
-    ytElement: HTMLElement,
+    private readonly video: StageVideo,
     private readonly cb: GameCallbacks,
   ) {
     // Layers: CSS3D (YouTube iframe) < WebGL canvas (transparent) < CSS2D labels < HTML UI.
-    this.cssRenderer.domElement.className = 'layer-css3d';
     this.labelRenderer.domElement.className = 'layer-labels';
     const canvas = document.createElement('canvas');
     canvas.className = 'layer-webgl';
     canvas.setAttribute('aria-label', 'Phòng lounge 3D');
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.cineMask = document.createElement('div');
     this.cineMask.className = 'cine-mask';
-    host.append(this.cssRenderer.domElement, canvas, this.labelRenderer.domElement, this.cineMask);
-
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    host.append(canvas, this.labelRenderer.domElement, this.cineMask);
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -198,9 +194,8 @@ export class LoungeGame {
     this.scene.add(this.lounge.root);
     this.addLights();
 
-    this.screen = new StageScreen(ytElement);
+    this.screen = new StageScreen();
     this.scene.add(this.screen.group);
-    this.cssScene.add(this.screen.cssObject);
 
     this.scene.add(this.avatars.group);
     this.avatars.seats = this.lounge.seats;
@@ -234,12 +229,40 @@ export class LoungeGame {
   }
 
   start(): void {
+    this.onResize();
     this.loop.start();
+  }
+
+  suspend(): void {
+    this.loop.stop();
+    this.inputEnabled = false;
+    this.clearKeys();
+    this.moveTarget = null;
+    this.drag = null;
+    this.touches.clear();
+    this.pinchDist = 0;
+    this.hop = null;
+    this.knock.set(0, 0);
+    this.interaction = null;
+    this.promptLabel = null;
+    this.promptPunch = false;
+    this.promptJump = false;
+    this.cb.onPrompt(null, false, false);
+    if (this.cineActive) this.cb.onCinema?.(false);
+    this.cineActive = false;
+    this.cine = 0;
+    this.setMask('');
+    this.avatars.dispose();
   }
 
   setSelf(member: Member): void {
     this.selfId = member.id;
     this.avatars.setSelf(member);
+    if (member.hp === 0) this.avatars.local?.playHit(FIGHT.koMs / 1000);
+    if (member.emote) {
+      const elapsed = Math.max(0, (this.avatars.serverNow() - member.emote.at) / 1000);
+      this.avatars.local?.setEmote(member.emote.id, elapsed);
+    }
     // Start behind the avatar, facing the stage.
     this.yaw = 0;
     this.pitch = CAM.pitch;
@@ -941,11 +964,12 @@ export class LoungeGame {
     }
     this.lastFrameAt = now;
     this.renderer.render(this.scene, this.camera);
-    this.cssRenderer.render(this.cssScene, this.camera);
+    this.video.render(this.camera);
     this.labelRenderer.render(this.scene, this.camera);
   }
 
   private readonly onResize = () => {
+    if (this.host.hidden) return;
     const w = this.host.clientWidth || window.innerWidth;
     const h = this.host.clientHeight || window.innerHeight;
     const aspect = w / h;
@@ -958,7 +982,7 @@ export class LoungeGame {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(this.resolution.pixelRatio);
     this.renderer.setSize(w, h, false);
-    this.cssRenderer.setSize(w, h);
+    this.video.resize(w, h);
     this.labelRenderer.setSize(w, h);
   };
 
@@ -1022,16 +1046,16 @@ export class LoungeGame {
   };
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (isTyping(e.target)) return;
+    if (!this.inputEnabled || isTyping(e.target)) return;
     this.keys.add(e.code);
-    if (e.code === 'KeyE' && !e.repeat && this.inputEnabled) this.interact();
-    if (e.code === 'KeyF' && !e.repeat && this.inputEnabled) this.punch();
-    if (e.code === 'KeyC' && !e.repeat && this.inputEnabled) this.cheers();
-    if (e.code === 'Space' && !e.repeat && this.inputEnabled) {
+    if (e.code === 'KeyE' && !e.repeat) this.interact();
+    if (e.code === 'KeyF' && !e.repeat) this.punch();
+    if (e.code === 'KeyC' && !e.repeat) this.cheers();
+    if (e.code === 'Space' && !e.repeat) {
       e.preventDefault(); // no page scroll / button press
       this.jump();
     }
-    if (e.code === 'Escape' && !e.repeat && this.inputEnabled && this.cineActive) this.getUp();
+    if (e.code === 'Escape' && !e.repeat && this.cineActive) this.getUp();
   };
 
   private readonly onKeyUp = (e: KeyboardEvent) => {

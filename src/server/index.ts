@@ -15,14 +15,21 @@ type SocketData = { roomId?: string };
 
 const PORT = Number(process.env.PORT ?? 3001);
 const HOST = process.env.HOST ?? '0.0.0.0';
+const MAX_REALTIME_CONNECTIONS = 128;
+const MAX_ROOM_MEMBERS = 16;
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const distDir = resolve(root, 'dist');
 
 const app = express();
 app.disable('x-powered-by');
 const httpServer = createServer(app);
+httpServer.maxConnections = 256;
 const io = new Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>(httpServer, {
   maxHttpBufferSize: 16_000,
+  allowRequest: (_req, callback) => {
+    const hasCapacity = io.engine.clientsCount < MAX_REALTIME_CONNECTIONS;
+    callback(hasCapacity ? null : 'Server at capacity', hasCapacity);
+  },
 });
 const rooms = new RoomManager(io);
 
@@ -108,14 +115,23 @@ io.on('connection', (socket) => {
       return;
     }
     // Rooms are only opened on purpose ("Tạo phòng mới"); an old link to a cleared room stays closed.
-    if (!rooms.get(roomId) && req?.create !== true) {
+    const existingRoom = rooms.get(roomId);
+    if (!existingRoom && req?.create !== true) {
       ack({ ok: false, error: 'Phòng này đã đóng', code: 'closed' });
       return;
     }
-    const r = rooms.getOrCreate(roomId);
     const knocking = (socket.data as { knocking?: string }).knocking === roomId;
     if (!knocking && !limits.join.take()) {
       ack({ ok: false, error: 'Thử lại sau ít phút nhé' });
+      return;
+    }
+    const r = existingRoom ?? rooms.getOrCreate(roomId);
+    if (!r) {
+      ack({ ok: false, error: 'Máy chủ đã đạt giới hạn số phòng' });
+      return;
+    }
+    if (r.members.size >= MAX_ROOM_MEMBERS) {
+      ack({ ok: false, error: 'Phòng đã đầy' });
       return;
     }
     const gate = r.admit(socket.id, req ?? {});

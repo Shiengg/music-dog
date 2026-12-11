@@ -35,6 +35,7 @@ export class EmoteWheel {
       'keydown',
       (e) => {
         if (e.key === 'F7' || e.code === 'F7') {
+          if (this.root.hidden && !this.canOpen()) return;
           e.preventDefault();
           e.stopPropagation();
           this.toggle();

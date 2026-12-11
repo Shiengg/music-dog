@@ -4,14 +4,87 @@ Everything that has shipped in **Lounge**, newest first, for anyone joining the 
 Each entry says what changed, why, and where the code lives. User-facing behaviour is described in
 `README.md` (Vietnamese); project rules for contributors are in `CLAUDE.md`.
 
-Format: loosely [Keep a Changelog](https://keepachangelog.com). Dates are when the change reached
-`main`. Production deploys from `main` on Render (see `render.yaml`).
+Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
+for the frontend and a Docker-hosted backend behind Tailscale Funnel.
+
+## [Unreleased]: livestreams and jumping
+
+### Added
+- **YouTube livestreams.** A live link (`youtube.com/live/…` or a watch link of a stream that is on
+  air) queues like a song, marked **TRỰC TIẾP**; search shows live results too ("🔴 Trực tiếp").
+  Streams that have not started yet are refused.
+  - Everyone watches at the live edge instead of the shared clock, so viewers can be a few seconds
+    apart (YouTube sets each one's latency). The player loads without a start position, and a
+    player stalled for 25 s in total reloads to get back to the edge. `getDuration()` is not used
+    for that: for a stream it updates in jumps and was about an hour off in testing.
+  - A stream cannot be paused or seeked and never crossfades (AutoMix plays the track before it
+    out, then cuts). It plays until skipped (host, DJ, vote) or until it goes off air: the server
+    asks YouTube every 60 s (`LIVE_CHECK_MS`) and moves on after two "not live" answers in a row,
+    so the client's `ended` event is still never trusted. A reported "duration" is ignored.
+  - The now-playing card and the floating player show a red pulsing "🔴 TRỰC TIẾP" bar instead of
+    times; the pause button is hidden.
+  - `QueueItem.live`, `SearchHit.live`; `probeLive` (`youtubei.js` `getBasicInfo`) in
+    `src/server/search.ts`, called from `resolveMedia` and from the room through
+    `RoomHooks.isLive`; `tickLive` in `SyncEngine.ts`. Tests in `tests/unit/live.test.ts`.
+- **Jump.** **Space** jumps, like a movement key: walking carries on underneath, a dance stops.
+  A short crouch, a 1.4 m hop with the legs tucked, and a squash on landing with a soft thump; the
+  blob shadow stays on the floor and shrinks. Everyone sees it (`jump` event, 550 ms server
+  cooldown, not while seated or knocked out); a remote jump is delayed by the interpolation delay
+  so it lines up with that avatar's walk. Phones get a **Nhảy lên ⤒** button (hidden with a
+  mouse). `Avatar.playJump` / `applyJump`, `Room.jump`, `sfx.land`.
 
 ---
 
-## [Unreleased]: branch `fix/smooth-avatars`
+## [1.0.0] - 2026-12-11
 
-Pushed, waiting for a pull request into `main`.
+The first stable Music Dog release brings synced listening, a multiplayer 3D lounge, and a
+lightweight turntable into the same shareable room.
+
+### Listening together
+
+- Search YouTube by song or artist, paste YouTube or SoundCloud track links, or import up to
+  15 playable tracks from a YouTube playlist. Remove a playlist's queued tracks together.
+- Listen in sync across browsers, including when joining mid-track. The room advances tracks
+  automatically and supports skip votes, per-listener volume, and a shared queue.
+- Hosts and DJs can pause, resume, seek, skip, reorder tracks, and trigger AutoMix. The queue
+  supports Off, 5, 10, or 15-second crossfades.
+- Keep playback controls in an always-on-top player on supported desktop browsers.
+
+### Three ways to experience the room
+
+- **3D Lounge** includes a stage, video screen, DJ booth, cinema seats, bar, and boxing ring.
+  Customize avatars, explore with keyboard or touch, and use shared emotes and reactions.
+- **Cinema Mode** frames the stage video and folds the room controls into a floating menu.
+  It lowers the 3D frame rate and skips shadow updates once the camera settles.
+- **Minimal Mode** (`Gọn nhẹ`) skips WebGL when enabled at startup and remembers the choice
+  in the browser. Switch views mid-track while keeping playback and the room connection.
+  YouTube shows the video above an integrated vinyl deck. SoundCloud gets a full-size
+  turntable. The track artwork spins with playback and respects reduced-motion settings.
+
+### Rooms and multiplayer
+
+- Create and share invite links, automatically reconnect, and hand off host privileges when
+  the host leaves. Choose open, password, or approval-based admission and use vote kick.
+- Chat in a panel and through avatar bubbles. Talk over spatial WebRTC voice or sing from
+  the stage in karaoke mode. Order drinks, toast nearby friends, box, or run DJ effects.
+- Use a responsive Vietnamese interface with collapsible chat and queue panels.
+
+### Performance and deployment
+
+- Remote avatars move more smoothly through timestamped interpolation. Fixed excessive
+  avatar height when rapidly switching between sitting and standing.
+- Lower GPU load with frame-rate caps, adaptive render resolution, and fewer dynamic lights.
+- Serve the web app on [music-dog.vercel.app](https://music-dog.vercel.app/) with a Docker
+  backend behind Tailscale Funnel. Use direct WebSockets with HTTP polling as a fallback.
+- Run the server as a non-root container user, with per-connection rate limits and caps of
+  128 real-time connections, 64 rooms, and 16 members per room.
+
+Room state is held in memory. A backend restart clears existing rooms. YouTube search and
+playlist import depend on YouTube availability.
+
+---
+
+## 2026-12-10: Avatar movement (PR #2)
 
 ### Fixed
 - **Avatars flew into the sky when E (sit / stand) was spammed.** Re-targeting a hop mid-air restarted it
@@ -38,7 +111,7 @@ Pushed, waiting for a pull request into `main`.
     `RoomManager.ts`, `index.ts`, `src/shared/protocol.ts`; tests in `tests/unit/positionBuffer.test.ts`
     and `room.test.ts`.
 
-## [Unreleased]: cinema row, YouTube playlists, livestreams and jumping
+## 2026-12-11: Cinema row and YouTube playlists (PR #3)
 
 ### Added
 - **Cinema row.** Four red recliners in the middle back of the lounge, facing the stage, with a
@@ -72,29 +145,6 @@ Pushed, waiting for a pull request into `main`.
   - `parsePlaylistUrl` in `src/shared/media.ts`, `fetchPlaylist` / `toPlaylistTracks` in
     `src/server/search.ts`, `Room.addMany`, `queue:add` ack now carries `PlaylistAdded`. Tests in
     `tests/unit/playlist.test.ts`.
-
-- **YouTube livestreams.** A live link (`youtube.com/live/…` or a watch link of a stream that is on
-  air) queues like a song, marked **TRỰC TIẾP**; search shows live results too ("🔴 Trực tiếp").
-  Streams that have not started yet are refused.
-  - Everyone watches at the live edge instead of the shared clock, so viewers can be a few seconds
-    apart (YouTube sets each one's latency). The player loads without a start position, and a
-    player stalled for 25 s in total reloads to get back to the edge. `getDuration()` is not used
-    for that: for a stream it updates in jumps and was about an hour off in testing.
-  - A stream cannot be paused or seeked and never crossfades (AutoMix plays the track before it
-    out, then cuts). It plays until skipped (host, DJ, vote) or until it goes off air: the server
-    asks YouTube every 60 s (`LIVE_CHECK_MS`) and moves on after two "not live" answers in a row,
-    so the client's `ended` event is still never trusted. A reported "duration" is ignored.
-  - The now-playing card and the floating player show a red pulsing "🔴 TRỰC TIẾP" bar instead of
-    times; the pause button is hidden.
-  - `QueueItem.live`, `SearchHit.live`; `probeLive` (`youtubei.js` `getBasicInfo`) in
-    `src/server/search.ts`, called from `resolveMedia` and from the room through
-    `RoomHooks.isLive`; `tickLive` in `SyncEngine.ts`. Tests in `tests/unit/live.test.ts`.
-- **Jump.** **Space** jumps, like a movement key: walking carries on underneath, a dance stops.
-  A short crouch, a 1.4 m hop with the legs tucked, and a squash on landing with a soft thump; the
-  blob shadow stays on the floor and shrinks. Everyone sees it (`jump` event, 550 ms server
-  cooldown, not while seated or knocked out); a remote jump is delayed by the interpolation delay
-  so it lines up with that avatar's walk. Phones get a **Nhảy lên ⤒** button (hidden with a
-  mouse). `Avatar.playJump` / `applyJump`, `Room.jump`, `sfx.land`.
 
 ### Changed
 - Per-person queue limit 10 → **15** (`LIMITS.queuePerUser`), so one playlist fits. The room cap

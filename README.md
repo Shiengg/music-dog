@@ -12,6 +12,9 @@ npm run dev          # web http://127.0.0.1:5188  +  server :3001 (Vite proxy /s
 Mở `http://127.0.0.1:5188`, bấm **Tạo phòng mới**, rồi gửi link `/r/<mã>` cho anh em.
 Thêm `?debug` vào URL để xem độ lệch đồng bộ, clock offset và số draw call.
 
+Chọn **Gọn nhẹ** để dùng bàn đĩa 2D. Trình duyệt nhớ lựa chọn và giữ bài đang phát khi đổi
+chế độ. YouTube hiện video phía trên bàn đĩa. SoundCloud dùng bàn đĩa cỡ lớn.
+
 ### Cho anh em ngoài mạng LAN vào nhanh (chưa deploy)
 
 ```bash
@@ -20,6 +23,9 @@ cloudflared tunnel --url http://localhost:3001   # hoặc: ngrok http 3001
 ```
 
 ## Deploy (Railway / Render / Fly…)
+
+Trang [music-dog.vercel.app](https://music-dog.vercel.app/) dùng Vercel cho frontend và
+Docker cùng Tailscale Funnel cho backend. `vercel.json` cấu hình URL và các tuyến của backend.
 
 Một service Node duy nhất, serve cả frontend lẫn WebSocket.
 

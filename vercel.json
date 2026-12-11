@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "VITE_BACKEND_ORIGIN=https://hpe-ubuntu.tail4ed3a9.ts.net:10000 npm run build",
+  "rewrites": [
+    {
+      "source": "/socket.io",
+      "destination": "https://hpe-ubuntu.tail4ed3a9.ts.net:10000/socket.io/"
+    },
+    {
+      "source": "/api/img",
+      "destination": "https://hpe-ubuntu.tail4ed3a9.ts.net:10000/api/img"
+    },
+    {
+      "source": "/r/:roomId",
+      "destination": "/index.html"
+    }
+  ]
+}

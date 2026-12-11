@@ -92,6 +92,7 @@ export class JoinGate {
   private readonly submit = $<HTMLButtonElement>('#join-submit');
   private profile = loadProfile();
   private renderer: THREE.WebGLRenderer | null = null;
+  private minimal = false;
   private avatar: Avatar | null = null;
   private frame = 0;
   private onJoin: ((p: Profile) => void) | null = null;
@@ -141,7 +142,7 @@ export class JoinGate {
     $('#join-room-code').textContent = roomId;
     this.root.hidden = false;
     this.setError('');
-    this.startPreview();
+    if (!this.minimal) this.startPreview();
     this.setLook(this.profile.look, true);
     setTimeout(() => (this.nameInput.value ? this.submit : this.nameInput).focus(), 50);
   }
@@ -149,6 +150,12 @@ export class JoinGate {
   hide(): void {
     this.root.hidden = true;
     this.stopPreview();
+  }
+
+  setMinimal(minimal: boolean): void {
+    this.minimal = minimal;
+    if (minimal) this.stopPreview();
+    else if (!this.root.hidden) this.startPreview();
   }
 
   setBusy(busy: boolean, label = 'Đang vào…'): void {
