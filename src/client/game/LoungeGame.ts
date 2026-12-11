@@ -30,6 +30,8 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Loop } from '../../core/Loop';
 import { AdaptiveResolution } from './AdaptiveResolution';
 import { AvatarManager, type Seat } from '../entities/AvatarManager';
+import { nearPool } from '../../shared/pool';
+import { POOL_COLLIDER, PoolTable } from '../world/PoolTable';
 import { AVATAR_RADIUS, hit, nearestFree, resolveMove, type Box } from '../world/colliders';
 import { SCREEN, WATCH_SCREEN, type LoungeBuild } from '../world/LoungeScene';
 import { StageScreen } from '../world/StageScreen';
@@ -81,6 +83,7 @@ export type GameCallbacks = {
   onDjLeave(): void;
   /** E at the bar: show the drinks menu. */
   onBarMenu(): void;
+  onPoolMenu(): void;
   /** C with a drink in hand: "1, 2, 3, dô!". */
   onCheers(): void;
   /** Cinema mode started (sat in a cinema seat) or ended. */
@@ -94,6 +97,7 @@ const SHADOW_HALF = 26;
 type Interaction =
   | { kind: 'stand'; label: string }
   | { kind: 'bar'; label: string }
+  | { kind: 'pool'; label: string }
   | { kind: 'sit'; label: string; seat: Seat }
   | { kind: 'stageUp'; label: string }
   | { kind: 'stageDown'; label: string }
@@ -107,6 +111,7 @@ type Hop = { fromX: number; fromZ: number; toX: number; toZ: number; t: number; 
 
 export class LoungeGame {
   readonly scene = new THREE.Scene();
+  readonly pool = new PoolTable();
   readonly camera: THREE.PerspectiveCamera;
   readonly avatars = new AvatarManager();
   private readonly stageScreen: StageScreen;
@@ -207,7 +212,8 @@ export class LoungeGame {
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
 
     this.lounge = lounge;
-    this.scene.add(this.lounge.root);
+    this.scene.add(this.lounge.root, this.pool.root);
+    this.lounge.colliders.push(POOL_COLLIDER);
     this.lounge.root.traverse((object) => {
       if (object instanceof THREE.PointLight || object instanceof THREE.SpotLight) this.practicalLights.push(object);
     });
@@ -392,6 +398,11 @@ export class LoungeGame {
     this.moveTarget = null;
     const p = local.position;
     switch (it.kind) {
+      case 'pool':
+        this.flushPosition();
+        this.clearKeys();
+        this.cb.onPoolMenu();
+        return;
       case 'bar':
         this.cb.onBarMenu();
         return;
@@ -687,6 +698,7 @@ export class LoungeGame {
     if (p.z < STAGE.maxZ + 2.6 && p.x > STAGE.minX - 0.5 && p.x < STAGE.maxX + 0.5) return { kind: 'stageUp', label: 'Lên sân khấu quẩy' };
     if (Math.abs(p.x - RING.x) < RING.half + 1.9 && Math.abs(p.z - RING.z) < RING.half + 1.9)
       return { kind: 'ringIn', label: 'Vào võ đài 🥊' };
+    if (nearPool(p.x, p.z)) return { kind: 'pool', label: 'Bi-a 8 bóng' };
     const seat = this.avatars.nearestSeat(p.x, p.z, 4, true); // coffee tables sit in front of most sofas
     if (seat) {
       const label = seat.cinema ? 'Xem phim' : atWatchSofa(seat.x, seat.z) ? 'Xem TV cùng nhóm' : 'Ngồi';
@@ -888,6 +900,7 @@ export class LoungeGame {
   }
 
   private update(dt: number, t: number): void {
+    this.pool.update(1 - Math.exp(-dt * 34));
     const start = performance.now();
     this.elapsed = t;
     this.updateLocal(dt);
@@ -1155,7 +1168,7 @@ export class LoungeGame {
   };
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (!this.inputEnabled || isTyping(e.target)) return;
+    if (!this.inputEnabled || isTyping(e.target) || (e.target instanceof Element && e.target.closest('#pool-table'))) return;
     if (e.code === 'Space') {
       const target = e.target instanceof Element ? e.target : null;
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey ||
@@ -1201,6 +1214,7 @@ export class LoungeGame {
   }
 
   dispose(): void {
+    this.pool.dispose();
     this.loop.stop();
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);

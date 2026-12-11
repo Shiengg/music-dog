@@ -359,6 +359,33 @@
         </div>
       </div>
 
+      <dialog id="pool-table" aria-labelledby="pool-title">
+        <header class="pool-header">
+          <h2 id="pool-title">Bi-a 8 bóng</h2>
+          <form method="dialog"><button class="btn btn-small" type="submit" autofocus>Đóng</button></form>
+        </header>
+        <div class="pool-score" id="pool-score"></div>
+        <canvas id="pool-board" width="816" height="432" aria-label="Mặt bàn bi-a nhìn từ trên"></canvas>
+        <p id="pool-status" role="status"></p>
+        <p id="pool-error" role="alert" hidden></p>
+        <div id="pool-aim" class="pool-controls" hidden>
+          <label>Góc ngắm <input id="pool-angle" type="range" min="-180" max="180" value="0"></label>
+          <label>Lực đánh <input id="pool-power" type="range" min="5" max="100" value="85"></label>
+          <button id="pool-shoot" class="btn" type="button">Đánh</button>
+        </div>
+        <div id="pool-placement" class="pool-controls" hidden>
+          <label>Vị trí ngang <input id="pool-x" type="range" min="-120" max="120" value="-65"></label>
+          <label>Vị trí dọc <input id="pool-z" type="range" min="-58" max="58" value="0"></label>
+          <button id="pool-place" class="btn" type="button">Đặt bi cái</button>
+        </div>
+        <div class="pool-actions">
+          <button id="pool-join" class="btn" type="button" hidden>Tham gia</button>
+          <button id="pool-practice" class="btn" type="button" hidden>Tập một mình</button>
+          <button id="pool-rematch" class="btn" type="button" hidden>Ván mới</button>
+          <button id="pool-leave" class="btn btn-small" type="button" hidden>Rời bàn</button>
+        </div>
+      </dialog>
+
       <dialog id="graphics-settings" aria-labelledby="graphics-title">
         <form method="dialog">
           <div class="graphics-header">

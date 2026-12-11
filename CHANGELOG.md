@@ -7,6 +7,13 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.5.0] - 2026-12-11
+
+### Added
+
+- A playable 8-ball pool table opposite the boxing ring. Walk up and press E to play a two-player match, practice solo, or watch a match.
+- Aim from above with touch, a mouse, or keyboard sliders. The server synchronizes ball motion, turns, solids and stripes, fouls, and ball-in-hand placement for both players.
+
 ## [1.4.1] - 2026-12-11
 
 ### Changed

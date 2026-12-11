@@ -1,5 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { nanoid } from 'nanoid';
+import { PoolMatch } from './PoolMatch';
+import { nearPool } from '../shared/pool';
 import {
   DJ_FX,
   DJ_SPOT,
@@ -113,6 +115,8 @@ export class Room {
   private readonly koUntil = new Map<string, number>();
   private readonly koTimers = new Set<ReturnType<typeof setTimeout>>();
 
+  readonly pool: PoolMatch;
+
   constructor(
     readonly id: string,
     private readonly emit: RoomEmit,
@@ -120,6 +124,7 @@ export class Room {
     private readonly hooks: RoomHooks = {},
   ) {
     this.emptySince = now();
+    this.pool = new PoolMatch((state) => this.emit('pool:state', state));
   }
 
   // ---------- membership ----------
@@ -160,6 +165,7 @@ export class Room {
     const member = this.members.get(id);
     if (!member) return;
     this.leaveSofa(id, false);
+    this.pool.leave(id);
     this.watchClients.delete(id);
     this.members.delete(id);
     const token = this.memberToken.get(id);
@@ -196,6 +202,7 @@ export class Room {
   snapshot(selfId: string): RoomSnapshot {
     return {
       roomId: this.id,
+      pool: this.pool.snapshot(),
       selfId,
       hostId: this.hostId,
       members: [...this.members.values()],
@@ -227,6 +234,7 @@ export class Room {
     }
     member.x = nx;
     member.z = nz;
+    if (!nearPool(nx, nz)) this.pool.leave(id);
     // The client's timestamp keeps remote walks evenly paced; never trust it beyond a second old or ahead.
     const now = this.now();
     this.dirtyPositions.set(id, t !== undefined && Number.isFinite(t) ? clamp(t, now - 1000, now) : now);
@@ -968,6 +976,7 @@ export class Room {
   }
 
   dispose(): void {
+    this.pool.dispose();
     this.sofa?.dispose();
     this.sofa = null;
     for (const { timer } of this.cheers.values()) clearTimeout(timer);

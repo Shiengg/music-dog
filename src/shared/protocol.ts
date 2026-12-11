@@ -1,3 +1,5 @@
+import type { PoolAction, PoolState } from './pool';
+
 // Shared wire protocol between the lounge client and server.
 
 export type MediaSource = 'youtube' | 'soundcloud';
@@ -288,6 +290,7 @@ export type WatchMedia = {
 };
 
 export type RoomSnapshot = {
+  pool?: PoolState;
   roomId: string;
   selfId: string;
   hostId: string | null;
@@ -333,6 +336,7 @@ export type SearchHit = { mediaId: string; title: string; author: string; durati
 export type PlaylistAdded = { added: number; title: string; cut: 'playlist' | 'yours' | 'full' | null };
 
 export interface ClientToServerEvents {
+  'pool:act': (action: PoolAction, ack: (res: Ack) => void) => void;
   'room:join': (req: JoinRequest, ack: (res: Ack<RoomSnapshot>) => void) => void;
   /** Is this room open right now? Lets an old link show "closed" before picking a character. */
   'room:check': (roomId: string, ack: (open: boolean) => void) => void;
@@ -381,6 +385,7 @@ export interface ClientToServerEvents {
 }
 
 export interface ServerToClientEvents {
+  'pool:state': (state: PoolState) => void;
   'watch:media': (media: WatchMedia) => void;
   'watch:status': (status: WatchStatus) => void;
   'members:update': (members: Member[], hostId: string | null) => void;

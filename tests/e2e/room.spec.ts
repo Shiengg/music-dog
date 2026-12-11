@@ -468,3 +468,38 @@ test('an old link to a room that is gone shows "closed" and leads back home to c
   await expect(page.locator('#people-count')).toHaveText('2');
   await ctx.close();
 });
+
+test('two players join the pool table and share an authoritative shot', async ({ browser }) => {
+  const room = `pool${Date.now().toString(36)}`;
+  const a = await person(browser, room, 'An', true);
+  const b = await person(browser, room, 'Binh');
+  type PoolWindow = { __lounge: { game: {
+    avatars: { local: { position: { x: number; z: number } } };
+  } } };
+  for (const page of [a, b]) {
+    await page.evaluate(() => {
+      const { game } = (window as unknown as PoolWindow).__lounge;
+      Object.assign(game.avatars.local.position, { x: 18, z: 5.55 });
+    });
+    await expect(page.locator('#interact-label')).toHaveText('Bi-a 8 bóng');
+    await page.keyboard.press('e');
+    await expect(page.getByRole('dialog', { name: 'Bi-a 8 bóng' })).toBeVisible();
+  }
+  await a.locator('#pool-join').click();
+  await expect(a.locator('#pool-status')).toHaveText('Đang chờ người chơi thứ hai');
+  await b.locator('#pool-join').click();
+  await expect(a.locator('#pool-shoot')).toBeVisible();
+  await expect(b.locator('#pool-status')).toHaveText('Đến lượt An');
+  await a.locator('#pool-angle').fill('180');
+  await a.locator('#pool-power').fill('35');
+  await a.locator('#pool-shoot').click();
+  await expect(b.locator('#pool-status')).toHaveText('Bi đang lăn…');
+  await expect(b.locator('#pool-place')).toBeVisible();
+  await b.locator('#pool-place').click();
+  await expect(b.locator('#pool-shoot')).toBeVisible();
+  await b.keyboard.press('Escape');
+  await expect(b.locator('#pool-table')).toBeHidden();
+  await expect(b.locator('#graphics-settings')).toBeHidden();
+  await a.context().close();
+  await b.context().close();
+});

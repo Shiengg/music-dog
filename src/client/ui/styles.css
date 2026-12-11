@@ -2473,3 +2473,27 @@ body.cinema.cinema-ui :is(.panel, .now-playing, .room-chip, .react-bar) {
     animation: none;
   }
 }
+
+#pool-table {
+  width: min(760px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: clamp(12px, 2vw, 22px);
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+#pool-table::backdrop { background: rgba(0, 0, 0, 0.7); }
+.pool-header, .pool-score, .pool-controls, .pool-actions { display: flex; align-items: center; gap: 10px; }
+.pool-header { justify-content: space-between; margin-bottom: 12px; }
+.pool-header h2 { margin: 0; font-size: 1.25rem; }
+.pool-score, .pool-actions, .pool-controls { flex-wrap: wrap; }
+.pool-score:not(:empty), .pool-controls:not([hidden]) { margin-bottom: 10px; }
+.pool-score span { padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.pool-score .current { border-color: #82c7a4; color: #bcecd1; }
+#pool-board { display: block; width: 100%; height: auto; border-radius: 10px; cursor: crosshair; }
+#pool-status, #pool-error { margin: 10px 0; font-size: 0.9rem; }
+#pool-error { color: #ffadba; }
+.pool-controls label { flex: 1 1 140px; display: grid; gap: 3px; font-size: 0.85rem; }
+.pool-controls input { width: 100%; accent-color: #82c7a4; }

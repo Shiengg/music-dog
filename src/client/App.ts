@@ -31,6 +31,8 @@ import { ChatPanel } from './ui/ChatPanel';
 import { EmoteWheel } from './ui/EmoteWheel';
 import { $, toast } from './ui/dom';
 import { JoinGate, type Profile } from './ui/JoinGate';
+import type { PoolState } from '../shared/pool';
+import { PoolPanel } from './ui/PoolPanel';
 import { Landing } from './ui/Landing';
 import { NowPlaying } from './ui/NowPlaying';
 import { MiniPlayer } from './ui/MiniPlayer';
@@ -63,6 +65,12 @@ const CREATED_KEY = 'lounge.created';
 
 export class App {
   private readonly socket = connectSocket();
+  private poolState: PoolState | null = null;
+  private readonly poolPanel = new PoolPanel((action, done) => {
+    this.socket.timeout(4000).emit('pool:act', action, (error, result) => {
+      done(error ? { ok: false, error: 'Mất kết nối với bàn bi-a' } : result);
+    });
+  });
   private readonly clock = new ClockSync(this.socket);
   private readonly sync: SyncEngine;
   private readonly video: StageVideo;
@@ -205,9 +213,15 @@ export class App {
       onDjClaim: () => this.socket.emit('dj:claim'),
       onDjLeave: () => this.socket.emit('dj:leave'),
       onBarMenu: () => this.openDrinkMenu(),
+      onPoolMenu: () => {
+        this.wheel.close();
+        $('#drink-menu').hidden = true;
+        this.poolPanel.open();
+      },
       onCheers: () => this.socket.emit('cheers'),
       onCinema: (on) => this.setCinema(on),
     }, lounge, this.graphics, this.frameRate);
+    game.pool.setState(this.poolState);
     game.avatars.serverNow = () => this.clock.now();
     return game;
   }
@@ -311,6 +325,8 @@ export class App {
   private exitRoom(): void {
     this.kickedOut = true;
     this.state = null;
+    this.poolPanel.close();
+    this.updatePool(null);
     this.watchingSofa = false;
     this.sofaController = null;
     this.refreshWatchScreens();
@@ -378,6 +394,12 @@ export class App {
     });
   }
 
+  private updatePool(state: PoolState | null): void {
+    this.poolState = state;
+    this.lounge?.pool.setState(state);
+    this.poolPanel.sync(state, this.state?.selfId ?? null);
+  }
+
   private enterRoom(snap: RoomSnapshot): void {
     this.watchingSofa = false;
     this.sofaController = null;
@@ -397,6 +419,7 @@ export class App {
       access: snap.access,
       rejoinToken: snap.rejoinToken,
     };
+    this.updatePool(snap.pool ?? null);
     $('#hud').hidden = false;
     $('#room-code').textContent = snap.roomId;
     this.refreshWatchScreens();
@@ -450,6 +473,7 @@ export class App {
       this.disconnectedAt = Date.now();
       if (this.state && !this.kickedOut) toast('Mất kết nối, đang nối lại…', 'error');
     });
+    s.on('pool:state', (state) => { if (this.state) this.updatePool(state); });
     s.on('mic', ({ memberId, on }) => {
       const m = this.state?.members.find((x) => x.id === memberId);
       if (m) m.mic = on;
