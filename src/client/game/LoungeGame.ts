@@ -31,6 +31,7 @@ import { Loop } from '../../core/Loop';
 import { AdaptiveResolution } from './AdaptiveResolution';
 import { AvatarManager, type Seat } from '../entities/AvatarManager';
 import { nearPool, POOL } from '../../shared/pool';
+import type { PoolPointAction } from '../world/poolAim';
 import { POOL_COLLIDER, PoolTable } from '../world/PoolTable';
 import { AVATAR_RADIUS, hit, nearestFree, resolveMove, type Box } from '../world/colliders';
 import { SCREEN, WATCH_SCREEN, type LoungeBuild } from '../world/LoungeScene';
@@ -84,7 +85,7 @@ export type GameCallbacks = {
   /** E at the bar: show the drinks menu. */
   onBarMenu(): void;
   onPoolMenu(): void;
-  onPoolPoint(x: number, z: number, commit: boolean): void;
+  onPoolPoint(x: number, z: number, action: PoolPointAction): void;
   /** C with a drink in hand: "1, 2, 3, dô!". */
   onCheers(): void;
   /** Cinema mode started (sat in a cinema seat) or ended. */
@@ -187,6 +188,7 @@ export class LoungeGame {
   private resolution = new AdaptiveResolution(window.devicePixelRatio || 1);
   private lastFrameAt = 0;
   private poolFocused = false;
+  private poolPress: { id: number; x: number; y: number } | null = null;
   private nextShadowAt = 0;
 
   constructor(
@@ -1082,6 +1084,7 @@ export class LoungeGame {
 
   setPoolFocused(focused: boolean): void {
     this.poolFocused = focused;
+    this.poolPress = null;
     this.lastFrameAt = 0;
     this.clearKeys();
     this.moveTarget = null;
@@ -1147,7 +1150,7 @@ export class LoungeGame {
 
   // Pointer: drag (mouse any button / one finger) orbits the camera; a click or tap without dragging walks there;
   // two fingers pinch to zoom.
-  private aimPoolAt(e: PointerEvent, commit: boolean): void {
+  private aimPoolAt(e: PointerEvent, action: PoolPointAction): void {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.ndc.set((e.clientX - rect.left) / rect.width * 2 - 1, 1 - (e.clientY - rect.top) / rect.height * 2);
     this.raycaster.setFromCamera(this.ndc, this.camera);
@@ -1155,14 +1158,17 @@ export class LoungeGame {
     const x = (this.poolPoint.x - POOL.x) / POOL.scale;
     const z = (this.poolPoint.z - POOL.z) / POOL.scale;
     if (Math.abs(x) <= POOL.halfX + POOL.rail && Math.abs(z) <= POOL.halfZ + POOL.rail) {
-      this.cb.onPoolPoint(x, z, commit);
+      this.cb.onPoolPoint(x, z, action);
     }
   }
 
   private readonly onPointerDown = (e: PointerEvent) => {
     if (!this.inputEnabled) return;
     if (this.poolFocused) {
-      if (e.isPrimary && e.button === 0) this.aimPoolAt(e, true);
+      if (e.isPrimary && e.button === 0) {
+        this.poolPress = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        this.aimPoolAt(e, 'preview');
+      }
       return;
     }
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1178,7 +1184,7 @@ export class LoungeGame {
 
   private readonly onPointerMove = (e: PointerEvent) => {
     if (this.poolFocused) {
-      if (e.isPrimary && (e.pointerType === 'mouse' || e.buttons === 1)) this.aimPoolAt(e, false);
+      if (e.isPrimary && (e.pointerType === 'mouse' || e.buttons === 1)) this.aimPoolAt(e, 'preview');
       return;
     }
     if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1203,6 +1209,15 @@ export class LoungeGame {
   };
 
   private readonly onPointerUp = (e: PointerEvent) => {
+    if (this.poolFocused) {
+      const press = this.poolPress;
+      if (press?.id !== e.pointerId) return;
+      this.poolPress = null;
+      if (e.type === 'pointerup' && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 8) {
+        this.aimPoolAt(e, e.pointerType === 'touch' ? 'tap' : 'click');
+      }
+      return;
+    }
     this.touches.delete(e.pointerId);
     if (this.touches.size < 2) this.pinchDist = 0;
     const drag = this.drag;

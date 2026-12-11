@@ -1,3 +1,5 @@
+import type { PoolGroup } from '../../shared/pool';
+import { setPoolBadge } from '../ui/poolBadge';
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { ALL_EMOTES, AVATAR_COLORS, readableColor, type AvatarLook, type DrinkId, type EmoteId } from '../../shared/protocol';
@@ -104,6 +106,7 @@ export class Avatar {
   private readonly label: HTMLDivElement;
   private readonly nameEl: HTMLSpanElement;
   private readonly badgesEl: HTMLSpanElement;
+  private readonly poolBadgeEl: HTMLSpanElement;
   private readonly tagRow: HTMLDivElement;
   private readonly hpEl: HTMLDivElement;
   private readonly hpFill: HTMLElement;
@@ -272,7 +275,10 @@ export class Avatar {
     this.badgesEl.className = 'tag-badges';
     this.tagRow = document.createElement('div');
     this.tagRow.className = 'tag-row';
-    this.tagRow.append(this.badgesEl, this.nameEl);
+    this.poolBadgeEl = document.createElement('span');
+    this.poolBadgeEl.className = 'pool-group-badge';
+    this.poolBadgeEl.hidden = true;
+    this.tagRow.append(this.badgesEl, this.nameEl, this.poolBadgeEl);
     this.hpEl = document.createElement('div');
     this.hpEl.className = 'hp-bar';
     this.hpEl.hidden = true;
@@ -299,6 +305,10 @@ export class Avatar {
 
   setName(name: string): void {
     this.nameEl.textContent = name;
+  }
+
+  setPoolGroup(group: PoolGroup | null): void {
+    setPoolBadge(this.poolBadgeEl, group);
   }
 
   setHost(isHost: boolean): void {

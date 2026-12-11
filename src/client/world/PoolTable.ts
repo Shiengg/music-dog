@@ -101,6 +101,10 @@ export class PoolTable {
     this.guide.setPreview(preview, this.targets);
   }
 
+  setPower(power: number): void {
+    this.guide.setPower(power);
+  }
+
   update(now: number): void {
     if (this.blendStart === null) return;
     const blend = Math.min(1, Math.max(0, (now - this.blendStart) / SNAPSHOT_MS));
@@ -114,8 +118,9 @@ export class PoolTable {
       const source = this.sources[pose.id];
       pose.x = source.x + (target.x - source.x) * blend;
       pose.z = source.z + (target.z - source.z) * blend;
+      pose.y = (source.y ?? 0) + ((target.y ?? 0) - (source.y ?? 0)) * blend;
       pose.pocketed = target.pocketed && (source.pocketed || blend === 1);
-      this.transform.makeTranslation(pose.x * POOL.scale, pose.pocketed ? -2 : POOL.height + radius, pose.z * POOL.scale);
+      this.transform.makeTranslation(pose.x * POOL.scale, pose.pocketed ? -2 : POOL.height + radius + pose.y * POOL.scale, pose.z * POOL.scale);
       this.balls.setMatrixAt(pose.id, this.transform);
       if (pose.id > 8) this.stripes.setMatrixAt(pose.id - 9, this.transform);
     }

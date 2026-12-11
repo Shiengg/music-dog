@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { io } from 'socket.io-client';
 import { fileURLToPath } from 'node:url';
 
 const fakeYouTube = readFileSync(fileURLToPath(new URL('./fake-youtube.js', import.meta.url)), 'utf8');
@@ -494,38 +495,119 @@ test('two players join the pool table and share an authoritative shot', async ({
   await expect(b.locator('#pool-status')).toHaveText('Đến lượt An');
   await b.keyboard.press('Space');
   await expect(b.locator('#pool-status')).toHaveText('Đến lượt An');
-  const power = a.locator('#pool-power');
-  const bar = (await power.boundingBox())!;
-  const trackX = bar.x + bar.width / 2;
-  await a.mouse.move(trackX, bar.y + bar.height * 0.83);
-  await a.mouse.down();
-  await a.mouse.move(trackX, bar.y + bar.height * 0.2, { steps: 6 });
-  await expect.poll(() => power.inputValue().then(Number)).toBeLessThan(35);
-  await a.mouse.move(trackX, bar.y + bar.height * 0.49, { steps: 6 });
-  await expect.poll(() => power.inputValue().then(Number)).toBeGreaterThan(40);
-  await a.mouse.move(trackX, bar.y + bar.height * 0.31, { steps: 6 });
-  await a.mouse.up();
-  await expect(a.locator('#pool-status')).toContainText('Lượt của bạn');
-  await a.locator('#pool-angle').fill('180');
-  await power.press('Space');
-  await expect(b.locator('#pool-status')).toHaveText('Bi đang lăn…');
-  await expect(b.locator('#pool-place')).toBeVisible();
-  await b.locator('#pool-place').click();
-  await expect(b.locator('#pool-shoot')).toBeVisible();
-  const canvas = (await b.locator('.layer-webgl').boundingBox())!;
-  expect(canvas).toEqual({ x: 0, y: 0, width: 390, height: 844 });
-  const target = await b.evaluate(() => {
+  const tablePoint = (page: Page, x: number, z: number) => page.evaluate(({ x, z }) => {
     type Vector = { x: number; y: number; set(x: number, y: number, z: number): Vector; project(camera: Camera): Vector };
     type Camera = { position: { clone(): Vector } };
     const { camera } = (window as unknown as { __lounge: { game: { camera: Camera } } }).__lounge.game;
-    const point = camera.position.clone().set(18 + 0.5 * 2.6, 1.28 + 0.0285 * 2.6, 3 + 0.3 * 2.6).project(camera);
+    const point = camera.position.clone().set(18 + x * 2.6, 1.28 + 0.0285 * 2.6, 3 + z * 2.6).project(camera);
     return { x: (point.x + 1) * innerWidth / 2, y: (1 - point.y) * innerHeight / 2 };
+  }, { x, z });
+  const observeNextShot = (page: Page) => page.evaluate(() => {
+    type Shot = { kind: string; power?: number; angle?: number; elevation?: number; contact?: { x: number; y: number } };
+    type Listener = (event: string, action: Shot) => void;
+    type Socket = { onAnyOutgoing(listener: Listener): void; offAnyOutgoing(listener: Listener): void };
+    type Observed = { poolShot?: Shot & { displayed: number }; __lounge: { socket: Socket } };
+    const observed = window as unknown as Observed;
+    const { socket } = observed.__lounge;
+    const observe: Listener = (event, action) => {
+      if (event !== 'pool:act' || action.kind !== 'shoot') return;
+      const displayed = Number(document.querySelector('#pool-power')?.getAttribute('aria-valuenow'));
+      observed.poolShot = { ...action, displayed };
+      socket.offAnyOutgoing(observe);
+    };
+    socket.onAnyOutgoing(observe);
   });
-  await b.mouse.move(target.x, target.y);
-  await expect.poll(() => b.locator('#pool-angle').inputValue().then(Number)).toBeCloseTo(14.6, 0);
+  const readShot = (page: Page) => page.evaluate(() =>
+    (window as unknown as { poolShot: { displayed: number; power: number; angle: number; elevation?: number; contact?: { x: number; y: number } } }).poolShot);
+
+  await a.bringToFront();
+  const backward = await tablePoint(a, -1.1, 0);
+  await a.mouse.move(backward.x, backward.y);
+  const power = a.getByRole('meter', { name: 'Lực đánh' });
+  const displayedStrength = () => power.getAttribute('aria-valuenow').then(Number);
+  await expect.poll(displayedStrength).toBeGreaterThan(75);
+  await expect.poll(displayedStrength).toBeLessThan(45);
+  await observeNextShot(a);
+  await a.keyboard.press('Space');
+  const breakShot = await readShot(a);
+  expect(breakShot.power).toBe(breakShot.displayed / 100);
+  expect(Math.abs(breakShot.angle)).toBeCloseTo(Math.PI, 1);
+  await expect(b.locator('#pool-status')).toHaveText('Bi đang lăn…');
+  await expect(b.locator('#pool-status')).toContainText('Chạm mặt bàn');
+  const placement = await tablePoint(b, -0.65, 0);
+  await b.mouse.click(placement.x, placement.y);
+  await expect(b.locator('#pool-shoot')).toBeVisible();
+  expect(await b.locator('.layer-webgl').boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+  const tip = (await b.locator('#pool-tip').boundingBox())!;
+  await b.mouse.click(tip.x + tip.width * 0.7, tip.y + tip.height * 0.75);
+  await b.locator('#pool-elevation').fill('48');
+  await expect(b.locator('#pool-elevation-value')).toHaveText('48°');
+  const target = await tablePoint(b, 0.5, 0.3);
+  await observeNextShot(b);
+  await b.mouse.click(target.x, target.y);
+  const nextShot = await readShot(b);
+  expect(nextShot.power).toBe(nextShot.displayed / 100);
+  expect(nextShot.angle * 180 / Math.PI).toBeCloseTo(14.6, 0);
+  expect(nextShot.elevation).toBe(48);
+  expect(nextShot.contact?.x).toBeCloseTo(0.4, 1);
+  expect(nextShot.contact?.y).toBeCloseTo(-0.5, 1);
   await b.keyboard.press('Escape');
   await expect(b.locator('#pool-table')).toBeHidden();
   await expect(b.locator('#graphics-settings')).toBeHidden();
   await a.context().close();
   await b.context().close();
+});
+
+test('a team pool lobby starts only with an even roster and shows group badges', async ({ browser, baseURL }) => {
+  const room = `teams${Date.now().toString(36)}`;
+  const host = await person(browser, room, 'An', true);
+  const guests = ['Binh', 'Chi', 'Dung'].map(() => io(baseURL, { transports: ['websocket'], reconnection: false }));
+  try {
+    await host.evaluate(() => {
+      type PoolWindow = { __lounge: { game: { avatars: { local: { position: { x: number; z: number } } } } } };
+      const { game } = (window as unknown as PoolWindow).__lounge;
+      Object.assign(game.avatars.local.position, { x: 18, z: 5.55 });
+    });
+    await expect(host.locator('#interact-label')).toHaveText('Bi-a 8 bóng');
+    await host.keyboard.press('e');
+    await host.locator('#pool-team').click();
+    await expect(host.locator('#pool-start')).toBeDisabled();
+
+    for (const [i, guest] of guests.entries()) {
+      const join = await guest.timeout(3000).emitWithAck('room:join', { roomId: room, name: ['Binh', 'Chi', 'Dung'][i] });
+      expect(join.ok).toBe(true);
+      guest.emit('move', { x: 18, z: 5.55 });
+      expect((await guest.timeout(3000).emitWithAck('pool:act', { kind: 'join' })).ok).toBe(true);
+      if (i === 1) await expect(host.locator('#pool-start')).toBeDisabled();
+    }
+
+    const teams = host.locator('.pool-team-score');
+    await expect(teams.nth(0)).toContainText('An');
+    await expect(teams.nth(0)).toContainText('Chi');
+    await expect(teams.nth(1)).toContainText('Binh');
+    await expect(teams.nth(1)).toContainText('Dung');
+    await host.locator('#pool-start').click();
+    await expect(host.locator('#pool-shoot')).toBeVisible();
+
+    // Apply a post-pocket snapshot to check the client tags independently of the physics fixture.
+    await host.evaluate(() => {
+      type Roster = { players: { id: string; side: number; group: string | null }[] };
+      const { __lounge: app } = window as unknown as { __lounge: {
+        poolState: Roster;
+        updatePool(state: Roster): void;
+      } };
+      app.updatePool({
+        ...app.poolState,
+        players: app.poolState.players.map((player) => ({ ...player, group: player.side === 0 ? 'solids' : 'stripes' })),
+      });
+    });
+    await expect(teams.nth(0).locator('[data-pool-group="solids"]')).toHaveCount(2);
+    await expect(teams.nth(1).locator('[data-pool-group="stripes"]')).toHaveCount(2);
+    await host.keyboard.press('Escape');
+    await expect(host.locator('.tag-row [data-pool-group="solids"]')).toHaveCount(2);
+    await expect(host.locator('.tag-row [data-pool-group="stripes"]')).toHaveCount(2);
+  } finally {
+    for (const guest of guests) guest.disconnect();
+    await host.context().close();
+  }
 });

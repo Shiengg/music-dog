@@ -2487,7 +2487,7 @@ body.pool-view .layer-webgl { cursor: crosshair; }
   pointer-events: none;
 }
 
-.pool-header, .pool-dock, #pool-force {
+.pool-header, .pool-dock, #pool-force, #pool-strike {
   position: absolute;
   padding: 10px 12px;
   color: var(--text);
@@ -2512,7 +2512,31 @@ body.pool-view .layer-webgl { cursor: crosshair; }
 .pool-header h2 { margin: 0; font-size: 1.05rem; }
 .pool-score, .pool-controls, .pool-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .pool-score:not(:empty) { margin-top: 5px; }
-.pool-score span { color: var(--muted); font-size: .8rem; }
+.pool-score { max-height: 18dvh; overflow-y: auto; }
+.pool-player { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: .8rem; }
+.pool-team-score { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; width: 100%; font-size: .8rem; }
+.pool-team-score strong { color: var(--text); }
+.pool-group-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+  padding: 2px 5px;
+  background: #30263a;
+  color: #fff1ce;
+  white-space: nowrap;
+  font-size: .7rem;
+}
+.pool-group-badge::before {
+  content: '';
+  width: .7em;
+  height: .7em;
+  border-radius: 50%;
+  background: #e9ba30;
+}
+.pool-group-badge[data-pool-group='stripes']::before {
+  background: linear-gradient(#fff5dd 33%, #c56e3f 33% 67%, #fff5dd 67%);
+}
 .pool-score .current { color: #bcecd1; }
 
 #pool-force {
@@ -2529,15 +2553,74 @@ body.pool-view .layer-webgl { cursor: crosshair; }
 }
 
 #pool-power {
-  writing-mode: vertical-lr;
-  direction: ltr;
-  width: 44px;
+  --pool-force-position: 0%;
+  position: relative;
+  width: 20px;
   height: clamp(76px, 30dvh, 220px);
-  margin: 0;
-  accent-color: #ffca7f;
-  cursor: ns-resize;
+  margin-block: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: linear-gradient(#376955, #ab824d 58%, #b6584c);
+}
+
+.pool-power-indicator {
+  position: absolute;
+  top: var(--pool-force-position);
+  left: 50%;
+  width: 28px;
+  height: 4px;
+  border-radius: 2px;
+  background: #fff1ce;
+  box-shadow: 0 0 0 2px #291d20;
+  transform: translate(-50%, -50%);
+}
+
+#pool-strike {
+  inset-inline-end: var(--safe-r);
+  top: 48%;
+  transform: translateY(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: clamp(84px, 12vw, 118px);
+  padding: 7px;
+  font-size: .72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+#pool-tip {
+  --tip-x: 50%;
+  --tip-y: 50%;
+  position: relative;
+  width: min(100%, 84px);
+  aspect-ratio: 1;
+  border: 1px solid #cfc1a8;
+  border-radius: 50%;
+  background:
+    linear-gradient(0deg, transparent 49%, #766b5d77 50%, transparent 51%),
+    linear-gradient(90deg, transparent 49%, #766b5d77 50%, transparent 51%),
+    radial-gradient(circle at 36% 28%, #fffaf0 12%, #e9dcca 64%, #aa9b86 100%);
+  cursor: crosshair;
   touch-action: none;
 }
+
+.pool-tip-marker {
+  position: absolute;
+  top: var(--tip-y);
+  left: var(--tip-x);
+  width: 10px;
+  height: 10px;
+  border: 2px solid #fffaf0;
+  border-radius: 50%;
+  background: #9d3547;
+  box-shadow: 0 0 0 1px #75333e;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+#pool-tip-position { color: var(--muted); font-size: .67rem; white-space: nowrap; }
+#pool-strike label { display: flex; width: 100%; justify-content: space-between; gap: 4px; }
+#pool-elevation { width: 100%; margin: 0; accent-color: #ffca7f; }
 
 .pool-dock {
   bottom: var(--safe-b);
@@ -2550,11 +2633,10 @@ body.pool-view .layer-webgl { cursor: crosshair; }
 #pool-status, #pool-error { margin: 0; font-size: .85rem; }
 #pool-error { margin-top: 4px; color: #ffadba; }
 .pool-controls:not([hidden]), .pool-actions:has(button:not([hidden])) { margin-top: 7px; }
-.pool-controls label { flex: 1 1 110px; display: grid; gap: 2px; font-size: .8rem; }
-.pool-controls input { width: 100%; accent-color: #82c7a4; }
 
 @media (max-height: 460px) and (orientation: landscape) {
   .pool-header { margin-inline: 0 auto; width: min(260px, 40vw); }
   .pool-dock { margin-inline: auto 0; width: min(300px, 42vw); }
   #pool-force { top: auto; bottom: var(--safe-b); transform: none; }
+  #pool-strike { top: var(--safe-t); transform: none; }
 }

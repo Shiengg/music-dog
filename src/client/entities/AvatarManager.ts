@@ -1,3 +1,4 @@
+import type { PoolGroup, PoolPlayer } from '../../shared/pool';
 import * as THREE from 'three';
 import { FIGHT, LIMITS, onRing, onStage, RING, STAGE, type Cheers, type DrinkId, type EmoteState, type Hit, type Member } from '../../shared/protocol';
 import { Avatar } from './Avatar';
@@ -22,6 +23,7 @@ export class AvatarManager {
   private readonly remotes = new Map<string, Remote>();
   private hostId: string | null = null;
   private selfId: string | null = null;
+  private poolGroups = new Map<string, PoolGroup>();
   private readonly localPrev = new THREE.Vector3();
   private localVel = new THREE.Vector3();
   /** Server clock, so emotes started before we joined resume at the right moment. */
@@ -41,6 +43,19 @@ export class AvatarManager {
     if (!memberId) return null;
     if (memberId === this.selfId) return this.local;
     return this.remotes.get(memberId)?.avatar ?? null;
+  }
+
+  setPoolGroups(players: PoolPlayer[]): void {
+    const groups = new Map<string, PoolGroup>();
+    for (const player of players) {
+      if (!player.group) continue;
+      groups.set(player.id, player.group);
+      if (this.poolGroups.get(player.id) !== player.group) this.byId(player.id)?.setPoolGroup(player.group);
+    }
+    for (const id of this.poolGroups.keys()) {
+      if (!groups.has(id)) this.byId(id)?.setPoolGroup(null);
+    }
+    this.poolGroups = groups;
   }
 
   /** Every avatar except ours, with its member id (for voice panning). */
@@ -153,6 +168,7 @@ export class AvatarManager {
       this.local = new Avatar(member.name, member.look, true);
       this.group.add(this.local.root);
     }
+    this.local.setPoolGroup(this.poolGroups.get(member.id) ?? null);
     this.local.position.set(member.x, 0, member.z);
     this.localPrev.copy(this.local.position);
   }
@@ -173,6 +189,7 @@ export class AvatarManager {
       let r = this.remotes.get(m.id);
       if (!r) {
         const avatar = new Avatar(m.name, m.look);
+        avatar.setPoolGroup(this.poolGroups.get(m.id) ?? null);
         avatar.position.set(m.x, 0, m.z);
         r = {
           avatar,

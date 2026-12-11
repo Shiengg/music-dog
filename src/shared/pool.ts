@@ -19,25 +19,53 @@ export function nearPool(x: number, z: number): boolean {
     && Math.abs(z - POOL.z) <= (POOL.halfZ + POOL.rail) * POOL.scale + 1.7;
 }
 
-export type PoolBall = { id: number; x: number; z: number; pocketed: boolean };
+export const POOL_CUE_SPEED = 4.2;
+export const POOL_GRAVITY = 9.81;
+export const POOL_CONTACT_RADIUS = 0.82;
+export const POOL_MAX_ELEVATION = 65;
+export type PoolContact = { x: number; y: number };
+
+export function validPoolContact(value: unknown): value is PoolContact {
+  if (!value || typeof value !== 'object') return false;
+  const { x, y } = value as Partial<PoolContact>;
+  return typeof x === 'number' && typeof y === 'number' && Math.hypot(x, y) <= POOL_CONTACT_RADIUS + 1e-9;
+}
+
+export function poolShotVelocity(contact: PoolContact, elevation: number, power: number) {
+  const radians = elevation * Math.PI / 180;
+  const incline = Math.sin(radians);
+  return {
+    travel: power * POOL_CUE_SPEED * Math.cos(radians),
+    rise: Math.max(0, power - 0.14) * (
+      Math.max(0, incline - 0.18) * (3.45 - 1.35 * contact.y)
+      + Math.max(0, -contact.y - 0.72) * 1.3
+    ),
+  };
+}
+
+export type PoolBall = { id: number; x: number; z: number; y?: number; pocketed: boolean };
 export type PoolGroup = 'solids' | 'stripes';
 export const poolGroup = (id: number): PoolGroup => id < 8 ? 'solids' : 'stripes';
-export type PoolPlayer = { id: string; name: string; group: PoolGroup | null };
+export type PoolSide = 0 | 1;
+export type PoolPlayer = { id: string; name: string; group: PoolGroup | null; side?: PoolSide };
 export type PoolState = {
   players: PoolPlayer[];
   balls: PoolBall[];
   phase: 'idle' | 'waiting' | 'aim' | 'rolling' | 'finished';
   turn: string | null;
   winner: string | null;
+  winnerSide?: PoolSide;
+  teamPlay?: boolean;
+  cueContact?: boolean;
   practice: boolean;
   ballInHand: boolean;
   foul: boolean;
 };
 
 export type PoolAction =
-  | { kind: 'join' | 'practice' | 'leave' | 'rematch' }
+  | { kind: 'join' | 'practice' | 'team' | 'start' | 'leave' | 'rematch' }
   | { kind: 'place'; x: number; z: number }
-  | { kind: 'shoot'; angle: number; power: number };
+  | { kind: 'shoot'; angle: number; power: number; contact?: PoolContact; elevation?: number };
 
 export function rackPool(): PoolBall[] {
   const balls: PoolBall[] = [{ id: 0, x: -0.65, z: 0, pocketed: false }];

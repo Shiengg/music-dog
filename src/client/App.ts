@@ -71,7 +71,8 @@ export class App {
       done(error ? { ok: false, error: 'Mất kết nối với bàn bi-a' } : result);
     });
   }, (open) => this.lounge?.setPoolFocused(open),
-  (preview) => this.lounge?.pool.setPreview(preview));
+  (preview) => this.lounge?.pool.setPreview(preview),
+  (power) => this.lounge?.pool.setPower(power));
   private readonly clock = new ClockSync(this.socket);
   private readonly sync: SyncEngine;
   private readonly video: StageVideo;
@@ -219,11 +220,12 @@ export class App {
         $('#drink-menu').hidden = true;
         this.poolPanel.open();
       },
-      onPoolPoint: (x, z, commit) => this.poolPanel.point(x, z, commit),
+      onPoolPoint: (x, z, action) => this.poolPanel.point(x, z, action),
       onCheers: () => this.socket.emit('cheers'),
       onCinema: (on) => this.setCinema(on),
     }, lounge, this.graphics, this.frameRate);
     game.pool.setState(this.poolState);
+    game.avatars.setPoolGroups(this.poolState?.players ?? []);
     game.avatars.serverNow = () => this.clock.now();
     return game;
   }
@@ -399,6 +401,7 @@ export class App {
   private updatePool(state: PoolState | null): void {
     this.poolState = state;
     this.lounge?.pool.setState(state);
+    this.lounge?.avatars.setPoolGroups(state?.players ?? []);
     this.poolPanel.sync(state, this.state?.selfId ?? null);
   }
 

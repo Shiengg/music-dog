@@ -1,17 +1,24 @@
-import { poolGroup, type PoolAction, type PoolState } from '../../shared/pool';
+import { POOL, POOL_CONTACT_RADIUS, poolGroup, type PoolAction, type PoolContact, type PoolPlayer, type PoolState } from '../../shared/pool';
 import type { Ack } from '../../shared/protocol';
 import { $ } from './dom';
+import { setPoolBadge } from './poolBadge';
 import type { PoolPreview } from '../world/PoolGuide';
+import type { PoolPointAction, TablePoint } from '../world/poolAim';
 
-const GROUP_LABEL = { solids: 'Trơn', stripes: 'Sọc' };
+const MIN_POWER = 5;
+const MAX_POWER = 100;
+const POWER_SWEEP_MS = 1350;
+
+const SIDES = [0, 1] as const;
+const TEAM_LABEL = ['Đội 1', 'Đội 2'];
 
 export class PoolPanel {
   private readonly panel = $('#pool-table');
   private readonly closeButton = $<HTMLButtonElement>('#pool-close');
-  private readonly angle = $<HTMLInputElement>('#pool-angle');
-  private readonly power = $<HTMLInputElement>('#pool-power');
-  private readonly placeX = $<HTMLInputElement>('#pool-x');
-  private readonly placeZ = $<HTMLInputElement>('#pool-z');
+  private readonly meter = $('#pool-power');
+  private readonly tip = $<HTMLButtonElement>('#pool-tip');
+  private readonly elevation = $<HTMLInputElement>('#pool-elevation');
+  private readonly powerLabel = $('#pool-force-value');
   private readonly error = $('#pool-error');
   private state: PoolState | null = null;
   private selfId: string | null = null;
@@ -19,11 +26,18 @@ export class PoolPanel {
   private requestId = 0;
   private canAim = false;
   private canPlace = false;
+  private angle = 0;
+  private contact: PoolContact = { x: 0, y: 0 };
+  private placement: TablePoint | null = null;
+  private strength = MIN_POWER;
+  private sweepStart = 0;
+  private sweepFrame: number | null = null;
 
   constructor(
     private readonly send: (action: PoolAction, done: (ack: Ack) => void) => void,
     private readonly onOpenChange: (open: boolean) => void,
     private readonly preview: (preview: PoolPreview) => void,
+    private readonly moveCue: (power: number) => void,
   ) {
     window.addEventListener('keydown', (event) => {
       if (this.panel.hidden) return;
@@ -36,14 +50,26 @@ export class PoolPanel {
       if (event.key === 'Escape') this.close();
     }, true);
     this.closeButton.onclick = () => this.close();
-    for (const kind of ['join', 'practice', 'rematch', 'leave'] as const) {
+    for (const kind of ['join', 'practice', 'team', 'start', 'rematch', 'leave'] as const) {
       $(`#pool-${kind}`).onclick = () => this.act({ kind });
     }
     $('#pool-shoot').onclick = () => this.shoot();
-    $('#pool-place').onclick = () => this.act({ kind: 'place', ...this.placement });
-    for (const input of [this.angle, this.power, this.placeX, this.placeZ]) {
-      input.oninput = () => this.updatePreview();
-    }
+    this.tip.onpointerdown = (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      this.tip.setPointerCapture(event.pointerId);
+      this.pointTip(event);
+    };
+    this.tip.onpointermove = (event) => {
+      if (this.tip.hasPointerCapture(event.pointerId)) this.pointTip(event);
+    };
+    this.tip.onkeydown = (event) => {
+      const delta = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[event.key];
+      if (event.key === 'Home') this.setTip(0, 0);
+      else if (delta) this.setTip(this.contact.x + delta[0], this.contact.y + delta[1]);
+      else return;
+      event.preventDefault();
+    };
+    this.elevation.oninput = () => this.updatePreview();
   }
 
   open(): void {
@@ -65,7 +91,9 @@ export class PoolPanel {
     $('#app').scrollTo(0, 0);
     $('#hud').inert = false;
     this.onOpenChange(false);
+    this.stopSweep();
     this.preview(null);
+    this.placement = null;
     this.pending = false;
     this.requestId++;
     if (!$('#interact').hidden) $('#interact').focus({ preventScroll: true });
@@ -78,38 +106,84 @@ export class PoolPanel {
     if (!this.panel.hidden && !rolling) this.render();
   }
 
-  private get radians(): number {
-    return this.angle.valueAsNumber * Math.PI / 180;
-  }
-
-  private get placement(): { x: number; z: number } {
-    return { x: this.placeX.valueAsNumber / 100, z: this.placeZ.valueAsNumber / 100 };
-  }
-
-  point(x: number, z: number, commit: boolean): void {
+  point(x: number, z: number, action: PoolPointAction): void {
     if (this.panel.hidden || this.pending) return;
-    if (this.canPlace && commit) {
-      this.placeX.valueAsNumber = Math.round(x * 100);
-      this.placeZ.valueAsNumber = Math.round(z * 100);
-      this.act({ kind: 'place', x, z });
+    if (this.canPlace) {
+      this.placement = { x, z };
+      if (action !== 'preview') this.act({ kind: 'place', x, z });
+      else this.updatePreview();
     } else if (this.canAim) {
       const cue = this.state!.balls[0];
-      this.angle.value = (Math.atan2(z - cue.z, x - cue.x) * 180 / Math.PI).toFixed(1);
-      this.updatePreview();
+      if (Math.hypot(x - cue.x, z - cue.z) >= POOL.radius) {
+        this.angle = Math.atan2(z - cue.z, x - cue.x);
+      }
+      if (action === 'click') this.shoot();
+      else this.updatePreview();
     }
+  }
+
+  private pointTip(event: PointerEvent): void {
+    const rect = this.tip.getBoundingClientRect();
+    this.setTip((event.clientX - rect.left) * 2 / rect.width - 1, 1 - (event.clientY - rect.top) * 2 / rect.height);
+  }
+
+  private setTip(x: number, y: number): void {
+    if (!this.canAim || this.pending) return;
+    const limit = Math.max(1, Math.hypot(x, y) / POOL_CONTACT_RADIUS);
+    this.contact = { x: x / limit, y: y / limit };
+    this.updatePreview();
   }
 
   private updatePreview(): void {
     if (this.panel.hidden) return;
-    const power = this.power.valueAsNumber;
-    $('#pool-force-value').textContent = `${power}%`;
-    this.preview(this.canAim ? { kind: 'aim', angle: this.radians, power: power / 100 }
-      : this.canPlace ? { kind: 'place', ...this.placement } : null);
+    const { x, y } = this.contact;
+    const elevation = this.elevation.valueAsNumber;
+    this.tip.style.setProperty('--tip-x', `${50 + x * 50}%`);
+    this.tip.style.setProperty('--tip-y', `${50 - y * 50}%`);
+    $('#pool-tip-position').textContent = `X ${x.toFixed(2)} · Y ${y.toFixed(2)}`;
+    $('#pool-elevation-value').textContent = `${elevation}°`;
+    this.preview(this.canAim ? { kind: 'aim', angle: this.angle, power: this.strength / MAX_POWER, contact: this.contact, elevation }
+      : this.canPlace && this.placement ? { kind: 'place', ...this.placement } : null);
+  }
+
+  private updateSweep(): void {
+    if (!this.canAim || this.pending) {
+      this.stopSweep();
+    } else if (this.sweepFrame === null) {
+      this.sweepStart = performance.now();
+      this.showStrength(MIN_POWER);
+      this.sweepFrame = requestAnimationFrame(this.sweep);
+    }
+  }
+
+  private stopSweep(): void {
+    if (this.sweepFrame !== null) cancelAnimationFrame(this.sweepFrame);
+    this.sweepFrame = null;
+  }
+
+  private readonly sweep = (time: number): void => {
+    const cycle = Math.max(0, time - this.sweepStart) / POWER_SWEEP_MS % 2;
+    const position = 1 - Math.abs(1 - cycle);
+    this.showStrength(Math.round(MIN_POWER + position * (MAX_POWER - MIN_POWER)));
+    this.sweepFrame = requestAnimationFrame(this.sweep);
+  };
+
+  private showStrength(strength: number): void {
+    if (this.strength === strength) return;
+    this.strength = strength;
+    const position = (strength - MIN_POWER) / (MAX_POWER - MIN_POWER);
+    this.meter.style.setProperty('--pool-force-position', `${position * 100}%`);
+    this.meter.setAttribute('aria-valuenow', String(strength));
+    this.powerLabel.textContent = `${strength}%`;
+    this.moveCue(strength / MAX_POWER);
   }
 
   private shoot(): void {
     if (!this.canAim) return;
-    this.act({ kind: 'shoot', angle: this.radians, power: this.power.valueAsNumber / 100 });
+    this.act({
+      kind: 'shoot', angle: this.angle, power: this.strength / MAX_POWER,
+      contact: this.contact, elevation: this.elevation.valueAsNumber,
+    });
   }
 
   private act(action: PoolAction): void {
@@ -127,6 +201,44 @@ export class PoolPanel {
     });
   }
 
+  private renderPlayers(state: PoolState | null): void {
+    const score = $('#pool-score');
+    if (!state) {
+      score.replaceChildren();
+      return;
+    }
+    const remaining = (player: PoolPlayer) => state.balls.filter(({ id, pocketed }) =>
+      !pocketed && id !== 0 && id !== 8 && (state.practice || (player.group && poolGroup(id) === player.group)),
+    ).length;
+    const tag = (player: PoolPlayer, showCount: boolean) => {
+      const entry = document.createElement('span');
+      entry.className = 'pool-player';
+      entry.classList.toggle('current', state.turn === player.id);
+      entry.textContent = player.name;
+      if (player.group) {
+        const badge = document.createElement('span');
+        badge.className = 'pool-group-badge';
+        setPoolBadge(badge, player.group);
+        entry.append(badge);
+      }
+      if (showCount && (player.group || state.practice)) entry.append(` · ${remaining(player)} bi`);
+      return entry;
+    };
+    if (!state.teamPlay) {
+      score.replaceChildren(...state.players.map((player) => tag(player, true)));
+      return;
+    }
+    score.replaceChildren(...SIDES.map((side) => {
+      const team = document.createElement('div');
+      team.className = 'pool-team-score';
+      const roster = state.players.filter((player) => player.side === side);
+      const heading = document.createElement('strong');
+      heading.textContent = roster[0]?.group ? `${TEAM_LABEL[side]} · ${remaining(roster[0])} bi` : TEAM_LABEL[side];
+      team.append(heading, ...roster.map((player) => tag(player, false)));
+      return team;
+    }));
+  }
+
   private render(): void {
     const focused = document.activeElement;
     const s = this.state;
@@ -134,47 +246,51 @@ export class PoolPanel {
     const current = s?.players.find(({ id }) => id === s.turn);
     const myTurn = s?.phase === 'aim' && s.turn === this.selfId;
     this.canPlace = myTurn && s.ballInHand;
+    if (!this.canPlace) this.placement = null;
     this.canAim = myTurn && !s.ballInHand;
-    const score = $('#pool-score');
-    score.replaceChildren(...(s?.players ?? []).map((player) => {
-      const remaining = s!.balls.filter(({ id, pocketed }) => !pocketed && id !== 0 && id !== 8
-        && (s!.practice || (player.group && poolGroup(id) === player.group))).length;
-      const span = document.createElement('span');
-      span.textContent = s!.practice ? `${player.name} · ${remaining} bi còn lại` : player.group
-        ? `${player.name} · ${GROUP_LABEL[player.group]} · ${remaining} bi` : player.name;
-      span.classList.toggle('current', s?.turn === player.id);
-      return span;
-    }));
+    if (!this.canAim) {
+      this.contact = { x: 0, y: 0 };
+      this.elevation.valueAsNumber = 0;
+    }
+    this.renderPlayers(s);
+    const ready = !!s && s.players.length >= 2 && s.players.length % 2 === 0;
     let status = 'Bàn trống';
-    if (s?.phase === 'waiting') status = 'Đang chờ người chơi thứ hai';
+    if (s?.phase === 'waiting') {
+      status = s.teamPlay ? (ready ? `${s.players.length} người · Chờ bắt đầu` : 'Cần số người chơi chẵn')
+        : 'Đang chờ người chơi thứ hai';
+    }
     if (s?.phase === 'rolling') status = 'Bi đang lăn…';
     if (s?.phase === 'aim') status = this.canPlace ? 'Phạm lỗi · Chạm mặt bàn để đặt bi cái'
-      : this.canAim ? 'Lượt của bạn · Chọn hướng đánh trên mặt bàn' : `Đến lượt ${current?.name ?? ''}`;
+      : this.canAim ? 'Lượt của bạn · Canh lực, bấm bàn hoặc Space để đánh' : `Đến lượt ${current?.name ?? ''}`;
     if (s?.phase === 'finished') {
       const winner = s.players.find(({ id }) => id === s.winner);
-      status = winner ? `${winner.name} thắng!` : 'Ván đấu đã kết thúc';
+      status = s.winnerSide !== undefined ? `${TEAM_LABEL[s.winnerSide]} thắng!`
+        : winner ? `${winner.name} thắng!` : 'Ván đấu đã kết thúc';
     }
     const statusEl = $('#pool-status');
     if (statusEl.textContent !== status) statusEl.textContent = status;
     $('#pool-aim').hidden = !this.canAim;
     $('#pool-force').hidden = !this.canAim;
-    this.power.disabled = this.pending;
-    $('#pool-placement').hidden = !this.canPlace;
+    $('#pool-strike').hidden = !this.canAim || !s?.cueContact;
+    this.tip.disabled = this.pending;
+    this.elevation.disabled = this.pending;
     for (const [id, visible] of Object.entries({
       join: !!s && (s.phase === 'idle' || (s.phase === 'waiting' && !seated)),
       practice: s?.phase === 'idle',
+      team: s?.phase === 'idle' && s.teamPlay !== undefined,
+      start: s?.phase === 'waiting' && s.teamPlay && s.players[0]?.id === this.selfId,
       rematch: seated && s?.phase === 'finished',
       leave: seated,
     })) {
       const button = $<HTMLButtonElement>(`#pool-${id}`);
       button.hidden = !visible;
-      button.disabled = this.pending;
+      button.disabled = this.pending || (id === 'start' && !ready);
     }
     $<HTMLButtonElement>('#pool-shoot').disabled = this.pending;
-    $<HTMLButtonElement>('#pool-place').disabled = this.pending;
     if (focused instanceof HTMLElement && this.panel.contains(focused) && focused.closest('[hidden]')) {
       this.closeButton.focus({ preventScroll: true });
     }
+    this.updateSweep();
     this.updatePreview();
   }
 }

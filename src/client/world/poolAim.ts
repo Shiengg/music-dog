@@ -1,5 +1,7 @@
 import { POOL, type PoolBall } from '../../shared/pool';
 
+export type PoolPointAction = 'preview' | 'click' | 'tap';
+
 export type TablePoint = Pick<PoolBall, 'x' | 'z'>;
 
 export function tracePoolAim(origin: TablePoint, angle: number, balls: PoolBall[], ignoreId: number) {

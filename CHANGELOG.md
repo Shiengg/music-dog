@@ -7,6 +7,19 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.7.0] - 2026-12-11
+
+### Added
+
+- Start team pool with an even roster. Players split into two equal sides, share a ball group, and rotate shooters.
+- Player name tags and the pool scoreboard show solids or stripes once the groups are assigned.
+- Choose the cue-tip contact point and elevation. The 3D guide shows the strike point and jump arc. Center, high, low, and side contact affect the cue ball, including draw shots that roll backward after contact.
+
+### Changed
+
+- The pool power indicator sweeps from soft to strong and back. Clicking the cloth, pressing Space, or using Shoot applies the displayed strength.
+- Aim with the pointer and click or tap the cloth to place the cue ball after a foul. The angle and placement sliders have been removed.
+
 ## [1.6.0] - 2026-12-11
 
 ### Changed
