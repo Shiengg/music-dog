@@ -1,12 +1,16 @@
 import { parseMediaUrl } from '../shared/media';
 import type { NewItem } from './Room';
+import { probeLive, type LiveStatus } from './search';
 
 const TIMEOUT_MS = 6000;
 
 export type ResolveResult = { ok: true; item: NewItem } | { ok: false; error: string };
 
 /** Validate a pasted link and fetch its title/author/thumbnail through the provider's oEmbed. */
-export async function resolveMedia(rawUrl: string): Promise<ResolveResult> {
+export async function resolveMedia(
+  rawUrl: string,
+  checkLive: (videoId: string) => Promise<LiveStatus | null> = probeLive,
+): Promise<ResolveResult> {
   let parsed = parseMediaUrl(rawUrl);
   if (!parsed) {
     return { ok: false, error: 'Link không hợp lệ. Hỗ trợ link bài hát YouTube hoặc SoundCloud.' };
@@ -22,13 +26,15 @@ export async function resolveMedia(rawUrl: string): Promise<ResolveResult> {
   }
 
   if (parsed.source === 'youtube') {
-    const res = await getJson(
-      `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(parsed.url)}`,
-    );
+    const [res, live] = await Promise.all([
+      getJson(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(parsed.url)}`),
+      checkLive(parsed.mediaId),
+    ]);
     if (res.status === 401 || res.status === 403) {
       return { ok: false, error: 'Video này không cho phép phát nhúng ngoài YouTube.' };
     }
     if (!res.data) return { ok: false, error: 'Không tìm thấy video YouTube (riêng tư hoặc đã bị xoá?).' };
+    if (live?.upcoming) return { ok: false, error: 'Buổi phát trực tiếp này chưa bắt đầu, lát nữa thêm lại nhé.' };
     return {
       ok: true,
       item: {
@@ -38,6 +44,7 @@ export async function resolveMedia(rawUrl: string): Promise<ResolveResult> {
         title: str(res.data.title, 'Video YouTube'),
         author: str(res.data.author_name, ''),
         thumbnail: `https://i.ytimg.com/vi/${parsed.mediaId}/hqdefault.jpg`,
+        ...(live?.live ? { live: true } : {}),
       },
     };
   }

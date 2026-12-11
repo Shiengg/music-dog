@@ -175,7 +175,8 @@ export class YouTubeAdapter implements PlayerAdapter {
     this.lastTime = startSec;
     this.lastTimeAt = performance.now();
     void this.ready.then((p) => {
-      const opts = { videoId: item.mediaId, startSeconds: Math.max(0, startSec) };
+      // A livestream starts at the live edge: a start position would mean "into the DVR window".
+      const opts = item.live ? { videoId: item.mediaId } : { videoId: item.mediaId, startSeconds: Math.max(0, startSec) };
       if (play) p.loadVideoById(opts);
       else p.cueVideoById(opts);
       if (this.muted) {

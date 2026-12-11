@@ -13,6 +13,16 @@ export type SyncStatus = {
 
 const TICK_MS = 1000;
 const SEEK_COOLDOWN_MS = 3000;
+/**
+ * Livestream recovery. Reloading a stream lands it on the live edge again, so a stuck stream is
+ * reloaded rather than nursed: after LIVE_BROKEN_S when it had been playing and fell into an error
+ * or "unstarted" (YouTube raises error 5 mid-stream now and then and stops there), after
+ * LIVE_STALL_S of plain buffering. Repeated failures wait longer each time. Time stuck is counted
+ * rather than measured against getDuration(): for a stream that value updates in jumps and sits
+ * about an hour off.
+ */
+const LIVE_BROKEN_S = 4;
+const LIVE_STALL_S = 25;
 const FADE_STEP_MS = 50;
 
 /**
@@ -33,6 +43,10 @@ class Deck {
   loadedAt = 0;
   lastSeekAt = 0;
   durationReported = false;
+  /** Livestream: has it played since loading, since when (ms) has it been stuck, reloads in a row. */
+  livePlayed = false;
+  liveStuckSince = 0;
+  liveRetries = 0;
   startTimer: ReturnType<typeof setTimeout> | null = null;
   /** 0..1, multiplied with the user's volume. */
   gain = 1;
@@ -138,7 +152,7 @@ export class SyncEngine {
   }
 
   expectedPosition(pb: Playback | null = this.playback): number {
-    if (!pb?.item) return 0;
+    if (!pb?.item || pb.item.live) return 0; // a stream has no shared position
     if (pb.pausedAt !== null) return pb.pausedAt;
     return (this.clock.now() - pb.startedAt) / 1000;
   }
@@ -203,6 +217,14 @@ export class SyncEngine {
     deck.appliedStartedAt = pb.startedAt;
     deck.appliedPausedAt = pb.pausedAt;
     this.showVideo(deck, this.out ? 0 : 1);
+    if (item.live) {
+      // Everyone joins at the live edge; no shared clock to wait for.
+      deck.livePlayed = false;
+      deck.liveStuckSince = 0;
+      deck.liveRetries = 0;
+      adapter.load(item, 0, true);
+      return;
+    }
     const expected = this.expectedPosition(pb);
     const paused = pb.pausedAt !== null;
     if (!paused && expected < 0) {
@@ -222,6 +244,7 @@ export class SyncEngine {
     const adapter = deck.active;
     if (!adapter) return;
     if (deck.appliedStartedAt === pb.startedAt && deck.appliedPausedAt === pb.pausedAt) return; // e.g. duration arrived
+    if (pb.item?.live) return; // streams are never paused or seeked
     deck.appliedStartedAt = pb.startedAt;
     deck.appliedPausedAt = pb.pausedAt;
     deck.clearStart();
@@ -298,6 +321,10 @@ export class SyncEngine {
 
     const state = adapter.state();
     const duration = adapter.duration();
+    if (pb.item.live) {
+      this.tickLive(deck, adapter, pb.item, state);
+      return;
+    }
     if (!deck.durationReported && duration > 0 && pb.duration === null) {
       deck.durationReported = true;
       this.onReportDuration?.(pb.item.id, duration);
@@ -355,6 +382,45 @@ export class SyncEngine {
     }
 
     this.emit({ state, drift, blocked: false, expected });
+  }
+
+  /**
+   * A livestream: keep it playing and near its live edge. Viewers end up a few seconds apart
+   * (YouTube picks each one's latency); a shared clock cannot fix that, so nothing tries to.
+   * When the stream ends the player stops on 'ended' and the server moves on after it checks.
+   */
+  private tickLive(deck: Deck, adapter: PlayerAdapter, item: QueueItem, state: string): void {
+    const now = performance.now();
+    const sinceLoad = now - deck.loadedAt;
+    if (state === 'playing' || state === 'ended') {
+      if (state === 'playing') {
+        deck.livePlayed = true;
+        deck.liveRetries = 0;
+      }
+      deck.liveStuckSince = 0;
+      this.emit({ state, drift: 0, blocked: false, expected: 0 });
+      return;
+    }
+    if (sinceLoad < 4000) {
+      this.emit({ state, drift: 0, blocked: false, expected: 0 });
+      return; // still starting up
+    }
+    deck.liveStuckSince ||= now;
+    const broken = deck.livePlayed && state !== 'buffering';
+    const wait = (broken ? LIVE_BROKEN_S : LIVE_STALL_S) * 1000 * 2 ** Math.min(deck.liveRetries, 3);
+    if (now - deck.liveStuckSince > wait) {
+      deck.liveRetries++;
+      deck.liveStuckSince = 0;
+      deck.loadedAt = now;
+      adapter.load(item, 0, true);
+      this.emit({ state: 'loading', drift: 0, blocked: false, expected: 0 });
+      return;
+    }
+    // Never started (autoplay blocked?): retry, and ask for a tap. Once it has played, a stop is a
+    // glitch, not the browser: no tap prompt, the reload above deals with it.
+    const stuck = state === 'paused' || state === 'loading';
+    if (stuck) adapter.play();
+    this.emit({ state, drift: 0, blocked: stuck && !deck.livePlayed && sinceLoad > 3000, expected: 0 });
   }
 
   private emit(s: SyncStatus): void {

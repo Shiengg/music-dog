@@ -68,9 +68,12 @@ const CAM = {
 export type GameCallbacks = {
   onLocalMove(x: number, z: number): void;
   onLocalEmote(id: EmoteId | null): void;
-  /** What E would do right now (null = nothing in reach), and whether someone is in punching reach. */
-  onPrompt(label: string | null, canPunch: boolean): void;
+  /** What E would do right now (null = nothing in reach), whether someone is in punching reach,
+   *  and whether a jump is possible (not seated, knocked out or mid stage hop). */
+  onPrompt(label: string | null, canPunch: boolean, canJump: boolean): void;
   onPunch(dir: number): void;
+  /** Space: we jumped; the server relays it to everyone else. */
+  onJump(): void;
   onDjClaim(): void;
   onDjLeave(): void;
   /** E at the bar: show the drinks menu. */
@@ -124,6 +127,7 @@ export class LoungeGame {
   private promptLabel: string | null = null;
   private hop: Hop | null = null;
   private promptPunch = false;
+  private promptJump = false;
   readonly fx = new StageFx();
   private readonly bursts = new BurstFx();
   /** Floating "3… 2… 1… DÔ!" over each toast, keyed by cheers id. */
@@ -286,7 +290,8 @@ export class LoungeGame {
     this.interaction = null;
     this.promptLabel = null;
     this.promptPunch = false;
-    this.cb.onPrompt(null, false);
+    this.promptJump = false;
+    this.cb.onPrompt(null, false, false);
     if (this.cineActive) this.cb.onCinema?.(false);
     this.cineActive = false;
     this.cine = 0;
@@ -419,6 +424,19 @@ export class LoungeGame {
     local.playPunch();
     sfx.whoosh(0.7);
     this.cb.onPunch(local.heading);
+  }
+
+  /** Space: jump. Walking carries on underneath; a dance stops (like moving does). */
+  jump(): void {
+    const local = this.avatars.local;
+    if (!local || this.hop || !this.inputEnabled || local.emote === 'sit') return;
+    if (!local.playJump()) return;
+    local.onLand ??= () => sfx.land(0.5);
+    if (local.emote) {
+      local.setEmote(null);
+      this.cb.onLocalEmote(null);
+    }
+    this.cb.onJump();
   }
 
   // ---------- bar ----------
@@ -962,10 +980,12 @@ export class LoungeGame {
     this.interaction = it;
     const label = it?.label ?? null;
     const canPunch = !ko && !this.hop && local.emote !== 'sit' && !this.isDj() && this.someoneInReach();
-    if (label !== this.promptLabel || canPunch !== this.promptPunch) {
+    const canJump = !ko && !this.hop && local.emote !== 'sit';
+    if (label !== this.promptLabel || canPunch !== this.promptPunch || canJump !== this.promptJump) {
       this.promptLabel = label;
       this.promptPunch = canPunch;
-      this.cb.onPrompt(label, canPunch);
+      this.promptJump = canJump;
+      this.cb.onPrompt(label, canPunch, canJump);
     }
 
     const now = performance.now();
@@ -1089,7 +1109,7 @@ export class LoungeGame {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey ||
           target?.closest('button, a[href], select, summary, [role="button"]')) return;
       e.preventDefault();
-      if (!e.repeat) this.playEmote('jump');
+      if (!e.repeat) this.jump();
       return;
     }
     this.keys.add(e.code);

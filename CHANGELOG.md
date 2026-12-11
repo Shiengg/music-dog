@@ -7,6 +7,41 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [Unreleased]: livestreams and jumping
+
+### Added
+- **YouTube livestreams.** A live link (`youtube.com/live/…` or a watch link of a stream that is on
+  air) queues like a song, marked **TRỰC TIẾP**; search shows live results too ("🔴 Trực tiếp").
+  Streams that have not started yet are refused.
+  - Everyone watches at the live edge instead of the shared clock, so viewers can be a few seconds
+    apart (YouTube sets each one's latency). The player loads without a start position. A stuck
+    stream is reloaded, which also lands it back on the edge: 4 s after it fell out of playing
+    into an error or "unstarted" (YouTube raises error 5 mid-stream now and then and stops there;
+    in testing it came back in ~4 s), 25 s of plain buffering, waiting longer after repeated
+    failures. The "tap to play" prompt only shows before the stream has ever played.
+    `getDuration()` is not used for any of this: for a stream it updates in jumps and was about an
+    hour off in testing.
+  - A stream cannot be paused or seeked and never crossfades (AutoMix plays the track before it
+    out, then cuts). It plays until skipped (host, DJ, vote) or until it goes off air: the server
+    asks YouTube every 60 s (`LIVE_CHECK_MS`) and moves on after two "not live" answers in a row,
+    so the client's `ended` event is still never trusted. A reported "duration" is ignored.
+  - The now-playing card and the floating player show a red pulsing "🔴 TRỰC TIẾP" bar instead of
+    times; the pause button is hidden.
+  - `QueueItem.live`, `SearchHit.live`; `probeLive` (`youtubei.js` `getBasicInfo`) in
+    `src/server/search.ts`, called from `resolveMedia` and from the room through
+    `RoomHooks.isLive`; `tickLive` in `SyncEngine.ts`. Tests in `tests/unit/live.test.ts`.
+
+### Changed
+- **Jump.** **Space** now plays a real jump instead of the 1.0.1 "Nhảy cẫng" emote (which stays
+  in the F7 wheel); the 1.0.1 key guards are kept (chat, buttons, modifier keys). Like a movement
+  key: walking carries on underneath, a dance stops. A short crouch, a 1.4 m hop with the legs tucked, and a squash on landing with a soft thump; the
+  blob shadow stays on the floor and shrinks. Everyone sees it (`jump` event, 550 ms server
+  cooldown, not while seated or knocked out); a remote jump is delayed by the interpolation delay
+  so it lines up with that avatar's walk. Phones get a **Nhảy lên ⤒** button (hidden with a
+  mouse). `Avatar.playJump` / `applyJump`, `Room.jump`, `sfx.land`.
+
+---
+
 ## [1.2.0] - 2026-12-11
 
 ### Added

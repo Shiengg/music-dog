@@ -108,6 +108,7 @@ export class App {
     this.video = new StageVideo($('#room-video'), this.sync.screenElement);
     $('#interact').addEventListener('click', () => this.game?.interact());
     $('#punch-btn').addEventListener('click', () => this.game?.punch());
+    $('#jump-btn').addEventListener('click', () => this.game?.jump());
     this.voice = new VoiceChat((to, data) => this.socket.emit('rtc:signal', { to, data }));
     this.mini = new MiniPlayer({
       voteSkip: () => this.socket.emit('skip:vote'),
@@ -179,13 +180,15 @@ export class App {
         this.socket.emit('emote', id);
         this.wheel?.setActive(id === 'sit' ? null : id);
       },
-      onPrompt: (label, canPunch) => {
+      onPrompt: (label, canPunch, canJump) => {
         const btn = $('#interact');
         btn.hidden = !label;
         if (label) $('#interact-label').textContent = label;
         $('#punch-btn').hidden = !canPunch;
+        $('#jump-btn').hidden = !canJump;
       },
       onPunch: (dir) => this.socket.emit('punch', { dir }),
+      onJump: () => this.socket.emit('jump'),
       onDjClaim: () => this.socket.emit('dj:claim'),
       onDjLeave: () => this.socket.emit('dj:leave'),
       onBarMenu: () => this.openDrinkMenu(),
@@ -433,6 +436,7 @@ export class App {
     });
     s.on('rtc:signal', ({ from, data }) => void this.voice.onSignal(from, data as never));
     s.on('punch', ({ memberId }) => this.game?.avatars.punch(memberId));
+    s.on('jump', ({ memberId }) => this.game?.avatars.jump(memberId));
     s.on('hit', (h) => {
       const member = this.state?.members.find((m) => m.id === h.victimId);
       if (member) member.hp = h.hp;
@@ -708,7 +712,8 @@ export class App {
       b.title = control ? '' : 'Chỉ chủ phòng hoặc DJ chỉnh được';
     });
     const pb = s.playback;
-    const canMix = !!pb.item && pb.pausedAt === null && s.queue.length > 0 && !this.mixBusy();
+    const canMix =
+      !!pb.item && !pb.item.live && !s.queue[0]?.live && pb.pausedAt === null && s.queue.length > 0 && !this.mixBusy();
     const btn = $<HTMLButtonElement>('#mix-btn');
     btn.disabled = !canMix;
     btn.classList.toggle('mixing', this.sync.mixing);

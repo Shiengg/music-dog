@@ -63,7 +63,7 @@ async function run(query: string, key: string): Promise<SearchResult> {
   }
 }
 
-/** Keep plain, finished videos that fit the queue's length limit. Exported for tests. */
+/** Keep finished videos that fit the queue's length limit, and streams that are live now. Exported for tests. */
 export function toHits(nodes: unknown[]): SearchHit[] {
   const hits: SearchHit[] = [];
   const seen = new Set<string>();
@@ -77,21 +77,44 @@ export function toHits(nodes: unknown[]): SearchHit[] {
       is_live?: boolean;
       is_upcoming?: boolean;
     };
-    if (v.type !== 'Video' || v.is_live || v.is_upcoming) continue;
+    if (v.type !== 'Video' || v.is_upcoming) continue;
     const id = typeof v.video_id === 'string' ? v.video_id : '';
     if (!/^[A-Za-z0-9_-]{11}$/.test(id) || seen.has(id)) continue;
-    const duration = Number(v.duration?.seconds) || 0;
-    if (duration <= 0 || duration > LIMITS.maxDurationSec) continue;
+    const live = v.is_live === true;
+    const duration = live ? 0 : Number(v.duration?.seconds) || 0;
+    if (!live && (duration <= 0 || duration > LIMITS.maxDurationSec)) continue;
     seen.add(id);
     hits.push({
       mediaId: id,
       title: text(v.title).slice(0, 200) || 'Video YouTube',
       author: text(v.author?.name).slice(0, 100),
       duration,
+      ...(live ? { live: true } : {}),
     });
     if (hits.length >= MAX_HITS) break;
   }
   return hits;
+}
+
+// ---------- livestreams ----------
+
+export type LiveStatus = { live: boolean; upcoming: boolean };
+
+/**
+ * Is this video a stream that is on air right now (or one that has not started yet)?
+ * Null when YouTube could not be asked: callers treat the link as a normal video.
+ */
+export async function probeLive(videoId: string): Promise<LiveStatus | null> {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return null;
+  try {
+    const yt = await withTimeout(getSession());
+    const info = await withTimeout(yt.getBasicInfo(videoId));
+    const b = info.basic_info;
+    return { live: b.is_live === true, upcoming: b.is_upcoming === true };
+  } catch (err) {
+    console.warn('[live] check failed:', err instanceof Error ? err.message : err);
+    return null;
+  }
 }
 
 // ---------- playlists ----------

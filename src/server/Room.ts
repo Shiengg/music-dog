@@ -5,6 +5,7 @@ import {
   DJ_SPOT,
   EMOTE_IDS,
   FIGHT,
+  JUMP,
   KICK_VOTE_MS,
   ACCESS_MODES,
   atBar,
@@ -52,7 +53,12 @@ export type RoomHooks = {
   kick?(memberId: string): void;
   /** Send to one socket (members or people waiting at the door). */
   send?(socketId: string, event: 'access:requests' | 'access:result', payload: unknown): void;
+  /** Is this YouTube stream still on air? Null when YouTube could not be asked. */
+  isLive?(videoId: string): Promise<boolean | null>;
 };
+
+/** How often a playing livestream is checked for having ended. */
+export const LIVE_CHECK_MS = 60_000;
 
 /** How long a dropped member can come back without the password / the host's OK. */
 const REJOIN_TTL_MS = 10 * 60_000;
@@ -95,6 +101,8 @@ export class Room {
   kickVote: KickVote | null = null;
   private kickTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly lastPunch = new Map<string, number>();
+  private readonly lastJump = new Map<string, number>();
+  private liveTimer: ReturnType<typeof setInterval> | null = null;
   private readonly koUntil = new Map<string, number>();
   private readonly koTimers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -151,6 +159,7 @@ export class Room {
     this.failed.delete(id);
     this.dirtyPositions.delete(id);
     this.lastPunch.delete(id);
+    this.lastJump.delete(id);
     this.koUntil.delete(id);
     if (this.djId === id) this.setDj(null);
     if (this.kickVote) {
@@ -228,6 +237,16 @@ export class Room {
 
   isKo(id: string): boolean {
     return (this.koUntil.get(id) ?? 0) > this.now();
+  }
+
+  /** A jump: pure show, relayed so everyone sees it. Not while seated or knocked out. */
+  jump(id: string): void {
+    const m = this.members.get(id);
+    if (!m || this.isKo(id) || m.emote?.id === 'sit') return;
+    const t = this.now();
+    if (t - (this.lastJump.get(id) ?? 0) < JUMP.cooldownMs) return;
+    this.lastJump.set(id, t);
+    this.emit('jump', { memberId: id });
   }
 
   /**
@@ -555,7 +574,8 @@ export class Room {
     const next = this.queue.shift() ?? null;
     let fade: Playback['mix'] = null;
     let startedAt = this.now() + LIMITS.trackLeadInMs;
-    if (mix && next && cur.item && cur.pausedAt === null) {
+    // No crossfade into or out of a livestream: it has no clock to line the fade up with.
+    if (mix && next && cur.item && cur.pausedAt === null && !cur.item.live && !next.live) {
       startedAt = this.now() + MIX_LEAD_MS;
       // Fade over the chosen length, but never past the end of the outgoing track.
       let fadeMs = (this.mixSec || MIX_DEFAULT) * 1000;
@@ -580,7 +600,36 @@ export class Room {
     this.emit('queue:update', this.queue);
     this.emit('playback:update', this.playback);
     this.emitVotes();
-    if (next) this.system(`Đang phát: “${next.title}” — ${next.addedByName} chọn`);
+    if (next) this.system(`${next.live ? 'Đang phát trực tiếp' : 'Đang phát'}: “${next.title}” — ${next.addedByName} chọn`);
+    this.watchLive();
+  }
+
+  /** While a livestream plays, ask YouTube now and then whether it is still on air; move on when not. */
+  private watchLive(): void {
+    if (this.liveTimer) clearInterval(this.liveTimer);
+    this.liveTimer = null;
+    const item = this.playback.item;
+    const isLive = this.hooks.isLive;
+    if (!item?.live || !isLive) return;
+    let misses = 0;
+    let asking = false;
+    this.liveTimer = setInterval(() => {
+      if (asking) return;
+      asking = true;
+      void isLive(item.mediaId)
+        .then((live) => {
+          if (this.playback.item !== item || live === null) return; // moved on, or could not ask
+          if (live) {
+            misses = 0;
+            return;
+          }
+          // Two misses in a row: one odd answer must not cut a stream that is still going.
+          if (++misses >= 2) this.advance(`Buổi phát trực tiếp “${item.title}” đã kết thúc`);
+        })
+        .finally(() => {
+          asking = false;
+        });
+    }, LIVE_CHECK_MS);
   }
 
   voteSkip(memberId: string): void {
@@ -745,6 +794,7 @@ export class Room {
   /** Host / DJ: crossfade into the next track right now. */
   mixNow(memberId: string): void {
     if (!this.canControl(memberId) || !this.playback.item || this.playback.pausedAt !== null || !this.queue.length) return;
+    if (this.playback.item.live || this.queue[0].live) return; // nothing to fade against
     if (this.playback.mix) return; // one crossfade at a time
     this.advance(undefined, true);
   }
@@ -777,6 +827,7 @@ export class Room {
 
   pause(memberId: string): void {
     if (!this.canControl(memberId) || !this.playback.item || this.playback.pausedAt !== null) return;
+    if (this.playback.item.live) return; // a stream does not wait
     this.playback = { ...this.playback, pausedAt: this.position(), mix: null };
     this.clearEndTimer();
     this.emit('playback:update', this.playback);
@@ -793,6 +844,7 @@ export class Room {
 
   seek(memberId: string, sec: number): void {
     if (!this.canControl(memberId) || !this.playback.item || !Number.isFinite(sec)) return;
+    if (this.playback.item.live) return;
     const max = this.playback.duration ?? LIMITS.maxDurationSec;
     const target = clamp(sec, 0, Math.max(0, max - 1));
     if (this.playback.pausedAt !== null) {
@@ -815,6 +867,7 @@ export class Room {
     }
     if (
       duration !== undefined &&
+      !item.live && // a stream's "duration" is just how long it has been on air
       this.playback.duration === null &&
       Number.isFinite(duration) &&
       duration > 0 &&
@@ -835,6 +888,7 @@ export class Room {
     this.cheers.clear();
     this.clearEndTimer();
     this.clearMixTimer();
+    if (this.liveTimer) clearInterval(this.liveTimer);
     if (this.kickTimer) clearTimeout(this.kickTimer);
     for (const t of this.koTimers) clearTimeout(t);
     this.koTimers.clear();
@@ -848,12 +902,15 @@ export class Room {
     if (!item || duration === null || pausedAt !== null) return;
     // AutoMix: announce the next track so its crossfade ends exactly when this one does.
     // Short tracks (< 2 fades + 15s) and an empty queue just play out.
-    if (this.mixSec > 0 && this.queue.length > 0 && duration >= this.mixSec * 2 + 15) {
+    // A livestream up next starts on a hard cut at the end instead.
+    if (this.mixSec > 0 && this.queue.length > 0 && !this.queue[0].live && duration >= this.mixSec * 2 + 15) {
       const mixDelay = startedAt + (duration - this.mixSec) * 1000 - MIX_LEAD_MS - this.now();
       if (mixDelay > 0) {
         this.endTimer = setTimeout(() => {
           this.endTimer = null;
-          this.advance(undefined, true);
+          // The queue changed since (a stream moved up): play this track out instead.
+          if (this.queue[0]?.live) this.scheduleEnd();
+          else this.advance(undefined, true);
         }, mixDelay);
         return;
       }

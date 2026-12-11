@@ -49,6 +49,13 @@ export class AvatarManager {
     this.remotes.get(memberId)?.avatar.playPunch();
   }
 
+  /** Someone else jumped: play it when their interpolated walk reaches that moment. */
+  jump(memberId: string): void {
+    if (memberId === this.selfId) return; // played locally already
+    const r = this.remotes.get(memberId);
+    r?.avatar.playJump(r.path.playbackDelay / 1000);
+  }
+
   hit(h: Hit): void {
     this.hp.set(h.victimId, h.hp);
     this.byId(h.victimId)?.playHit(h.ko ? FIGHT.koMs / 1000 : 0);

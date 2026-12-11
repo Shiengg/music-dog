@@ -28,6 +28,11 @@ export class PositionBuffer {
 
   constructor(private readonly sendIntervalMs: number) {}
 
+  /** How far behind real time (ms) this avatar is drawn right now. */
+  get playbackDelay(): number {
+    return this.delay;
+  }
+
   /** Add a position taken at local time `t` (ms). `standing` is where the avatar is drawn now. */
   push(t: number, x: number, z: number, standing: { x: number; z: number }, arrival = t): void {
     const s = this.samples;
