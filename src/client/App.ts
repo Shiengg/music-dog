@@ -1019,7 +1019,7 @@ export class App {
 
   // ---------- cinema mode ----------
 
-  /** Sat down in (or got up from) the cinema row: fold the HUD into the floating button. */
+  /** Fold the HUD into the floating button while the active screen is framed. */
   private setCinema(on: boolean): void {
     const body = document.body.classList;
     body.toggle('cinema', on);

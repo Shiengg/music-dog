@@ -270,13 +270,24 @@ test('sofa viewers share a separate TV queue and return to the stage on standing
     await page.fill('#add-url', `https://www.youtube.com/watch?v=${id}`);
     await page.click('#add-btn');
   };
+  type TheaterWindow = { __lounge: { game: {
+    avatars: { local: { position: { x: number; z: number } } };
+    camera: { position: { x: number } };
+  } } };
+  const cameraX = (page: Page) => page.evaluate(() =>
+    (window as unknown as TheaterWindow).__lounge.game.camera.position.x);
   const sit = async (page: Page, x: number) => {
     await page.evaluate((seatX) => {
-      type DebugWindow = { __lounge: { game: { avatars: { local: { position: { x: number; z: number } } } } } };
-      Object.assign((window as unknown as DebugWindow).__lounge.game.avatars.local.position, { x: seatX, z: 21.5 });
+      Object.assign((window as unknown as TheaterWindow).__lounge.game.avatars.local.position, { x: seatX, z: 21.5 });
     }, x);
     await expect(page.locator('#interact-label')).toHaveText('Xem TV cùng nhóm');
     await page.click('#interact', { timeout: 5000 });
+    await expect(page.locator('body')).toHaveClass(/\bcinema\b/);
+    await expect(page.locator('#watch-session')).toBeHidden();
+    await expect.poll(async () => (await snap(page)).render.fpsCap).toBe(15);
+    await expect.poll(() => page.locator('.cine-mask').evaluate((mask) => Number((mask as HTMLElement).style.opacity))).toBe(1);
+    expect(await cameraX(page)).toBeCloseTo(22);
+    await page.click('#cinema-fab');
     await expect(page.locator('#watch-session')).toBeVisible();
   };
   await add(a, 'dQw4w9WgXcQ');
@@ -299,6 +310,20 @@ test('sofa viewers share a separate TV queue and return to the stage on standing
   await expect(b.locator('#np-title')).toHaveText(mainTrack!);
   await expect(a.locator('#watch-session')).toBeVisible();
   await expect(a.locator('#host-toggle')).toBeVisible();
+  await a.keyboard.press('Escape');
+  await expect(a.locator('#watch-session')).toBeHidden();
+  await expect(a.locator('body')).toHaveClass(/\bcinema\b/);
+  await a.keyboard.press('Escape');
+  await expect(a.locator('body')).not.toHaveClass(/\bcinema\b/);
+  await expect(a.locator('#np-title')).toHaveText(mainTrack!);
+  await a.evaluate(() => {
+    Object.assign((window as unknown as TheaterWindow).__lounge.game.avatars.local.position, { x: 0, z: 15.7 });
+  });
+  await expect(a.locator('#interact-label')).toHaveText('Xem phim');
+  await a.click('#interact', { timeout: 5000 });
+  await expect(a.locator('body')).toHaveClass(/\bcinema\b/);
+  await expect.poll(async () => (await snap(a)).render.fpsCap).toBe(15);
+  expect(await cameraX(a)).toBeCloseTo(0);
 });
 
 test('an unknown YouTube video is rejected before it reaches the queue', async ({ browser }) => {

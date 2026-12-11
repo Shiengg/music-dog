@@ -2050,8 +2050,8 @@ kbd {
   color: var(--ok);
 }
 
-/* ---------- Cinema mode (sitting in the cinema row) ----------
-   The stage screen fills the window; the room around it is blacked out by .cine-mask (a hole with
+/* ---------- Cinema mode ----------
+   The selected screen fills the window. The room around it is blacked out by .cine-mask (a hole with
    a huge shadow, placed by LoungeGame). The HUD folds into one faint floating button; opening it
    brings the panels back as see-through overlays on the video. No backdrop blur over a playing
    video: that would re-blur every video frame. */
@@ -2201,6 +2201,9 @@ body.cinema.cinema-ui :is(.panel, .now-playing, .room-chip, .react-bar) {
     top: max(60px, calc(env(safe-area-inset-top) + 52px));
     right: 12px;
     z-index: 3;
+  }
+  body.cinema.cinema-ui .watch-session {
+    top: calc(var(--safe-t) + 106px);
   }
 }
 

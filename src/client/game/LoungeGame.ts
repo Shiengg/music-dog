@@ -111,9 +111,8 @@ export class LoungeGame {
   readonly avatars = new AvatarManager();
   private readonly stageScreen: StageScreen;
   private readonly sofaScreen: StageScreen;
-  private readonly sofaView = new THREE.PerspectiveCamera();
   private watchingSofa = false;
-  private sofaBlend = 0;
+  private cinemaSurface = SCREEN;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly labelRenderer = new CSS2DRenderer();
   private readonly lounge: LoungeBuild;
@@ -232,8 +231,6 @@ export class LoungeGame {
     this.scene.add(bezel, stand, pole);
     this.lounge.colliders.push({ minX: WATCH_SCREEN.x - 1.4, maxX: WATCH_SCREEN.x + 1.4,
       minZ: WATCH_SCREEN.z - 0.6, maxZ: WATCH_SCREEN.z + 0.27 });
-    this.sofaView.position.set(WATCH_SCREEN.x, 2.9, 25.65);
-    this.sofaView.lookAt(WATCH_SCREEN.x, WATCH_SCREEN.y, WATCH_SCREEN.z);
     this.setWatchScreens(false, null, { viewers: 0, item: null });
 
     this.scene.add(this.avatars.group);
@@ -809,32 +806,33 @@ export class LoungeGame {
     if (local) local.root.visible = this.camDist > 1.3;
   }
 
-  /** True while we sit in a cinema seat: the camera frames the stage screen. */
+  /** True while the camera frames the stage screen or sofa TV. */
   get cinema(): boolean {
     return this.cineActive;
   }
 
-  private inCinemaSeat(): boolean {
+  private currentCinemaSurface(): typeof SCREEN | null {
     const local = this.avatars.local;
     const seat = this.sitSeat;
-    return (
-      !!local &&
-      !!seat?.cinema &&
-      local.emote === 'sit' &&
-      !this.hop &&
-      Math.hypot(local.position.x - seat.x, local.position.z - seat.z) < 0.5
-    );
+    if (!local || local.emote !== 'sit' || this.hop) return null;
+    const { x, z } = local.position;
+    if (this.watchingSofa && atWatchSofa(x, z)) return WATCH_SCREEN;
+    if (seat?.cinema && Math.hypot(x - seat.x, z - seat.z) < 0.5) return SCREEN;
+    return null;
   }
 
   /** Glide between the follow camera (already placed by updateCamera) and the cinema framing. */
   private updateCinema(dt: number): void {
-    const want = this.inCinemaSeat();
+    const surface = this.currentCinemaSurface();
+    const want = surface !== null;
+    if (surface) this.cinemaSurface = surface;
     if (want !== this.cineActive) {
       this.cineActive = want;
       this.cb.onCinema?.(want);
     }
     const before = this.cine;
     this.cine = want ? Math.min(1, this.cine + dt / CINEMA_BLEND_S) : Math.max(0, this.cine - dt / CINEMA_BLEND_S);
+    this.avatars.group.visible = this.cine < 1;
     // Nothing that casts a shadow is in view while framed on the screen: skip the shadow pass.
     if (before === 1 && this.cine < 1) this.renderer.shadowMap.needsUpdate = true;
     if (this.cine <= 0) {
@@ -862,7 +860,7 @@ export class LoungeGame {
   }
 
   /**
-   * Where the camera goes to see the whole stage screen square on, as large as the window allows
+   * Where the camera goes to see the selected screen square on, as large as the window allows
    * (16:9 inside the window, edge to edge on the tighter side). Returns where the picture lands,
    * in px, for the mask that blacks out the room around it.
    */
@@ -871,10 +869,11 @@ export class LoungeGame {
     const h = this.host.clientHeight || window.innerHeight;
     const ty = Math.tan(THREE.MathUtils.degToRad(this.baseFov) / 2);
     const tx = ty * (w / h);
-    const d = Math.min(Math.max(SCREEN.width / 2 / tx, SCREEN.height / 2 / ty), ROOM.maxZ - 1 - SCREEN.z);
-    out.set(SCREEN.x, SCREEN.y, SCREEN.z + d);
-    const sw = (SCREEN.width / (2 * d * tx)) * w;
-    const sh = (SCREEN.height / (2 * d * ty)) * h;
+    const screen = this.cinemaSurface;
+    const d = Math.min(Math.max(screen.width / 2 / tx, screen.height / 2 / ty), ROOM.maxZ - 1 - screen.z);
+    out.set(screen.x, screen.y, screen.z + d);
+    const sw = (screen.width / (2 * d * tx)) * w;
+    const sh = (screen.height / (2 * d * ty)) * h;
     return { x: (w - sw) / 2, y: (h - sh) / 2, w: sw, h: sh };
   }
 
@@ -895,13 +894,6 @@ export class LoungeGame {
     this.avatars.updateLocal(dt, t);
     this.updateCamera(dt);
     this.updateCinema(dt);
-    this.sofaBlend = THREE.MathUtils.clamp(this.sofaBlend + (this.watchingSofa ? 1 : -1) * dt * 3, 0, 1);
-    if (this.sofaBlend > 0) {
-      const k = this.sofaBlend * this.sofaBlend * (3 - 2 * this.sofaBlend);
-      this.camera.position.lerp(this.sofaView.position, k);
-      this.camera.quaternion.slerp(this.sofaView.quaternion, k);
-      if (this.sofaBlend > 0.75 && this.avatars.local) this.avatars.local.root.visible = false;
-    }
     this.avatars.updateRemotes(dt, t, this.camera, QUALITY[this.quality].avatarDetailDistance);
     this.lounge.update(t);
     if (this.quality !== 'low') {
