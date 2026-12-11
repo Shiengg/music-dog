@@ -7,6 +7,17 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.2.0] - 2026-12-11
+
+### Added
+
+- The 3D lounge has a separate 30, 60, or 120 FPS limit. The browser remembers it independently of graphics quality.
+- Press **Esc** to open or close graphics settings. Chat, the emote wheel, and Cinema Mode keep their existing Escape controls.
+
+### Fixed
+
+- The render loop respects the selected cap on high-refresh displays, including 120 FPS on a 144 Hz display.
+
 ## [1.1.0] - 2026-12-11
 
 ### Added

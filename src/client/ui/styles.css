@@ -2132,6 +2132,12 @@ body.cinema.cinema-ui :is(.panel, .now-playing, .room-chip, .react-bar) {
 #graphics-quality legend { font-weight: 600; margin-bottom: 4px; }
 #graphics-quality label, .graphics-minimal { min-height: 38px; cursor: pointer; }
 #graphics-settings input { accent-color: var(--accent); }
+.graphics-fps { margin: 0 0 16px; }
+.graphics-fps-heading, .graphics-fps-ticks { display: flex; justify-content: space-between; }
+.graphics-fps-heading label { font-weight: 600; }
+.graphics-fps-heading output, .graphics-fps-ticks { opacity: .75; font-variant-numeric: tabular-nums; }
+.graphics-fps-ticks { font-size: .75rem; }
+#graphics-fps { width: 100%; min-height: 28px; margin: 0; cursor: pointer; }
 .graphics-minimal small { display: block; opacity: .75; margin-top: 2px; }
 
 .minimal .join-card {

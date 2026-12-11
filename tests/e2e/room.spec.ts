@@ -13,7 +13,7 @@ type Snap = {
     queue: unknown[];
   } | null;
   sync: { state: string; drift: number; blocked: boolean; expected: number };
-  render: { calls: number; triangles: number; avatars: number; quality: string; pixelRatio: number; shadowSize: number };
+  render: { calls: number; triangles: number; avatars: number; quality: string; pixelRatio: number; shadowSize: number; fpsCap: number };
 };
 
 /** `create`: this person opens the room, as if they had pressed "Tạo phòng mới". */
@@ -108,6 +108,15 @@ test('graphics settings apply in the room and keep the selected preset', async (
   const settings = page.getByRole('dialog', { name: 'Cài đặt đồ họa' });
   await expect(settings).toBeVisible();
   await expect(settings.getByRole('radio', { name: 'Cao', exact: true })).toBeChecked();
+  const fps = settings.getByRole('slider', { name: 'Giới hạn FPS' });
+  await expect(fps).toHaveAttribute('aria-valuetext', '60 FPS');
+  await fps.press('Home');
+  await expect.poll(async () => (await snap(page)).render.fpsCap).toBe(30);
+  await fps.press('ArrowRight');
+  await expect.poll(async () => (await snap(page)).render.fpsCap).toBe(60);
+  await fps.press('End');
+  await expect(fps).toHaveAttribute('aria-valuetext', '120 FPS');
+  await expect.poll(async () => (await snap(page)).render.fpsCap).toBe(120);
   await settings.getByRole('radio', { name: 'Trung bình' }).check();
   await expect.poll(async () => (await snap(page)).render.shadowSize).toBe(1024);
   await settings.getByRole('radio', { name: 'Thấp', exact: true }).check();
@@ -116,8 +125,17 @@ test('graphics settings apply in the room and keep the selected preset', async (
   await page.keyboard.press('Escape');
   await expect(settings).toBeHidden();
   await expect(page.locator('#graphics-open')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeVisible();
+  await expect(fps).toHaveAttribute('aria-valuetext', '120 FPS');
+  expect((await snap(page)).render.fpsCap).toBe(120);
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
   expect((await snap(page)).state?.selfId).toBe(player);
   expect(await page.evaluate(() => localStorage.getItem('lounge.graphics'))).toBe('low');
+  await page.reload();
+  await page.getByRole('button', { name: 'Cài đặt đồ họa' }).click();
+  await expect(fps).toHaveAttribute('aria-valuetext', '120 FPS');
 });
 
 // Every person is a software-rendered 3D page: close them all so later tests are not starved of CPU.
@@ -277,6 +295,7 @@ test('Space jumps while walking and still types a space in chat', async ({ brows
   await expect(chat).toHaveValue('hello ');
   expect((await avatar()).emote).toBeNull();
   await chat.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Cài đặt đồ họa' })).toBeHidden();
 
   const start = (await avatar()).z;
   await page.keyboard.down('KeyW');

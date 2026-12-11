@@ -58,7 +58,7 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
 
 ## Điều khiển
 
-- Mở **Cài đặt đồ họa** bằng biểu tượng bánh răng. Chọn **Thấp**, **Trung bình** hoặc **Cao** cho phòng 3D, hay bật **Chế độ gọn nhẹ** để dùng trình phát và mâm đĩa. Trình duyệt ghi nhớ lựa chọn.
+- Mở **Cài đặt đồ họa** bằng biểu tượng bánh răng hoặc phím **Esc**. Chọn **Thấp**, **Trung bình** hoặc **Cao** cho phòng 3D, rồi đặt giới hạn riêng **30**, **60** hoặc **120 FPS**. Bật **Chế độ gọn nhẹ** để dùng trình phát và mâm đĩa. Trình duyệt ghi nhớ lựa chọn.
 - Góc nhìn thứ ba sau lưng nhân vật, trước màn hình khổ lớn trên sân khấu.
 - **Kéo chuột** (hoặc vuốt một ngón) để xoay camera, **← / →** để xoay nhanh, **cuộn chuột** (hoặc chụm hai ngón) để zoom.
 - **Click hoặc chạm** (không kéo) lên sàn để đi tới đó, hoặc dùng **WASD** / phím mũi tên. W luôn đi theo hướng camera đang nhìn.

@@ -36,10 +36,8 @@ export class Loop {
     const interval = 1000 / this.maxFps();
     // 2 ms of slack: a 60 Hz display (16.6 ms) must not skip frames under a 60 fps cap (16.67 ms).
     if (time < this.nextAt - 2) return;
-    // Schedule from the ideal slot so 144 Hz still averages the cap, but never more than one
-    // interval behind (no catch-up bursts after a stall) or ahead (no drift into skipped frames).
-    const base = Math.max(this.nextAt, time - interval);
-    this.nextAt = Math.min(base + interval, time + interval);
+    // Keep the ideal slot when slack allows an early frame. Use the current time after a stall.
+    this.nextAt = Math.max(this.nextAt + interval, time);
     const deltaSeconds = Math.min((time - this.lastTime) / 1000, 0.05);
     this.lastTime = time;
     this.update(deltaSeconds, time / 1000);

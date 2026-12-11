@@ -19,7 +19,7 @@ import {
   type SearchHit,
   type Votes,
 } from '../shared/protocol';
-import { LoungeGame, type GraphicsQuality } from './game/LoungeGame';
+import { LoungeGame, type FrameRate, type GraphicsQuality } from './game/LoungeGame';
 import { setSfxVolume, unlockAudio } from './media/audio';
 import { VoiceChat } from './media/VoiceChat';
 import { SyncEngine } from './media/SyncEngine';
@@ -54,6 +54,8 @@ type RoomState = {
 const COLLAPSE_KEY = 'lounge.collapsed';
 const MINIMAL_KEY = 'lounge.minimal';
 const GRAPHICS_KEY = 'lounge.graphics';
+const FPS_KEY = 'lounge.fps';
+const FRAME_RATES = [30, 60, 120] as const satisfies readonly FrameRate[];
 /** sessionStorage: the room this tab created with "Tạo phòng mới" and may open. */
 const CREATED_KEY = 'lounge.created';
 
@@ -67,6 +69,8 @@ export class App {
   private viewRequest = 0;
   private minimal = localStorage.getItem(MINIMAL_KEY) === 'true';
   private graphics = savedGraphics(localStorage.getItem(GRAPHICS_KEY));
+  private frameRate = FRAME_RATES.find((fps) => fps === Number(localStorage.getItem(FPS_KEY))) ??
+    (this.graphics === 'low' ? 30 : 60);
   private stageItem: QueueItem | null = null;
   private readonly landing: Landing;
   private readonly gate = new JoinGate();
@@ -150,6 +154,7 @@ export class App {
     this.wireSocket();
     this.wireSync();
     this.wireHud();
+    localStorage.setItem(FPS_KEY, String(this.frameRate));
     this.syncGraphicsSettings();
     void this.setMinimal(this.minimal);
     window.addEventListener('popstate', () => location.reload());
@@ -186,7 +191,7 @@ export class App {
       onBarMenu: () => this.openDrinkMenu(),
       onCheers: () => this.socket.emit('cheers'),
       onCinema: (on) => this.setCinema(on),
-    }, lounge, this.graphics);
+    }, lounge, this.graphics, this.frameRate);
     game.avatars.serverNow = () => this.clock.now();
     return game;
   }
@@ -238,6 +243,15 @@ export class App {
   private syncGraphicsSettings(): void {
     $<HTMLInputElement>('#minimal-toggle').checked = this.minimal;
     $<HTMLInputElement>(`#graphics-quality input[value="${this.graphics}"]`).checked = true;
+    this.syncFrameRateControl();
+  }
+
+  private syncFrameRateControl(): void {
+    const slider = $<HTMLInputElement>('#graphics-fps');
+    slider.valueAsNumber = FRAME_RATES.indexOf(this.frameRate);
+    const label = `${this.frameRate} FPS`;
+    slider.setAttribute('aria-valuetext', label);
+    $('#graphics-fps-value').textContent = label;
   }
 
   // ---------- routing ----------
@@ -1029,12 +1043,34 @@ export class App {
 
   private wireHud(): void {
     const settings = $<HTMLDialogElement>('#graphics-settings');
+    const openSettings = () => {
+      this.game?.clearKeys();
+      settings.showModal();
+    };
     document.querySelectorAll('[data-graphics-open]').forEach((button) =>
-      button.addEventListener('click', () => {
-        this.game?.clearKeys();
-        settings.showModal();
-      }),
+      button.addEventListener('click', openSettings),
     );
+    window.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      if (event.repeat) {
+        if (settings.open) event.preventDefault();
+        return;
+      }
+      if (event.defaultPrevented || event.isComposing || settings.open || this.game?.cinema) return;
+      const target = event.target;
+      if (target instanceof HTMLElement &&
+          (target.isContentEditable || target.closest('input, textarea, select, dialog'))) return;
+      event.preventDefault();
+      openSettings();
+    });
+    $<HTMLInputElement>('#graphics-fps').addEventListener('input', (event) => {
+      const rate = FRAME_RATES[(event.currentTarget as HTMLInputElement).valueAsNumber];
+      if (rate === undefined) return;
+      this.frameRate = rate;
+      localStorage.setItem(FPS_KEY, String(rate));
+      this.lounge?.setFrameRate(rate);
+      this.syncFrameRateControl();
+    });
     $<HTMLInputElement>('#minimal-toggle').addEventListener('change', (event) => {
       void this.setMinimal((event.currentTarget as HTMLInputElement).checked);
     });
@@ -1075,10 +1111,13 @@ export class App {
     this.wireCinema();
     window.addEventListener('keydown', (e) => {
       const menu = $('#drink-menu');
-      if (menu.hidden) return;
+      if (menu.hidden || settings.open) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
-      if (e.key === 'Escape') menu.hidden = true;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        menu.hidden = true;
+      }
       const n = /^Digit([1-4])$/.exec(e.code)?.[1];
       if (n) {
         e.preventDefault();

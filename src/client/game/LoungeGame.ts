@@ -35,10 +35,11 @@ import type { StageVideo } from '../world/StageVideo';
 
 const SPEED = 6;
 export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type FrameRate = 30 | 60 | 120;
 const QUALITY = {
-  low: { fps: 30, scale: 0.7, shadowSize: 0 },
-  medium: { fps: 60, scale: 1, shadowSize: 1024 },
-  high: { fps: 60, scale: 1.5, shadowSize: 2048 },
+  low: { scale: 0.7, shadowSize: 0 },
+  medium: { scale: 1, shadowSize: 1024 },
+  high: { scale: 1.5, shadowSize: 2048 },
 } as const;
 /** Frame-rate cap while the room is only a backdrop behind the landing / join screens. */
 const FPS_BACKDROP = 30;
@@ -174,6 +175,7 @@ export class LoungeGame {
     private readonly cb: GameCallbacks,
     lounge: LoungeBuild,
     quality: GraphicsQuality,
+    private frameRate: FrameRate,
   ) {
     // Layers: CSS3D (YouTube iframe) < WebGL canvas (transparent) < CSS2D labels < HTML UI.
     this.labelRenderer.domElement.className = 'layer-labels';
@@ -232,6 +234,10 @@ export class LoungeGame {
     window.addEventListener('blur', this.onBlur);
     window.addEventListener('resize', this.onResize);
     this.setQuality(quality);
+  }
+
+  setFrameRate(frameRate: FrameRate): void {
+    this.frameRate = frameRate;
   }
 
   setQuality(quality: GraphicsQuality): void {
@@ -983,7 +989,7 @@ export class LoungeGame {
 
   private maxFps(): number {
     if (!this.inputEnabled) return FPS_BACKDROP;
-    return this.cine >= 1 ? FPS_CINEMA : QUALITY[this.quality].fps;
+    return this.cine >= 1 ? FPS_CINEMA : this.frameRate;
   }
 
   private render(): void {
@@ -1112,6 +1118,7 @@ export class LoungeGame {
       textures: info.memory.textures,
       frameMs: Math.round(this.frameMs * 100) / 100,
       fps: Math.round(1000 / this.frameIntervalMs),
+      fpsCap: this.maxFps(),
       pixelRatio: this.resolution.pixelRatio,
       quality: this.quality,
       shadows: this.renderer.shadowMap.enabled,
