@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { QueueItem } from '../../shared/protocol';
-import { SCREEN } from './Lounge';
+import { SCREEN } from './LoungeScene';
 
 type Mode = 'idle' | 'youtube' | 'art';
 

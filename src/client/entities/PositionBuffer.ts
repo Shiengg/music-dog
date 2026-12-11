@@ -3,16 +3,16 @@
  *
  * Positions arrive ~10 times a second. Chasing the latest one (exponential smoothing) makes a walker
  * surge and brake on every packet: measured on screen, a steady 6 u/s walk swung between 4 and 8.6 u/s.
- * Instead each sample keeps the time it was taken, and the avatar is drawn a fixed delay in the
- * past, moving in a straight line between the two samples around that moment: constant speed.
+ * Each sample keeps its capture time so the avatar can move smoothly between snapshots.
  */
 export type Sample = { t: number; x: number; z: number };
 
 /**
- * How far behind real time remote avatars are drawn (ms): one send interval (~100-117 ms at 10 Hz on a
- * 60 fps client) + up to 50 ms waiting for the 20 Hz broadcast + network jitter.
+ * Minimum playback delay (ms): one send interval, server batching, and some jitter.
  */
-export const INTERP_DELAY_MS = 200;
+const MIN_DELAY_MS = 200;
+const MAX_DELAY_MS = 650;
+const JITTER_HEADROOM_MS = 35;
 /** A jump this long (respawn, knock-out, stage hop glitch) is shown as a snap, not a slide. */
 const SNAP_DISTANCE = 6;
 /** No sample for this long means the avatar had stopped: the next walk starts from where it stood. */
@@ -21,11 +21,20 @@ const MAX_SAMPLES = 16;
 
 export class PositionBuffer {
   private readonly samples: Sample[] = [];
+  private targetDelay = MIN_DELAY_MS;
+  private delay = MIN_DELAY_MS;
+  private lastArrival: number | undefined;
+  private lastDraw: number | undefined;
 
   constructor(private readonly sendIntervalMs: number) {}
 
+  /** How far behind real time (ms) this avatar is drawn right now. */
+  get playbackDelay(): number {
+    return this.delay;
+  }
+
   /** Add a position taken at local time `t` (ms). `standing` is where the avatar is drawn now. */
-  push(t: number, x: number, z: number, standing: { x: number; z: number }): void {
+  push(t: number, x: number, z: number, standing: { x: number; z: number }, arrival = t): void {
     const s = this.samples;
     const last = s[s.length - 1];
     if (last && t <= last.t) {
@@ -36,6 +45,10 @@ export class PositionBuffer {
       }
       return;
     }
+    const needed = Math.min(MAX_DELAY_MS, arrival - t + this.sendIntervalMs + JITTER_HEADROOM_MS);
+    const elapsed = this.lastArrival === undefined ? 0 : arrival - this.lastArrival;
+    this.targetDelay = Math.max(MIN_DELAY_MS, needed, this.targetDelay - elapsed * 0.025);
+    this.lastArrival = arrival;
     if (last && Math.hypot(x - last.x, z - last.z) > SNAP_DISTANCE) {
       s.length = 0;
       s.push({ t: -Infinity, x, z });
@@ -50,6 +63,18 @@ export class PositionBuffer {
     }
     s.push({ t, x, z });
     if (s.length > MAX_SAMPLES) s.splice(0, s.length - MAX_SAMPLES);
+  }
+
+  /** Each sender gets enough time for its updates to arrive. Ease delay changes to keep motion forward. */
+  draw(now: number, out: { x: number; z: number }): boolean {
+    if (this.samples.length === 0) return false;
+    if (this.lastDraw === undefined) this.delay = this.targetDelay;
+    else {
+      const elapsed = now - this.lastDraw;
+      this.delay += Math.max(-elapsed * 0.1, Math.min(elapsed * 0.25, this.targetDelay - this.delay));
+    }
+    this.lastDraw = now;
+    return this.sample(now - this.delay, out);
   }
 
   /** Position at local time `t` (ms), written into `out`. Returns false when there is no data yet. */

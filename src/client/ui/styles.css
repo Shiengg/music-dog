@@ -2148,16 +2148,42 @@ body.cinema.cinema-ui :is(.panel, .now-playing, .room-chip, .react-bar) {
   pointer-events: none;
 }
 
-[data-minimal-toggle][aria-pressed='true'] {
-  border-color: var(--accent);
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 17%, var(--bg));
+.graphics-open {
+  min-width: 36px;
+  font-size: 1.1rem;
+  line-height: 1;
 }
 
-[data-minimal-toggle]:focus-visible {
-  outline: 2px solid var(--accent-2);
-  outline-offset: 2px;
+#graphics-settings {
+  width: min(340px, calc(100% - 32px));
+  padding: 20px;
+  border: 1px solid color-mix(in srgb, var(--text) 25%, transparent);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--text);
 }
+
+#graphics-settings::backdrop { background: rgba(0, 0, 0, .62); }
+
+.graphics-header, .graphics-minimal, #graphics-quality label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.graphics-header { justify-content: space-between; }
+.graphics-header h2 { font-size: 1.125rem; margin: 0; }
+#graphics-quality { border: 0; padding: 0; margin: 18px 0 14px; }
+#graphics-quality legend { font-weight: 600; margin-bottom: 4px; }
+#graphics-quality label, .graphics-minimal { min-height: 38px; cursor: pointer; }
+#graphics-settings input { accent-color: var(--accent); }
+.graphics-fps { margin: 0 0 16px; }
+.graphics-fps-heading, .graphics-fps-ticks { display: flex; justify-content: space-between; }
+.graphics-fps-heading label { font-weight: 600; }
+.graphics-fps-heading output, .graphics-fps-ticks { opacity: .75; font-variant-numeric: tabular-nums; }
+.graphics-fps-ticks { font-size: .75rem; }
+#graphics-fps { width: 100%; min-height: 28px; margin: 0; cursor: pointer; }
+.graphics-minimal small { display: block; opacity: .75; margin-top: 2px; }
 
 .minimal .join-card {
   grid-template-columns: minmax(0, 1fr);

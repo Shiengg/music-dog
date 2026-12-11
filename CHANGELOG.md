@@ -26,14 +26,49 @@ for the frontend and a Docker-hosted backend behind Tailscale Funnel.
   - `QueueItem.live`, `SearchHit.live`; `probeLive` (`youtubei.js` `getBasicInfo`) in
     `src/server/search.ts`, called from `resolveMedia` and from the room through
     `RoomHooks.isLive`; `tickLive` in `SyncEngine.ts`. Tests in `tests/unit/live.test.ts`.
-- **Jump.** **Space** jumps, like a movement key: walking carries on underneath, a dance stops.
-  A short crouch, a 1.4 m hop with the legs tucked, and a squash on landing with a soft thump; the
+
+### Changed
+- **Jump.** **Space** now plays a real jump instead of the 1.0.1 "Nhảy cẫng" emote (which stays
+  in the F7 wheel); the 1.0.1 key guards are kept (chat, buttons, modifier keys). Like a movement
+  key: walking carries on underneath, a dance stops. A short crouch, a 1.4 m hop with the legs tucked, and a squash on landing with a soft thump; the
   blob shadow stays on the floor and shrinks. Everyone sees it (`jump` event, 550 ms server
   cooldown, not while seated or knocked out); a remote jump is delayed by the interpolation delay
   so it lines up with that avatar's walk. Phones get a **Nhảy lên ⤒** button (hidden with a
   mouse). `Avatar.playJump` / `applyJump`, `Room.jump`, `sfx.land`.
 
 ---
+
+## [1.2.0] - 2026-12-11
+
+### Added
+
+- The 3D lounge has a separate 30, 60, or 120 FPS limit. The browser remembers it independently of graphics quality.
+- Press **Esc** to open or close graphics settings. Chat, the emote wheel, and Cinema Mode keep their existing Escape controls.
+
+### Fixed
+
+- The render loop respects the selected cap on high-refresh displays, including 120 FPS on a 144 Hz display.
+
+## [1.1.0] - 2026-12-11
+
+### Added
+
+- The graphics settings menu offers Low, Medium, High, and Minimal Mode. Preferences are saved in each browser.
+- Low 3D uses a smaller render surface, baked floor contact shading, and simpler effects and distant accessories.
+
+### Changed
+
+- The browser loads a shared, prebuilt lounge scene with merged geometry and compressed textures.
+
+## [1.0.1] - 2026-12-11
+
+### Added
+
+- Press **Space** to jump in the 3D lounge while standing or moving. Each press triggers one jump, visible to other people in the room. Space still types normally in chat.
+
+### Fixed
+
+- Remote avatars move more smoothly when position updates arrive with network delay or jitter. The game adjusts buffering separately for each player.
 
 ## [1.0.0] - 2026-12-11
 

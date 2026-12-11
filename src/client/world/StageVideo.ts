@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Scene } from 'three';
 import { CSS3DObject, CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
-import { SCREEN } from './Lounge';
+import { SCREEN } from './LoungeScene';
 
 const VIDEO_WIDTH = 1280;
 const VIDEO_HEIGHT = 720;

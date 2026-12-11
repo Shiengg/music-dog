@@ -68,7 +68,7 @@ export const EMOTES = [
   { id: 'rave', label: 'Quẩy', icon: '🙌', loop: true, duration: 0 },
   { id: 'wave', label: 'Vẫy tay', icon: '👋', loop: false, duration: 2.2 },
   { id: 'clap', label: 'Vỗ tay', icon: '👏', loop: false, duration: 2.4 },
-  { id: 'jump', label: 'Nhảy cẫng', icon: '⬆️', loop: false, duration: 1.3 },
+  { id: 'jump', label: 'Nhảy cẫng', icon: '⬆️', loop: false, duration: 0.8 },
 ] as const;
 /** Poses triggered by the world (E near a sofa), not shown in the F7 wheel. */
 export const POSES = [

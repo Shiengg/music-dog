@@ -23,8 +23,8 @@ export class AdaptiveResolution {
     maxRatio = 1.5,
     private readonly windowMs = 2000,
   ) {
-    const top = Math.max(1, Math.min(deviceRatio || 1, maxRatio));
-    this.levels = [...new Set([top, 1.25, 1].filter((r) => r <= top))].sort((a, b) => b - a);
+    const top = Math.min(Math.max(1, deviceRatio || 1), maxRatio);
+    this.levels = [...new Set([top, 1.25, 1, 0.6].filter((r) => r <= top && (top < 1 || r >= 1)))].sort((a, b) => b - a);
   }
 
   get pixelRatio(): number {

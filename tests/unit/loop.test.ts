@@ -33,6 +33,12 @@ describe('Loop frame cap', () => {
     expect(fps).toBeLessThan(64);
   });
 
+  it('can render at 120 fps on high-refresh displays', () => {
+    expect(rendersPerSecond(120, 120)).toBeCloseTo(120, 0);
+    expect(rendersPerSecond(144, 120)).toBeCloseTo(120, 0);
+    expect(rendersPerSecond(60, 120)).toBeCloseTo(60, 0);
+  });
+
   it('drops to the backdrop cap', () => {
     expect(rendersPerSecond(60, 30)).toBeCloseTo(30, 0);
     expect(rendersPerSecond(120, 30)).toBeCloseTo(30, 0);

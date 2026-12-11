@@ -58,10 +58,11 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
 
 ## Điều khiển
 
+- Mở **Cài đặt đồ họa** bằng biểu tượng bánh răng hoặc phím **Esc**. Chọn **Thấp**, **Trung bình** hoặc **Cao** cho phòng 3D, rồi đặt giới hạn riêng **30**, **60** hoặc **120 FPS**. Bật **Chế độ gọn nhẹ** để dùng trình phát và mâm đĩa. Trình duyệt ghi nhớ lựa chọn.
 - Góc nhìn thứ ba sau lưng nhân vật, trước màn hình khổ lớn trên sân khấu.
 - **Kéo chuột** (hoặc vuốt một ngón) để xoay camera, **← / →** để xoay nhanh, **cuộn chuột** (hoặc chụm hai ngón) để zoom.
 - **Click hoặc chạm** (không kéo) lên sàn để đi tới đó, hoặc dùng **WASD** / phím mũi tên. W luôn đi theo hướng camera đang nhìn.
-- **Space** để nhảy (vừa đi vừa nhảy được). Trên điện thoại bấm nút **Nhảy lên ⤒**.
+- **Space** để nhảy trong phòng 3D, kể cả khi đang di chuyển (gõ chat thì Space vẫn là dấu cách). Trên điện thoại bấm nút **Nhảy lên ⤒**.
 - **Enter** để chat, **Esc** để thoát ô chat.
 - **F7** mở vòng động tác (kiểu GTA), chọn bằng phím **1–8** hoặc click, **0** để dừng. Trên điện thoại bấm nút **💃 Nhảy**.
   - Lặp đến khi bạn di chuyển: Nhảy lắc lư, Xoay hip-hop, Breakdance, Robot, Quẩy.
@@ -153,6 +154,8 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
 - Chỉ đá ra khỏi phòng, không cấm: người đó có thể vào lại bằng link.
 
 ## Test
+
+Khi đổi nội thất, ánh sáng tĩnh hoặc vị trí tương tác trong phòng 3D, chạy `npm run bake:scene` khi máy chủ Vite đang chạy. Lệnh dùng Chromium của Playwright (hoặc `CHROME_BIN`) và cập nhật asset `src/client/world/lounge.scene.bin`.
 
 ```bash
 npm test             # unit (vitest): parser link, phòng, vote, host, timer chuyển bài

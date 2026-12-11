@@ -21,6 +21,7 @@ export class BurstFx {
       N,
     );
     this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
     this.mesh.count = N;
     for (let i = 0; i < N; i++) {
       this.mesh.setMatrixAt(i, this.m.makeScale(0, 0, 0));
@@ -47,6 +48,7 @@ export class BurstFx {
       this.mesh.setColorAt(i, this.c.set(colors[n % colors.length]));
     }
     this.mesh.instanceColor!.needsUpdate = true;
+    this.mesh.visible = true;
     this.active = Math.min(N, this.active + count);
   }
 
@@ -76,6 +78,9 @@ export class BurstFx {
       this.mesh.setMatrixAt(i, this.m);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
-    if (!alive) this.active = 0;
+    if (!alive) {
+      this.active = 0;
+      this.mesh.visible = false;
+    }
   }
 }

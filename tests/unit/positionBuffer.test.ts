@@ -64,6 +64,50 @@ describe('PositionBuffer', () => {
     expect(new PositionBuffer(100).sample(0, out)).toBe(false);
     expect(out).toEqual({ x: 7, z: 7 });
   });
+
+  it('keeps a steady walk moving when snapshots arrive more than 200 ms late', () => {
+    const buffer = new PositionBuffer(100);
+    const standing = { x: 0, z: 0 };
+    const packets = [
+      { t: 100, arrival: 320 },
+      { t: 200, arrival: 435 },
+      { t: 300, arrival: 505 },
+      { t: 400, arrival: 630 },
+      { t: 500, arrival: 720 },
+      { t: 600, arrival: 805 },
+    ];
+    const out = { ...standing };
+    for (let now = 460; now <= 900; now += 20) {
+      while (packets[0] && packets[0].arrival <= now) {
+        const { t, arrival } = packets.shift()!;
+        buffer.push(t, t * 0.006, 0, standing, arrival);
+      }
+      const before = out.x;
+      expect(buffer.draw(now, out)).toBe(true);
+      if (now > 460) {
+        expect(out.x - before).toBeGreaterThanOrEqual(0.085);
+        expect(out.x - before).toBeLessThanOrEqual(0.135);
+      }
+    }
+  });
+
+  it('slows playback without rewinding when a later update needs more buffering', () => {
+    const buffer = new PositionBuffer(100);
+    const standing = { x: 0, z: 0 };
+    const out = { ...standing };
+    buffer.push(100, 0.6, 0, standing, 110);
+    buffer.push(200, 1.2, 0, standing, 210);
+    buffer.draw(350, out);
+    expect(out.x).toBeCloseTo(0.9);
+
+    buffer.push(300, 1.8, 0, standing, 460);
+    buffer.draw(460, out);
+    expect(out.x).toBeGreaterThan(0.9);
+    expect(out.x).toBeLessThan(1.56);
+
+    buffer.draw(700, out);
+    expect(out.x).toBe(1.8);
+  });
 });
 
 describe('ServerTimeMapper', () => {

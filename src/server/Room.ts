@@ -209,8 +209,10 @@ export class Room {
     if (!member || !Number.isFinite(x) || !Number.isFinite(z)) return;
     const nx = clamp(x, ROOM_BOUNDS.minX, ROOM_BOUNDS.maxX);
     const nz = clamp(z, ROOM_BOUNDS.minZ, ROOM_BOUNDS.maxZ);
-    // Walking cancels any emote (GTA style), even if the client forgot to say so.
-    if (member.emote && Math.hypot(nx - member.x, nz - member.z) > 0.05) this.setEmote(member, null);
+    // Walking cancels other emotes. Jumping can continue while the avatar moves.
+    if (member.emote && member.emote.id !== 'jump' && Math.hypot(nx - member.x, nz - member.z) > 0.05) {
+      this.setEmote(member, null);
+    }
     member.x = nx;
     member.z = nz;
     // The client's timestamp keeps remote walks evenly paced; never trust it beyond a second old or ahead.

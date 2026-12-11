@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RING, ROOM, STAGE } from '../../shared/protocol';
 import type { Seat } from '../entities/AvatarManager';
 import type { Box } from './colliders';
+import { connectLounge, SCREEN, type LoungeBuild } from './LoungeScene';
 import {
   cityWindowTexture,
   fabricTexture,
@@ -15,36 +16,16 @@ import {
   woodFloorTexture,
 } from './textures';
 
-export { ROOM, STAGE };
 /** Faked floor-lamp light (see the lamps in buildLounge). */
 const LAMP_POOL = { color: '#ff8a52', floorSize: 9, floorOpacity: 0.42, wallSize: 8, wallOpacity: 0.48, wallY: 2.0 } as const;
 const CZ = (ROOM.minZ + ROOM.maxZ) / 2;
 const W = ROOM.maxX - ROOM.minX;
 const D = ROOM.maxZ - ROOM.minZ;
-/** The giant cinema-style display on the back wall (16:9), floating just above the stage. */
 /** The cinema row: its centre line (z) and how many recliners. */
-export const CINEMA = { z: 17.5, seats: 4 } as const;
-export const SCREEN = { x: 0, y: 12.6, z: ROOM.minZ + 0.22, width: 34, height: 19.125 };
+const CINEMA = { z: 17.5, seats: 4 } as const;
 /** Where the (invisible) stage spotlights hang: above the screen, a little in front of the wall. */
 const SPOT_Y = 22.3;
 const SPOT_Z = ROOM.minZ + 2.4;
-
-export type LoungeBuild = {
-  root: THREE.Group;
-  /** Floor-level obstacles (the stage block included). */
-  colliders: Box[];
-  /** Obstacles for people standing on the stage. */
-  stageColliders: Box[];
-  seats: Seat[];
-  /** Coloured lights + materials that follow the current track's accent colour. */
-  accent: {
-    spots: THREE.SpotLight[];
-    leds: THREE.MeshStandardMaterial[];
-    wash: THREE.PointLight;
-  };
-  floor: THREE.Mesh;
-  update(elapsed: number): void;
-};
 
 export function buildLounge(): LoungeBuild {
   const root = new THREE.Group();
@@ -52,7 +33,6 @@ export function buildLounge(): LoungeBuild {
   const colliders: Box[] = [];
   const stageColliders: Box[] = [];
   const seats: Seat[] = [];
-  const animated: ((t: number) => void)[] = [];
   const box = (x: number, z: number, hx: number, hz: number, list = colliders) =>
     list.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz });
 
@@ -75,6 +55,7 @@ export function buildLounge(): LoungeBuild {
   const velvet = (color: string) =>
     new THREE.MeshStandardMaterial({ color, roughness: 0.85, roughnessMap: fabricNormalish });
   const ledMat = new THREE.MeshStandardMaterial({ color: '#000000', emissive: '#ff4fa3', emissiveIntensity: 2.4 });
+  ledMat.name = 'track-led';
   const warmGlow = new THREE.MeshStandardMaterial({ color: '#2b1a10', emissive: '#ffb56b', emissiveIntensity: 1.6 });
 
   // ---------- shell ----------
@@ -252,7 +233,7 @@ export function buildLounge(): LoungeBuild {
     const vinyl = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.02, 32), new THREE.MeshStandardMaterial({ color: '#0b0b0e', roughness: 0.2 }));
     vinyl.position.set(sx * 1.4, 1.285, 0);
     vinyl.userData.dynamic = true;
-    animated.push((t) => (vinyl.rotation.y = t * 3.5 * sx));
+    vinyl.userData.spinSpeed = 3.5 * sx;
     booth.add(platter, vinyl);
   }
   booth.position.set(0, STAGE.height, -19.6);
@@ -300,19 +281,19 @@ export function buildLounge(): LoungeBuild {
   root.add(halo);
 
   // Hidden spotlights wash the stage in the track's accent colour (no visible fixtures or beams).
-  const spots: THREE.SpotLight[] = [];
   for (const d of [
     { x: -4, color: '#7b6cff', aim: [-2, 0, -2] },
     { x: 4, color: '#ffb347', aim: [2, 0, -1] },
   ] as const) {
     const spot = new THREE.SpotLight(d.color, 400, 60, 0.42, 0.6, 1.6);
+    spot.name = 'track-spot';
     spot.position.set(d.x, SPOT_Y, SPOT_Z);
     spot.target.position.set(d.aim[0], d.aim[1], d.aim[2]);
     root.add(spot, spot.target);
-    spots.push(spot);
   }
 
   const wash = new THREE.PointLight('#ff4fa3', 90, 40, 1.6);
+  wash.name = 'track-wash';
   wash.position.set(0, 6, -14);
   root.add(wash);
 
@@ -655,17 +636,31 @@ export function buildLounge(): LoungeBuild {
   panels.castShadow = false;
   bakeStatic(root);
 
-  return {
-    root,
-    colliders,
-    stageColliders,
-    seats,
-    accent: { spots, leds: [ledMat], wash },
-    floor,
-    update(t: number) {
-      for (const fn of animated) fn(t);
-    },
-  };
+  root.add(bakeFloorContacts(colliders));
+  return connectLounge(root, { colliders, stageColliders, seats });
+}
+
+/** Precompute soft floor contact shading from the static furniture footprints. */
+function bakeFloorContacts(colliders: readonly Box[]): THREE.Mesh {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const u = canvas.width / W;
+  const v = canvas.height / D;
+  ctx.filter = 'blur(7px)';
+  ctx.fillStyle = 'rgba(10, 5, 18, 0.48)';
+  for (const { minX, minZ, maxX, maxZ } of colliders) {
+    ctx.fillRect((minX - ROOM.minX - 0.45) * u, (minZ - ROOM.minZ - 0.45) * v,
+      (maxX - minX + 0.9) * u, (maxZ - minZ + 0.9) * v);
+  }
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshBasicMaterial({
+    map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false, toneMapped: false,
+  }));
+  mesh.name = 'floor-contact-shading';
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(0, 0.025, CZ);
+  mesh.visible = false;
+  return mesh;
 }
 
 /**

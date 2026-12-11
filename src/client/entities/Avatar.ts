@@ -85,6 +85,7 @@ export class Avatar {
   /** Root frame (does not spin with emotes): balloon. */
   private readonly floatSlot = new THREE.Group();
   private accessoryUpdates: NonNullable<Accessory['update']>[] = [];
+  private distantDetail = false;
   private readonly bodyMat: THREE.MeshStandardMaterial;
   private readonly darkMat: THREE.MeshStandardMaterial;
   private readonly lightMat: THREE.MeshStandardMaterial;
@@ -572,6 +573,12 @@ export class Avatar {
     return this.emoteId;
   }
 
+  setDistantDetail(distant: boolean): void {
+    if (this.distantDetail === distant) return;
+    this.distantDetail = distant;
+    this.hatSlot.visible = this.bodySlot.visible = this.floatSlot.visible = !distant;
+  }
+
   /** speed: world units / second this frame; used to blend walk animation. */
   animate(dt: number, t: number, velX: number, velZ: number): void {
     const speed = Math.hypot(velX, velZ);
@@ -612,13 +619,13 @@ export class Avatar {
     b.headX = -0.05 + Math.abs(s) * 0.05 * w;
     b.sy = 1 / (1 + idle * 0.012 * (1 - w));
 
-    // Emote layer: one-shots end on their own; walking always wins.
+    // One-shots end on their own. The jump pose also plays while moving.
     const et = performance.now() / 1000 - this.emoteStart;
     if (this.emoteId) {
       const def = ALL_EMOTES.find((e) => e.id === this.emoteId)!;
       if (!def.loop && et >= def.duration - 0.15) this.emoteId = null;
     }
-    const target = this.emoteId && w < 0.35 ? 1 : 0;
+    const target = this.emoteId && (w < 0.35 || this.emoteId === 'jump') ? 1 : 0;
     this.emoteW += (target - this.emoteW) * (1 - Math.exp(-dt * 12));
     if (this.emoteW < 0.002 && !this.emoteId) this.fadingEmote = null;
 
@@ -660,7 +667,7 @@ export class Avatar {
         s.position.set(HEAD.x + Math.cos(a) * 0.5, HEAD.y + 0.55 + Math.sin(a * 2) * 0.06, HEAD.z + Math.sin(a) * 0.5);
       });
     }
-    for (const u of this.accessoryUpdates) u(t, this.walk);
+    if (!this.distantDetail) for (const u of this.accessoryUpdates) u(t, this.walk);
   }
 
   private applyPose(p: Pose): void {
