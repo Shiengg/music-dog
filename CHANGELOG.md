@@ -14,9 +14,13 @@ for the frontend and a Docker-hosted backend behind Tailscale Funnel.
   air) queues like a song, marked **TRỰC TIẾP**; search shows live results too ("🔴 Trực tiếp").
   Streams that have not started yet are refused.
   - Everyone watches at the live edge instead of the shared clock, so viewers can be a few seconds
-    apart (YouTube sets each one's latency). The player loads without a start position, and a
-    player stalled for 25 s in total reloads to get back to the edge. `getDuration()` is not used
-    for that: for a stream it updates in jumps and was about an hour off in testing.
+    apart (YouTube sets each one's latency). The player loads without a start position. A stuck
+    stream is reloaded, which also lands it back on the edge: 4 s after it fell out of playing
+    into an error or "unstarted" (YouTube raises error 5 mid-stream now and then and stops there;
+    in testing it came back in ~4 s), 25 s of plain buffering, waiting longer after repeated
+    failures. The "tap to play" prompt only shows before the stream has ever played.
+    `getDuration()` is not used for any of this: for a stream it updates in jumps and was about an
+    hour off in testing.
   - A stream cannot be paused or seeked and never crossfades (AutoMix plays the track before it
     out, then cuts). It plays until skipped (host, DJ, vote) or until it goes off air: the server
     asks YouTube every 60 s (`LIVE_CHECK_MS`) and moves on after two "not live" answers in a row,

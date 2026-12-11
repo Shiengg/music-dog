@@ -211,7 +211,7 @@ export class MiniPlayer {
     const state = yt.state();
     if (s.item.live) {
       // A stream: just keep the mirror playing at its live edge.
-      if (force || state === 'idle') yt.load(s.item, 0, true);
+      if (force || state === 'idle' || state === 'error') yt.load(s.item, 0, true);
       else if (state === 'paused') yt.play();
       return;
     }
