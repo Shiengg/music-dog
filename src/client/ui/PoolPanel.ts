@@ -140,7 +140,6 @@ export class PoolPanel {
     const elevation = this.elevation.valueAsNumber;
     this.tip.style.setProperty('--tip-x', `${50 + x * 50}%`);
     this.tip.style.setProperty('--tip-y', `${50 - y * 50}%`);
-    $('#pool-tip-position').textContent = `X ${x.toFixed(2)} · Y ${y.toFixed(2)}`;
     $('#pool-elevation-value').textContent = `${elevation}°`;
     this.preview(this.canAim ? { kind: 'aim', angle: this.angle, power: this.strength / MAX_POWER, contact: this.contact, elevation }
       : this.canPlace && this.placement ? { kind: 'place', ...this.placement } : null);

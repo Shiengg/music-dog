@@ -2618,7 +2618,6 @@ body.pool-view .layer-webgl { cursor: crosshair; }
   pointer-events: none;
 }
 
-#pool-tip-position { color: var(--muted); font-size: .67rem; white-space: nowrap; }
 #pool-strike label { display: flex; width: 100%; justify-content: space-between; gap: 4px; }
 #pool-elevation { width: 100%; margin: 0; accent-color: #ffca7f; }
 

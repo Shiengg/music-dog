@@ -7,6 +7,12 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.7.2] - 2026-12-11
+
+### Changed
+
+- The cue-ball contact selector uses a movable dot without a coordinate readout.
+
 ## [1.7.1] - 2026-12-11
 
 ### Fixed
