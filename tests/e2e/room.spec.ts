@@ -76,7 +76,9 @@ test('minimal mode skips WebGL and switches views without replacing the music pl
   const player = await page.locator('.fake-yt').first().elementHandle();
 
   await page.click('#graphics-open');
+  const sceneWorker = page.waitForEvent('worker', (worker) => worker.url().includes('loungeAsset.worker'));
   await page.uncheck('#minimal-toggle');
+  await sceneWorker;
   await expect(page.locator('.layer-webgl')).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('lounge.minimal'))).toBe('false');
   await page.check('#minimal-toggle');
@@ -214,11 +216,20 @@ test('two people share a room: presence, chat bubbles, synced YouTube playback, 
   await expect.poll(async () => (await snap(b)).sync.state, { timeout: 8_000 }).toBe('playing');
 
   // walking: A clicks the floor; B's copy of A's avatar follows
-  type W = { __lounge: { game: { avatars: { local: { position: { x: number; z: number } }; remotes: Map<string, { avatar: { position: { x: number; z: number } } }> } } } };
+  type Position = { x: number; z: number };
+  type W = { __lounge: { game: {
+    yaw: number;
+    moveTarget: unknown;
+    flushPosition(): void;
+    avatars: {
+      local: { position: Position };
+      remotes: Map<string, { avatar: { position: Position; root: { visible: boolean } } }>;
+    };
+  } } };
   const remotePos = (p: Page) =>
     p.evaluate(() => {
       const [r] = [...(window as unknown as W).__lounge.game.avatars.remotes.values()];
-      return { x: r.avatar.position.x, z: r.avatar.position.z };
+      return { x: r.avatar.position.x, z: r.avatar.position.z, visible: r.avatar.root.visible };
     });
   const before = await remotePos(b);
   await a.mouse.click(900, 560);
@@ -230,6 +241,24 @@ test('two people share a room: presence, chat bubbles, synced YouTube playback, 
   const after = await remotePos(b);
   expect(Math.hypot(after.x - before.x, after.z - before.z)).toBeGreaterThan(0.5);
   expect(Math.hypot(after.x - local.x, after.z - local.z)).toBeLessThan(0.2);
+
+  await b.evaluate(() => {
+    const { game } = (window as unknown as W).__lounge;
+    Object.assign(game.avatars.local.position, { x: 0, z: 4 });
+    game.yaw = 0;
+  });
+  const movePeer = (z: number) => a.evaluate((nextZ) => {
+    const { game } = (window as unknown as W).__lounge;
+    game.moveTarget = null;
+    Object.assign(game.avatars.local.position, { x: 23, z: nextZ });
+    game.flushPosition();
+  }, z);
+  await movePeer(24);
+  await expect.poll(() => remotePos(b)).toEqual({ x: 23, z: 24, visible: false });
+  await movePeer(22);
+  await expect.poll(() => remotePos(b)).toEqual({ x: 23, z: 22, visible: false });
+  await b.evaluate(() => { (window as unknown as W).__lounge.game.yaw = Math.PI; });
+  await expect.poll(() => remotePos(b)).toEqual({ x: 23, z: 22, visible: true });
 });
 
 test('an unknown YouTube video is rejected before it reaches the queue', async ({ browser }) => {

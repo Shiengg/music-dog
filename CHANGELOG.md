@@ -7,6 +7,14 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.3.1] - 2026-12-11
+
+### Changed
+
+- Skip remote avatar pose updates outside the camera view while keeping their positions, room interactions, and spatial voice current.
+- Use lighter meshes for distant avatars on Low and Medium. Medium refreshes the shadow map up to 30 times per second.
+- Decode the prepared lounge in a background worker. Mesh bounds are computed when baking the scene, and Vercel lets browsers reuse the versioned scene without revalidating it on every visit.
+
 ## [1.3.0] - 2026-12-11
 
 ### Added

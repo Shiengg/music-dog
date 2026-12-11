@@ -31,6 +31,10 @@ export class AvatarManager {
   private djId: string | null = null;
   private readonly serverTime = new ServerTimeMapper();
   private readonly drawn = { x: 0, z: 0 };
+  private readonly viewProjection = new THREE.Matrix4();
+  private readonly view = new THREE.Frustum();
+  // Room for tall accessories, jumps and shadows at the edge of the camera view.
+  private readonly avatarBounds = new THREE.Sphere(new THREE.Vector3(), 3.75);
 
   /** Our avatar or a remote one. */
   byId(memberId: string | null | undefined): Avatar | null {
@@ -229,8 +233,10 @@ export class AvatarManager {
     return this.remotes.size + (this.local ? 1 : 0);
   }
 
-  update(dt: number, t: number, detailOrigin?: THREE.Vector3): void {
+  updateRemotes(dt: number, t: number, camera: THREE.PerspectiveCamera, detailDistance: number): void {
     const now = performance.now();
+    camera.updateMatrixWorld();
+    this.view.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const [id, r] of this.remotes) {
       r.prev.copy(r.avatar.position);
       const pos = r.avatar.position;
@@ -239,12 +245,22 @@ export class AvatarManager {
         pos.z = this.drawn.z;
       }
       this.place(r.avatar);
+      this.avatarBounds.center.set(pos.x, pos.y + 1.5, pos.z);
+      const visible = this.view.intersectsSphere(this.avatarBounds);
+      r.avatar.root.visible = visible;
+      if (!visible) {
+        r.avatar.updatePosition(dt);
+        continue;
+      }
       this.showHp(id, r.avatar);
-      r.avatar.setDistantDetail(detailOrigin !== undefined && pos.distanceToSquared(detailOrigin) > 18 ** 2);
+      r.avatar.setViewDistance(pos.distanceToSquared(camera.position), detailDistance);
       const vx = (r.avatar.position.x - r.prev.x) / Math.max(dt, 1e-3);
       const vz = (r.avatar.position.z - r.prev.z) / Math.max(dt, 1e-3);
       r.avatar.animate(dt, t, vx, vz);
     }
+  }
+
+  updateLocal(dt: number, t: number): void {
     if (this.local) {
       const p = this.local.position;
       this.localVel.set((p.x - this.localPrev.x) / Math.max(dt, 1e-3), 0, (p.z - this.localPrev.z) / Math.max(dt, 1e-3));

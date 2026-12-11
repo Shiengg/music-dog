@@ -13,6 +13,7 @@ export function serializeLounge() {
     if (!baked) {
       // Flatten constructor-based geometry so rotated and rounded primitives retain their vertices.
       baked = mergeVertices(new BufferGeometry().copy(original), 0.0001);
+      baked.computeBoundingSphere();
       geometries.set(original, baked);
     }
     object.geometry = baked;

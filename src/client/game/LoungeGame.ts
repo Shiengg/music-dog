@@ -37,10 +37,11 @@ const SPEED = 6;
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 export type FrameRate = 30 | 60 | 120;
 const QUALITY = {
-  low: { scale: 0.7, shadowSize: 0 },
-  medium: { scale: 1, shadowSize: 1024 },
-  high: { scale: 1.5, shadowSize: 2048 },
+  low: { scale: 0.7, shadowSize: 0, avatarDetailDistance: 24 },
+  medium: { scale: 1, shadowSize: 1024, avatarDetailDistance: 36 },
+  high: { scale: 1.5, shadowSize: 2048, avatarDetailDistance: Infinity },
 } as const;
+const MEDIUM_SHADOW_INTERVAL_MS = 1000 / 30;
 /** Frame-rate cap while the room is only a backdrop behind the landing / join screens. */
 const FPS_BACKDROP = 30;
 /** Cinema mode, once the camera has settled: the view is the stage screen, which is a DOM iframe. */
@@ -172,6 +173,7 @@ export class LoungeGame {
   frameIntervalMs = 16;
   private resolution = new AdaptiveResolution(window.devicePixelRatio || 1);
   private lastFrameAt = 0;
+  private nextShadowAt = 0;
 
   constructor(
     private readonly host: HTMLElement,
@@ -263,6 +265,7 @@ export class LoungeGame {
       pmrem.dispose();
     }
     this.renderer.shadowMap.needsUpdate = !low;
+    this.nextShadowAt = 0;
     this.scene.environment = low ? null : this.environment!.texture;
     this.rim.visible = !low;
     this.fx.group.visible = !low;
@@ -788,7 +791,6 @@ export class LoungeGame {
     const before = this.cine;
     this.cine = want ? Math.min(1, this.cine + dt / CINEMA_BLEND_S) : Math.max(0, this.cine - dt / CINEMA_BLEND_S);
     // Nothing that casts a shadow is in view while framed on the screen: skip the shadow pass.
-    this.renderer.shadowMap.autoUpdate = this.cine < 1;
     if (before === 1 && this.cine < 1) this.renderer.shadowMap.needsUpdate = true;
     if (this.cine <= 0) {
       this.setMask('');
@@ -845,16 +847,16 @@ export class LoungeGame {
     const start = performance.now();
     this.elapsed = t;
     this.updateLocal(dt);
-    this.avatars.update(dt, t, this.quality === 'low' ? this.camTarget : undefined);
+    this.avatars.updateLocal(dt, t);
+    this.updateCamera(dt);
+    this.updateCinema(dt);
+    this.avatars.updateRemotes(dt, t, this.camera, QUALITY[this.quality].avatarDetailDistance);
     this.lounge.update(t);
     if (this.quality !== 'low') {
       this.fx.update(dt, t);
       this.bursts.update(dt);
     }
     this.updateToasts();
-
-    this.updateCamera(dt);
-    this.updateCinema(dt);
 
     // click marker fade
     const mm = this.marker.material as THREE.MeshBasicMaterial;
@@ -1020,6 +1022,12 @@ export class LoungeGame {
       if (this.resolution.sample(interval, 1000 / this.maxFps(), now)) this.onResize();
     }
     this.lastFrameAt = now;
+    const shadows = this.renderer.shadowMap;
+    shadows.autoUpdate = this.quality === 'high' && this.cine < 1;
+    if (this.quality === 'medium' && this.cine < 1 && now >= this.nextShadowAt - 1) {
+      shadows.needsUpdate = true;
+      this.nextShadowAt = Math.max(now, this.nextShadowAt + MEDIUM_SHADOW_INTERVAL_MS);
+    }
     this.renderer.render(this.scene, this.camera);
     this.video.render(this.camera);
     this.labelRenderer.render(this.scene, this.camera);

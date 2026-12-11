@@ -90,8 +90,12 @@ export class App {
   /** AutoMix: the stage keeps showing the outgoing track until the new one starts. */
   private screenTimer: ReturnType<typeof setTimeout> | null = null;
   private voiceFrame = 0;
-  private readonly updateSpatialVoice = () => {
-    this.updateVoice();
+  private nextVoiceUpdate = 0;
+  private readonly updateSpatialVoice = (now: number) => {
+    if (now >= this.nextVoiceUpdate) {
+      this.nextVoiceUpdate = now + 50;
+      this.updateVoice();
+    }
     this.voiceFrame = requestAnimationFrame(this.updateSpatialVoice);
   };
   private kickedOut = false;

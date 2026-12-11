@@ -32,6 +32,10 @@ export function connectLounge(root: THREE.Group, layout: LoungeLayout): LoungeBu
   const leds = new Set<THREE.MeshStandardMaterial>();
   root.traverse((object) => {
     if (typeof object.userData.spinSpeed === 'number') records.push(object);
+    else if (object.matrixAutoUpdate) {
+      object.updateMatrix();
+      object.matrixAutoUpdate = false;
+    }
     if (object instanceof THREE.SpotLight && object.name === 'track-spot') spots.push(object);
     if (object instanceof THREE.Mesh && object.material.name === 'track-led') leds.add(object.material);
   });

@@ -67,6 +67,17 @@ const geo = {
   blush: new THREE.CircleGeometry(0.07, 16),
   shadow: new THREE.PlaneGeometry(1.3, 1.3),
 };
+const distantGeometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>([
+  [geo.head, new THREE.SphereGeometry(0.48, 16, 12)],
+  [geo.ear, new THREE.SphereGeometry(0.15, 8, 6)],
+  [geo.body, new THREE.CapsuleGeometry(0.32, 0.32, 4, 10)],
+  [geo.belly, new THREE.SphereGeometry(0.26, 10, 7)],
+  [geo.arm, new THREE.CapsuleGeometry(0.09, 0.3, 3, 6)],
+  [geo.leg, new THREE.CapsuleGeometry(0.11, 0.18, 3, 6)],
+  [geo.shoe, new THREE.SphereGeometry(0.14, 8, 6)],
+  [geo.eye, new THREE.SphereGeometry(0.075, 8, 6)],
+  [geo.shine, new THREE.SphereGeometry(0.025, 6, 4)],
+]);
 
 /** A plush mascot built from authored primitives with named joints for procedural animation. */
 export class Avatar {
@@ -86,6 +97,7 @@ export class Avatar {
   private readonly floatSlot = new THREE.Group();
   private accessoryUpdates: NonNullable<Accessory['update']>[] = [];
   private distantDetail = false;
+  private readonly bodyParts: { mesh: THREE.Mesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry }[] = [];
   private readonly bodyMat: THREE.MeshStandardMaterial;
   private readonly darkMat: THREE.MeshStandardMaterial;
   private readonly lightMat: THREE.MeshStandardMaterial;
@@ -95,6 +107,8 @@ export class Avatar {
   private readonly tagRow: HTMLDivElement;
   private readonly hpEl: HTMLDivElement;
   private readonly hpFill: HTMLElement;
+  private shownHp: number | null = null;
+  private shownMaxHp = 100;
   private readonly stars = new THREE.Group();
   private action: Action | null = null;
   private punchSide = 1;
@@ -240,8 +254,10 @@ export class Avatar {
     this.root.add(this.floatSlot);
 
     this.rig.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) m.castShadow = true;
+      if (!(o instanceof THREE.Mesh)) return;
+      o.castShadow = true;
+      const far = distantGeometries.get(o.geometry);
+      if (far && !isLocal) this.bodyParts.push({ mesh: o, near: o.geometry, far });
     });
 
     // DOM label: chat bubble above the name tag
@@ -291,6 +307,9 @@ export class Avatar {
 
   /** null hides the bar (outside the ring). */
   setHp(hp: number | null, max = 100): void {
+    if (hp === this.shownHp && max === this.shownMaxHp) return;
+    this.shownHp = hp;
+    this.shownMaxHp = max;
     this.hpEl.hidden = hp === null;
     if (hp === null) return;
     const f = Math.max(0, Math.min(1, hp / max));
@@ -573,10 +592,18 @@ export class Avatar {
     return this.emoteId;
   }
 
-  setDistantDetail(distant: boolean): void {
+  setViewDistance(distanceSquared: number, detailDistance: number): void {
+    const threshold = detailDistance - (this.distantDetail ? 2 : 0);
+    const distant = distanceSquared > threshold ** 2;
     if (this.distantDetail === distant) return;
     this.distantDetail = distant;
     this.hatSlot.visible = this.bodySlot.visible = this.floatSlot.visible = !distant;
+    for (const { mesh, near, far } of this.bodyParts) mesh.geometry = distant ? far : near;
+  }
+
+  updatePosition(dt: number): void {
+    // Follow level transitions even when the pose is outside the camera view.
+    this.root.position.set(this.position.x, this.hop.update(this.position.y, dt), this.position.z);
   }
 
   /** speed: world units / second this frame; used to blend walk animation. */
@@ -651,8 +678,7 @@ export class Avatar {
     // The blob shadow stays on the floor and shrinks as the body rises.
     this.shadow.scale.setScalar(1 - 0.4 * air);
 
-    // Height changes (stage, sofa) hop instead of popping.
-    this.root.position.set(this.position.x, this.hop.update(this.position.y, dt), this.position.z);
+    this.updatePosition(dt);
     this.applyPose(out);
 
     if (this.ring) this.ring.scale.setScalar(1 + Math.sin(t * 3) * 0.04);
