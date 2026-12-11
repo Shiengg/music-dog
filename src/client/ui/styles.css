@@ -1098,6 +1098,7 @@ kbd {
 }
 
 .debug {
+  pointer-events: none;
   position: absolute;
   top: 70px;
   left: var(--safe-l);
