@@ -64,6 +64,7 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
   - lại gần **sofa / ghế bar / ghế bành** → **E** để ngồi, **E** (hoặc đi) để đứng dậy;
   - lại gần **mép sân khấu** → **E** để nhảy lên sân khấu: nhân vật tự quay xuống khán giả và quẩy; trên sân khấu đi lại tự do, **E** để xuống;
   - đứng sau **bàn DJ** trên sân khấu → **E** để làm DJ (mỗi lúc 1 người), **E** hoặc đi khỏi bàn để nhường;
+  - lại gần **hàng ghế rạp phim** (giữa phòng, phía sau, biển "cinema") → **E** để ngồi xem: màn hình sân khấu phóng to tràn cửa sổ, viền siêu mỏng, xung quanh tối đi; hàng đợi, chat, điều khiển gom vào một nút ☰ nổi mờ ở góc trên phải (bấm để mở dạng lớp trong suốt, Esc hoặc bấm vào màn hình để ẩn); máy chỉ vẽ 15 khung hình/giây cho mát máy; **E**, **Esc** hoặc đi để đứng dậy;
   - lại gần **võ đài** (góc trái, biển "fight club") → **E** để vào/ra;
   - đứng ở **quầy bar** (góc phải, biển "bar") hoặc ngồi ghế bar → **E** để gọi đồ uống.
 - **F** để đấm (nút **👊 Đấm** hiện khi có người trong tầm tay).
@@ -131,6 +132,9 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
 
 - **Tìm bài như máy karaoke:** gõ tên bài / ca sĩ vào ô ở khung Hàng đợi rồi Enter (nút **Tìm**). Kết quả YouTube hiện ngay trong khung; bấm vào bài (hoặc **+**) để thêm, chọn liền nhiều bài được. **✕** hoặc **Esc** để quay về hàng đợi.
 - Dán link YouTube / SoundCloud vào cùng ô đó thì nút thành **Thêm** và bài vào thẳng hàng đợi như cũ (SoundCloud chỉ thêm bằng link).
+- Dán **link playlist YouTube** (`youtube.com/playlist?list=…`) để thêm một lần tối đa **15 bài** đầu, theo đúng thứ tự (bỏ bài riêng tư/đã xoá). Link bài hát có kèm `&list=` vẫn chỉ thêm một bài; mix tự động (`list=RD…`) không hỗ trợ.
+- Bài từ một playlist được gom dưới dòng **📃 tên playlist** trong hàng đợi, có nút **Bỏ cả playlist**: ai cũng bấm được (chat báo ai bỏ playlist của ai). Nếu bài đang phát cũng thuộc playlist đó và bạn là người thêm, chủ phòng hoặc DJ thì chuyển luôn sang bài khác.
+- Mỗi người tối đa **15 bài** đang chờ trong hàng đợi, cả phòng tối đa **100 bài** (10 người cùng dán playlist cũng không quá 100).
 - Tìm kiếm dùng API nội bộ của YouTube qua thư viện `youtubei.js`: không cần API key, không giới hạn lượt, server nhớ kết quả 30 phút. Vì không chính thức nên có thể hỏng khi YouTube đổi; lúc đó cập nhật `youtubei.js` (`npm i youtubei.js@latest`), dán link vẫn chạy bình thường.
 - **Ai cũng bỏ được bài chưa phát** (nút ✕); nếu bỏ bài của người khác thì chat báo ai đã bỏ bài nào.
 

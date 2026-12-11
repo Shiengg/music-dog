@@ -3,8 +3,9 @@ import { FIGHT, LIMITS, onRing, onStage, RING, STAGE, type Cheers, type DrinkId,
 import { Avatar } from './Avatar';
 import { INTERP_DELAY_MS, PositionBuffer, ServerTimeMapper } from './PositionBuffer';
 
-/** A place to sit: feet height (cushion top) and the direction a seated avatar faces. */
-export type Seat = { x: number; z: number; y: number; facing: number };
+/** A place to sit: feet height (cushion top) and the direction a seated avatar faces.
+ *  `cinema`: sitting here frames the stage screen (cinema mode, see LoungeGame). */
+export type Seat = { x: number; z: number; y: number; facing: number; cinema?: boolean };
 
 type Remote = {
   avatar: Avatar;

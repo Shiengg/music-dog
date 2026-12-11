@@ -29,13 +29,17 @@ import { Loop } from '../../core/Loop';
 import { AdaptiveResolution } from './AdaptiveResolution';
 import { AvatarManager, type Seat } from '../entities/AvatarManager';
 import { AVATAR_RADIUS, hit, nearestFree, resolveMove, type Box } from '../world/colliders';
-import { buildLounge, ROOM, type LoungeBuild } from '../world/Lounge';
+import { buildLounge, ROOM, SCREEN, type LoungeBuild } from '../world/Lounge';
 import { StageScreen } from '../world/StageScreen';
 
 const SPEED = 6;
 /** Frame-rate caps: in the room, and while the room is only a backdrop behind the landing / join screens. */
 const FPS_ROOM = 60;
 const FPS_BACKDROP = 30;
+/** Cinema mode, once the camera has settled: the view is the stage screen, which is a DOM iframe. */
+const FPS_CINEMA = 15;
+/** Seconds the camera takes to glide between the follow view and the cinema framing. */
+const CINEMA_BLEND_S = 0.9;
 /** Third-person orbit camera. yaw 0 = behind the avatar looking at the stage (−z). */
 const CAM = {
   pitchMin: -0.05,
@@ -66,6 +70,8 @@ export type GameCallbacks = {
   onBarMenu(): void;
   /** C with a drink in hand: "1, 2, 3, dô!". */
   onCheers(): void;
+  /** Cinema mode started (sat in a cinema seat) or ended. */
+  onCinema?(on: boolean): void;
 };
 
 /** Key-light offset from the followed point; the shadow frustum travels with the player. */
@@ -134,6 +140,20 @@ export class LoungeGame {
   private accentTarget = new THREE.Color('#ff4fa3');
   private elapsed = 0;
   inputEnabled = true;
+  /** The seat we last sat on (cinema mode needs to know which). */
+  private sitSeat: Seat | null = null;
+  /** 0 = follow camera … 1 = cinema framing. */
+  private cine = 0;
+  private cineActive = false;
+  /** Darkens everything around the screen in cinema mode (a hole with a huge shadow). */
+  private readonly cineMask: HTMLDivElement;
+  private cineMaskStyle = '';
+  private readonly cinePos = new THREE.Vector3();
+  /** Identity: looking straight down −z, square on to the screen. */
+  private readonly cineQuat = new THREE.Quaternion();
+  private readonly followQuat = new THREE.Quaternion();
+  /** The follow camera's vertical fov, set by onResize. */
+  private baseFov = 60;
   frameMs = 16;
   /** Smoothed interval between rendered frames (ms): the real frame rate, GPU included. */
   frameIntervalMs = 16;
@@ -151,7 +171,9 @@ export class LoungeGame {
     const canvas = document.createElement('canvas');
     canvas.className = 'layer-webgl';
     canvas.setAttribute('aria-label', 'Phòng lounge 3D');
-    host.append(this.cssRenderer.domElement, canvas, this.labelRenderer.domElement);
+    this.cineMask = document.createElement('div');
+    this.cineMask.className = 'cine-mask';
+    host.append(this.cssRenderer.domElement, canvas, this.labelRenderer.domElement, this.cineMask);
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor(0x000000, 0);
@@ -257,10 +279,7 @@ export class LoungeGame {
         this.cb.onBarMenu();
         return;
       case 'stand':
-        this.standUp();
-        this.flushPosition();
-        local.setEmote(null);
-        this.cb.onLocalEmote(null);
+        this.getUp();
         return;
       case 'sit':
         if (local.emote) {
@@ -269,6 +288,7 @@ export class LoungeGame {
         }
         p.x = it.seat.x;
         p.z = it.seat.z;
+        this.sitSeat = it.seat;
         this.flushPosition(); // the server cancels emotes on movement: send the move before the pose
         local.setEmote('sit');
         this.cb.onLocalEmote('sit');
@@ -534,7 +554,7 @@ export class LoungeGame {
     if (Math.abs(p.x - RING.x) < RING.half + 1.9 && Math.abs(p.z - RING.z) < RING.half + 1.9)
       return { kind: 'ringIn', label: 'Vào võ đài 🥊' };
     const seat = this.avatars.nearestSeat(p.x, p.z, 4); // coffee tables sit in front of most sofas
-    if (seat && !this.avatars.seatTaken(seat)) return { kind: 'sit', label: 'Ngồi', seat };
+    if (seat && !this.avatars.seatTaken(seat)) return { kind: 'sit', label: seat.cinema ? 'Xem phim' : 'Ngồi', seat };
     return null;
   }
 
@@ -646,6 +666,86 @@ export class LoungeGame {
     if (local) local.root.visible = this.camDist > 1.3;
   }
 
+  /** True while we sit in a cinema seat: the camera frames the stage screen. */
+  get cinema(): boolean {
+    return this.cineActive;
+  }
+
+  private inCinemaSeat(): boolean {
+    const local = this.avatars.local;
+    const seat = this.sitSeat;
+    return (
+      !!local &&
+      !!seat?.cinema &&
+      local.emote === 'sit' &&
+      !this.hop &&
+      Math.hypot(local.position.x - seat.x, local.position.z - seat.z) < 0.5
+    );
+  }
+
+  /** Glide between the follow camera (already placed by updateCamera) and the cinema framing. */
+  private updateCinema(dt: number): void {
+    const want = this.inCinemaSeat();
+    if (want !== this.cineActive) {
+      this.cineActive = want;
+      this.cb.onCinema?.(want);
+    }
+    const before = this.cine;
+    this.cine = want ? Math.min(1, this.cine + dt / CINEMA_BLEND_S) : Math.max(0, this.cine - dt / CINEMA_BLEND_S);
+    // Nothing that casts a shadow is in view while framed on the screen: skip the shadow pass.
+    this.renderer.shadowMap.autoUpdate = this.cine < 1;
+    if (before === 1 && this.cine < 1) this.renderer.shadowMap.needsUpdate = true;
+    if (this.cine <= 0) {
+      this.setMask('');
+      return;
+    }
+    const k = this.cine * this.cine * (3 - 2 * this.cine);
+    const rect = this.cinemaFraming(this.cinePos);
+    this.followQuat.copy(this.camera.quaternion);
+    this.camera.position.lerp(this.cinePos, k);
+    this.camera.quaternion.slerpQuaternions(this.followQuat, this.cineQuat, k);
+    // The mask fades in over the second half of the glide, once the screen is nearly in place.
+    const fade = Math.max(0, (this.cine - 0.5) * 2);
+    this.setMask(
+      `opacity:${fade.toFixed(2)};left:${rect.x.toFixed(1)}px;top:${rect.y.toFixed(1)}px;` +
+        `width:${rect.w.toFixed(1)}px;height:${rect.h.toFixed(1)}px`,
+    );
+  }
+
+  private setMask(style: string): void {
+    if (style === this.cineMaskStyle) return;
+    this.cineMaskStyle = style;
+    this.cineMask.style.cssText = style;
+    this.cineMask.classList.toggle('on', style !== '');
+  }
+
+  /**
+   * Where the camera goes to see the whole stage screen square on, as large as the window allows
+   * (16:9 inside the window, edge to edge on the tighter side). Returns where the picture lands,
+   * in px, for the mask that blacks out the room around it.
+   */
+  private cinemaFraming(out: THREE.Vector3): { x: number; y: number; w: number; h: number } {
+    const w = this.host.clientWidth || window.innerWidth;
+    const h = this.host.clientHeight || window.innerHeight;
+    const ty = Math.tan(THREE.MathUtils.degToRad(this.baseFov) / 2);
+    const tx = ty * (w / h);
+    const d = Math.min(Math.max(SCREEN.width / 2 / tx, SCREEN.height / 2 / ty), ROOM.maxZ - 1 - SCREEN.z);
+    out.set(SCREEN.x, SCREEN.y, SCREEN.z + d);
+    const sw = (SCREEN.width / (2 * d * tx)) * w;
+    const sh = (SCREEN.height / (2 * d * ty)) * h;
+    return { x: (w - sw) / 2, y: (h - sh) / 2, w: sw, h: sh };
+  }
+
+  /** E / Esc / walking: leave the seat. */
+  private getUp(): void {
+    const local = this.avatars.local;
+    if (!local || local.emote !== 'sit') return;
+    this.standUp();
+    this.flushPosition();
+    local.setEmote(null);
+    this.cb.onLocalEmote(null);
+  }
+
   private update(dt: number, t: number): void {
     const start = performance.now();
     this.elapsed = t;
@@ -657,6 +757,7 @@ export class LoungeGame {
     this.updateToasts();
 
     this.updateCamera(dt);
+    this.updateCinema(dt);
 
     // click marker fade
     const mm = this.marker.material as THREE.MeshBasicMaterial;
@@ -713,8 +814,10 @@ export class LoungeGame {
     let dz = 0;
     if (this.inputEnabled && !this.hop && !ko) {
       // Camera-relative WASD: W walks where the camera looks; ←/→ turn the camera.
-      if (this.keys.has('ArrowLeft')) this.yaw += dt * 2.2;
-      if (this.keys.has('ArrowRight')) this.yaw -= dt * 2.2;
+      if (!this.cineActive) {
+        if (this.keys.has('ArrowLeft')) this.yaw += dt * 2.2;
+        if (this.keys.has('ArrowRight')) this.yaw -= dt * 2.2;
+      }
       const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
       let f = 0;
@@ -806,7 +909,8 @@ export class LoungeGame {
   }
 
   private maxFps(): number {
-    return this.inputEnabled ? FPS_ROOM : FPS_BACKDROP;
+    if (!this.inputEnabled) return FPS_BACKDROP;
+    return this.cine >= 1 ? FPS_CINEMA : FPS_ROOM;
   }
 
   private render(): void {
@@ -830,7 +934,8 @@ export class LoungeGame {
     // Keep ~54° horizontally so the giant 16:9 screen fits across even on portrait phones.
     const hfov = THREE.MathUtils.degToRad(54);
     const vfov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(hfov / 2) / aspect));
-    this.camera.fov = Math.min(100, Math.max(58, vfov));
+    this.baseFov = Math.min(100, Math.max(58, vfov));
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(this.resolution.pixelRatio);
     this.renderer.setSize(w, h, false);
@@ -870,6 +975,7 @@ export class LoungeGame {
     drag.moved = true;
     drag.x = e.clientX;
     drag.y = e.clientY;
+    if (this.cineActive) return; // the view is fixed on the screen
     this.yaw -= dx * CAM.dragSpeed;
     this.pitch = Math.min(CAM.pitchMax, Math.max(CAM.pitchMin, this.pitch + dy * CAM.dragSpeed));
   };
@@ -880,10 +986,14 @@ export class LoungeGame {
     const drag = this.drag;
     if (!drag || drag.id !== e.pointerId) return;
     this.drag = null;
-    if (!drag.moved && e.type === 'pointerup' && e.button === 0 && this.inputEnabled) this.walkToScreenPoint(e.clientX, e.clientY);
+    // In cinema mode a click is just a click (on the screen): leave with E, Esc or the keys.
+    if (!drag.moved && e.type === 'pointerup' && e.button === 0 && this.inputEnabled && !this.cineActive) {
+      this.walkToScreenPoint(e.clientX, e.clientY);
+    }
   };
 
   private setDistance(d: number): void {
+    if (this.cineActive) return;
     this.dist = Math.min(CAM.distMax, Math.max(CAM.distMin, d));
   }
 
@@ -898,6 +1008,7 @@ export class LoungeGame {
     if (e.code === 'KeyE' && !e.repeat && this.inputEnabled) this.interact();
     if (e.code === 'KeyF' && !e.repeat && this.inputEnabled) this.punch();
     if (e.code === 'KeyC' && !e.repeat && this.inputEnabled) this.cheers();
+    if (e.code === 'Escape' && !e.repeat && this.inputEnabled && this.cineActive) this.getUp();
   };
 
   private readonly onKeyUp = (e: KeyboardEvent) => {

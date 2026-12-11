@@ -1,4 +1,4 @@
-import { Innertube } from 'youtubei.js';
+import { Innertube, Log } from 'youtubei.js';
 import { LIMITS, type SearchHit } from '../shared/protocol';
 
 // YouTube search through its internal web API (youtubei.js): no API key, no daily quota.
@@ -10,6 +10,9 @@ const CACHE_MAX = 300;
 const MAX_HITS = 15;
 
 export type SearchResult = { ok: true; data: SearchHit[] } | { ok: false; error: string };
+
+// The parser warns on every unknown text run, which floods the server log; keep real errors only.
+Log.setLevel(Log.Level.ERROR);
 
 type Session = Awaited<ReturnType<typeof Innertube.create>>;
 let session: Promise<Session> | null = null;
@@ -89,6 +92,106 @@ export function toHits(nodes: unknown[]): SearchHit[] {
     if (hits.length >= MAX_HITS) break;
   }
   return hits;
+}
+
+// ---------- playlists ----------
+
+export type PlaylistTrack = { mediaId: string; title: string; author: string };
+export type PlaylistResult =
+  | { ok: true; title: string; tracks: PlaylistTrack[]; more: boolean }
+  | { ok: false; error: string };
+
+/** Pages of a playlist to read at most (YouTube sends ~100 items per page). */
+const PLAYLIST_PAGES = 3;
+const playlistCache = new Map<string, { at: number; result: Extract<PlaylistResult, { ok: true }> }>();
+
+/**
+ * The first `max` playable videos of a public playlist. `more` is true when the playlist had
+ * more than that. Cached like searches, so a room pasting the same list twice costs one fetch.
+ */
+export async function fetchPlaylist(listId: string, max = LIMITS.playlistMax): Promise<PlaylistResult> {
+  const hit = playlistCache.get(listId);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.result;
+  try {
+    const yt = await withTimeout(getSession());
+    let page = await withTimeout(yt.getPlaylist(listId));
+    const title = text(page.info.title).slice(0, 200) || 'Playlist';
+    const tracks: PlaylistTrack[] = [];
+    const seen = new Set<string>();
+    let more = false;
+    for (let n = 1; ; n++) {
+      for (const t of toPlaylistTracks(page.items as unknown[])) {
+        if (seen.has(t.mediaId)) continue;
+        seen.add(t.mediaId);
+        if (tracks.length === max) {
+          more = true;
+          break;
+        }
+        tracks.push(t);
+      }
+      if (more || !page.has_continuation) break;
+      if (tracks.length === max || n >= PLAYLIST_PAGES) {
+        more = true; // there is another page we did not read
+        break;
+      }
+      page = await withTimeout(page.getContinuation());
+    }
+    if (!tracks.length) return { ok: false, error: 'Playlist trống hoặc không có bài nào phát được' };
+    const result = { ok: true as const, title, tracks, more };
+    playlistCache.set(listId, { at: Date.now(), result });
+    while (playlistCache.size > CACHE_MAX) playlistCache.delete(playlistCache.keys().next().value as string);
+    return result;
+  } catch (err) {
+    console.warn('[playlist] failed:', err instanceof Error ? err.message : err);
+    session = null;
+    return { ok: false, error: 'Không mở được playlist (riêng tư, đã xoá, hoặc YouTube đang lỗi)' };
+  }
+}
+
+/**
+ * Playable videos from playlist items. YouTube currently sends `LockupView` nodes; older layouts
+ * send `PlaylistVideo`. Both are read here. Exported for tests.
+ */
+export function toPlaylistTracks(nodes: unknown[]): PlaylistTrack[] {
+  const out: PlaylistTrack[] = [];
+  for (const node of nodes) {
+    const v = node as {
+      type?: string;
+      // PlaylistVideo
+      id?: unknown;
+      title?: unknown;
+      author?: { name?: unknown };
+      is_playable?: boolean;
+      is_live?: boolean;
+      is_upcoming?: boolean;
+      // LockupView
+      content_id?: unknown;
+      content_type?: unknown;
+      metadata?: { title?: unknown; metadata?: { metadata_rows?: { metadata_parts?: { text?: unknown }[] }[] } };
+      // both
+      duration?: { seconds?: unknown };
+    };
+    let id = '';
+    let title = '';
+    let author = '';
+    if (v.type === 'PlaylistVideo') {
+      if (v.is_playable === false || v.is_live || v.is_upcoming) continue;
+      id = typeof v.id === 'string' ? v.id : '';
+      title = text(v.title);
+      author = text(v.author?.name);
+    } else if (v.type === 'LockupView') {
+      if (v.content_type !== 'VIDEO') continue;
+      id = typeof v.content_id === 'string' ? v.content_id : '';
+      title = text(v.metadata?.title);
+      author = text(v.metadata?.metadata?.metadata_rows?.[0]?.metadata_parts?.[0]?.text);
+    } else continue;
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) continue;
+    const duration = Number(v.duration?.seconds) || 0;
+    // 0 = unknown (deleted/private entries have no length): skip those, and anything too long.
+    if (duration <= 0 || duration > LIMITS.maxDurationSec) continue;
+    out.push({ mediaId: id, title: title.slice(0, 200) || 'Video YouTube', author: author.slice(0, 100) });
+  }
+  return out;
 }
 
 function text(v: unknown): string {

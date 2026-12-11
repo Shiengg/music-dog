@@ -22,6 +22,7 @@ export class QueuePanel {
     private readonly onRemove: (itemId: string) => void,
     private readonly onPromote: (itemId: string) => void = () => {},
     private readonly onSearch: (q: string) => Promise<SearchHit[] | null> = async () => null,
+    private readonly onRemoveBatch: (batchId: string) => void = () => {},
   ) {
     $<HTMLFormElement>('#add-form').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -137,8 +138,18 @@ export class QueuePanel {
     this.items = items;
     $('#queue-count').textContent = String(items.length);
     $('#queue-empty').hidden = items.length > 0;
+    // Tracks from one pasted playlist get a header (at their first one) to drop them all at once.
+    const batchSize = new Map<string, number>();
+    for (const q of items) if (q.batch) batchSize.set(q.batch.id, (batchSize.get(q.batch.id) ?? 0) + 1);
+    const headed = new Set<string>();
     this.list.replaceChildren(
-      ...items.map((item, index) => {
+      ...items.flatMap((item, index) => {
+        const rows: HTMLElement[] = [];
+        const b = item.batch;
+        if (b && !headed.has(b.id) && (batchSize.get(b.id) ?? 0) > 1) {
+          headed.add(b.id);
+          rows.push(this.batchHeader(b.id, b.title, batchSize.get(b.id)!, item));
+        }
         const li = el('li', 'queue-item');
         const img = el('img');
         img.alt = '';
@@ -170,8 +181,23 @@ export class QueuePanel {
           actions.appendChild(rm);
         }
         li.appendChild(actions);
-        return li;
+        rows.push(li);
+        return rows;
       }),
     );
+  }
+
+  private batchHeader(id: string, title: string, count: number, first: QueueItem): HTMLElement {
+    const li = el('li', 'queue-batch');
+    const text = el('div', 'qb-text');
+    text.appendChild(el('span', 'qb-title', `📃 ${title}`));
+    text.appendChild(el('span', 'qb-sub', `${count} bài · ${first.addedByName}`));
+    const rm = el('button', 'btn btn-small qb-remove', 'Bỏ cả playlist');
+    rm.type = 'button';
+    rm.title = first.addedBy === this.selfId ? 'Bỏ hết các bài còn lại của playlist này' : `Bỏ hết ${count} bài (${first.addedByName} chọn)`;
+    rm.setAttribute('aria-label', `Bỏ cả playlist ${title} khỏi hàng đợi`);
+    rm.addEventListener('click', () => this.onRemoveBatch(id));
+    li.append(text, rm);
+    return li;
   }
 }

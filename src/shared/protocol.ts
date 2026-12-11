@@ -111,7 +111,10 @@ export const LIMITS = {
   chatMax: 200,
   chatHistory: 50,
   queueMax: 100,
-  queuePerUser: 10,
+  /** Tracks one person may have waiting: one pasted playlist's worth. */
+  queuePerUser: 15,
+  /** Most tracks one pasted YouTube playlist adds. */
+  playlistMax: 15,
   maxDurationSec: 3 * 60 * 60,
   /** Longest search text, in characters. */
   searchMax: 100,
@@ -229,6 +232,8 @@ export type QueueItem = {
   thumbnail: string | null;
   addedBy: string; // member id
   addedByName: string;
+  /** Set on tracks that came in together from one pasted playlist, so they can be dropped together. */
+  batch?: { id: string; title: string };
 };
 
 export type Playback = {
@@ -302,6 +307,9 @@ export type Ack<T = undefined> = { ok: true; data?: T } | { ok: false; error: st
 /** One YouTube search result; the thumbnail is loaded straight from i.ytimg.com by the browser. */
 export type SearchHit = { mediaId: string; title: string; author: string; duration: number };
 
+/** What a pasted playlist added. `cut`: why fewer than the whole playlist went in. */
+export type PlaylistAdded = { added: number; title: string; cut: 'playlist' | 'yours' | 'full' | null };
+
 export interface ClientToServerEvents {
   'room:join': (req: JoinRequest, ack: (res: Ack<RoomSnapshot>) => void) => void;
   /** Is this room open right now? Lets an old link show "closed" before picking a character. */
@@ -310,10 +318,13 @@ export interface ClientToServerEvents {
   move: (pos: { x: number; z: number; t?: number }) => void;
   emote: (id: EmoteId | null) => void;
   'chat:send': (msg: { text: string }, ack: (res: Ack) => void) => void;
-  'queue:add': (req: { url: string }, ack: (res: Ack) => void) => void;
+  /** A track link, or a YouTube playlist link (adds up to LIMITS.playlistMax tracks; `data` says how many). */
+  'queue:add': (req: { url: string }, ack: (res: Ack<PlaylistAdded | undefined>) => void) => void;
   /** Search YouTube by name; add a hit with queue:add and its watch URL. */
   search: (req: { q: string }, ack: (res: Ack<SearchHit[]>) => void) => void;
   'queue:remove': (req: { itemId: string }) => void;
+  /** Drop every waiting track of one pasted playlist (and skip its current track if allowed to). */
+  'queue:removeBatch': (req: { batchId: string }) => void;
   'skip:vote': () => void;
   'host:skip': () => void;
   /** At the bar: order (or, anywhere, put down with null). */

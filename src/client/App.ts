@@ -13,6 +13,7 @@ import {
   type KickVote,
   type Member,
   type Playback,
+  type PlaylistAdded,
   type QueueItem,
   type RoomSnapshot,
   type SearchHit,
@@ -102,6 +103,7 @@ export class App {
       onDjLeave: () => this.socket.emit('dj:leave'),
       onBarMenu: () => this.openDrinkMenu(),
       onCheers: () => this.socket.emit('cheers'),
+      onCinema: (on) => this.setCinema(on),
     });
     $('#interact').addEventListener('click', () => this.game.interact());
     $('#punch-btn').addEventListener('click', () => this.game.punch());
@@ -133,6 +135,7 @@ export class App {
       (itemId) => this.socket.emit('queue:remove', { itemId }),
       (itemId) => this.socket.emit('queue:promote', { itemId }),
       (q) => this.searchTracks(q),
+      (batchId) => this.socket.emit('queue:removeBatch', { batchId }),
     );
     this.np = new NowPlaying({
       voteSkip: () => this.socket.emit('skip:vote'),
@@ -404,6 +407,8 @@ export class App {
     });
     s.on('chat:msg', (msg) => {
       this.chat.add(msg);
+      const body = document.body.classList;
+      if (body.contains('cinema') && !body.contains('cinema-ui')) $('#cinema-dot').hidden = false;
       if (this.isCollapsed('chat-panel')) {
         this.chatUnread++;
         const badge = $('#chat-unread');
@@ -793,6 +798,65 @@ export class App {
     });
   }
 
+  // ---------- cinema mode ----------
+
+  /** Sat down in (or got up from) the cinema row: fold the HUD into the floating button. */
+  private setCinema(on: boolean): void {
+    const body = document.body.classList;
+    body.toggle('cinema', on);
+    if (!on) {
+      this.setCinemaUi(false);
+      body.remove('cinema-idle');
+      $('#cinema-dot').hidden = true;
+      clearTimeout(this.cinemaIdleTimer);
+      return;
+    }
+    this.pokeCinema();
+    toast('🎬 Chế độ rạp phim · nút ☰ để mở hàng đợi, chat · E/Esc để đứng dậy', 'ok', 4000);
+  }
+
+  private setCinemaUi(open: boolean): void {
+    document.body.classList.toggle('cinema-ui', open);
+    $('#cinema-fab').setAttribute('aria-expanded', String(open));
+    if (open) $('#cinema-dot').hidden = true;
+  }
+
+  private cinemaIdleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Mouse moved: show the floating button again, and fade it after a quiet moment. */
+  private pokeCinema(): void {
+    if (!document.body.classList.contains('cinema')) return;
+    document.body.classList.remove('cinema-idle');
+    clearTimeout(this.cinemaIdleTimer);
+    this.cinemaIdleTimer = setTimeout(() => document.body.classList.add('cinema-idle'), 2500);
+  }
+
+  private wireCinema(): void {
+    const body = document.body.classList;
+    $('#cinema-fab').addEventListener('click', () => this.setCinemaUi(!body.contains('cinema-ui')));
+    // Clicking the picture hides the panels again.
+    $('#stage-host').addEventListener('pointerdown', () => {
+      if (body.contains('cinema-ui')) this.setCinemaUi(false);
+    });
+    // Typing (Enter to chat) or tabbing into the HUD brings the panels up.
+    $('#hud').addEventListener('focusin', (e) => {
+      if (body.contains('cinema') && (e.target as HTMLElement).id !== 'cinema-fab') this.setCinemaUi(true);
+    });
+    // Esc hides the panels first; only with them hidden does it stand up (LoungeGame).
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key !== 'Escape' || !body.contains('cinema-ui')) return;
+        const t = e.target as HTMLElement | null;
+        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return; // the input's own Esc
+        e.stopPropagation();
+        this.setCinemaUi(false);
+      },
+      true,
+    );
+    window.addEventListener('pointermove', () => this.pokeCinema(), { passive: true });
+  }
+
   private addTrack(url: string): Promise<boolean> {
     return new Promise((resolve) => {
       this.socket.timeout(15000).emit('queue:add', { url }, (err, res) => {
@@ -801,6 +865,7 @@ export class App {
           return resolve(false);
         }
         if (!res.ok) toast(res.error, 'error', 5000);
+        else if (res.data) toast(playlistToast(res.data), 'ok', res.data.cut ? 5000 : 2500);
         else toast('Đã thêm vào hàng đợi', 'ok', 1800);
         resolve(res.ok);
       });
@@ -850,6 +915,7 @@ export class App {
     $('#drink-drop').addEventListener('click', () => this.orderDrink(null));
     $('#drink-close').addEventListener('click', () => ($('#drink-menu').hidden = true));
     $('#cheers-btn').addEventListener('click', () => this.game.cheers());
+    this.wireCinema();
     window.addEventListener('keydown', (e) => {
       const menu = $('#drink-menu');
       if (menu.hidden) return;
@@ -1019,3 +1085,12 @@ export class App {
     return { state: this.state, sync: this.sync.status, render: this.game.diagnostics() };
   }
 }
+
+function playlistToast(r: PlaylistAdded): string {
+  const head = `Đã thêm ${r.added} bài từ playlist “${r.title}”`;
+  if (r.cut === 'playlist') return `${head} (tối đa ${LIMITS.playlistMax} bài mỗi playlist)`;
+  if (r.cut === 'yours') return `${head} (mỗi người tối đa ${LIMITS.queuePerUser} bài trong hàng đợi)`;
+  if (r.cut === 'full') return `${head} (hàng đợi đã đầy)`;
+  return head;
+}
+
