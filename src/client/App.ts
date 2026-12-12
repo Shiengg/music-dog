@@ -63,7 +63,11 @@ type RoomState = {
 
 const COLLAPSE_KEY = 'lounge.collapsed';
 const MINIMAL_KEY = 'lounge.minimal';
+/** Set only when the user picks a preset; the game never changes it. */
 const GRAPHICS_KEY = 'lounge.graphics';
+/** The preset the game stepped down to on its own on a slow device (used until the user picks one). */
+const AUTO_GRAPHICS_KEY = 'lounge.graphics.auto';
+const GRAPHICS_NAMES: Record<GraphicsQuality, string> = { low: 'Thấp', medium: 'Trung bình', high: 'Cao' };
 const FPS_KEY = 'lounge.fps';
 const FRAME_RATES = [30, 60, 90] as const satisfies readonly FrameRate[];
 /** sessionStorage: the room this tab created with "Tạo phòng mới" and may open. */
@@ -92,7 +96,9 @@ export class App {
   private loungeLoad: Promise<LoungeBuild> | null = null;
   private viewRequest = 0;
   private minimal = localStorage.getItem(MINIMAL_KEY) === 'true';
-  private graphics = savedGraphics(localStorage.getItem(GRAPHICS_KEY));
+  private graphics = savedGraphics(localStorage.getItem(GRAPHICS_KEY) ?? localStorage.getItem(AUTO_GRAPHICS_KEY));
+  /** A "this device is slow" tip was already shown this session. */
+  private slowTipShown = false;
   private frameRate = savedFrameRate(localStorage.getItem(FPS_KEY)) ?? (this.graphics === 'low' ? 30 : 60);
   private stageItem: QueueItem | null = null;
   private mainItem: QueueItem | null = null;
@@ -246,11 +252,33 @@ export class App {
       onPoolPoint: (x, z, action) => this.poolPanel.point(x, z, action),
       onCheers: () => this.socket.emit('cheers'),
       onCinema: (on) => this.setCinema(on),
+      onStruggling: () => this.lowerGraphics(),
     }, lounge, this.graphics, this.frameRate);
     game.pool.setState(this.poolState);
     game.avatars.setPoolGroups(this.poolState?.players ?? []);
     game.avatars.serverNow = () => this.clock.now();
     return game;
+  }
+
+  /**
+   * The room stays too slow at the current preset's lowest resolution. Step down to the next preset,
+   * unless the user picked this one: then only suggest it (once per session).
+   */
+  private lowerGraphics(): void {
+    const lower: GraphicsQuality | null = this.graphics === 'high' ? 'medium' : this.graphics === 'medium' ? 'low' : null;
+    if (lower && !localStorage.getItem(GRAPHICS_KEY)) {
+      this.graphics = lower;
+      localStorage.setItem(AUTO_GRAPHICS_KEY, lower);
+      this.lounge?.setQuality(lower);
+      this.syncGraphicsSettings();
+      toast(`Máy hơi chậm nên đồ họa đã tự giảm xuống mức ${GRAPHICS_NAMES[lower]} cho mượt. Đổi lại trong ⚙.`, 'info', 7000);
+      return;
+    }
+    if (this.slowTipShown) return;
+    this.slowTipShown = true;
+    toast(lower
+      ? `Phòng đang chạy hơi chậm. Chọn đồ họa ${GRAPHICS_NAMES[lower]} trong ⚙ để mượt hơn.`
+      : 'Phòng đang chạy hơi chậm. Bật Chế độ gọn nhẹ trong ⚙ để mượt hơn.', 'info', 7000);
   }
 
   private async setMinimal(minimal: boolean): Promise<void> {
@@ -1256,6 +1284,7 @@ export class App {
     $('#graphics-quality').addEventListener('change', (event) => {
       this.graphics = savedGraphics((event.target as HTMLInputElement).value);
       localStorage.setItem(GRAPHICS_KEY, this.graphics);
+      localStorage.removeItem(AUTO_GRAPHICS_KEY);
       this.lounge?.setQuality(this.graphics);
     });
     // collapsible panels, remembered across visits

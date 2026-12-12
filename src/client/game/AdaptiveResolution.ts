@@ -5,7 +5,14 @@
  * cost scales with drawn pixels. A DPR of 2 on a Retina laptop is ~6.8 M pixels per frame; 1.5 is
  * 44% fewer and hard to tell apart with MSAA on. Slower GPUs step further down, and step back up
  * once frames have been comfortably on time for a while.
+ *
+ * Below 1 the picture softens but keeps its lighting, shadows and effects, which looks better than a
+ * lower preset; `minRatio` says how far a preset may go. Once even that is too slow, `struggling`
+ * tells the game to offer (or pick) a lighter preset.
  */
+/** Consecutive slow windows at the lowest ratio before the device counts as struggling (~8 s). */
+const STRUGGLE_WINDOWS = 4;
+
 export class AdaptiveResolution {
   /** Allowed pixel ratios, best first. */
   readonly levels: number[];
@@ -18,17 +25,28 @@ export class AdaptiveResolution {
   private slowWindows = 0;
   private goodWindows = 0;
 
+  /**
+   * `minRatio`: the lowest ratio to fall back to. By default a sharp preset (max ratio 1 or more)
+   * stays at 1 or above, and a preset already below 1 may drop to 0.6.
+   */
   constructor(
     deviceRatio: number,
     maxRatio = 1.5,
     private readonly windowMs = 2000,
+    minRatio?: number,
   ) {
     const top = Math.min(Math.max(1, deviceRatio || 1), maxRatio);
-    this.levels = [...new Set([top, 1.25, 1, 0.6].filter((r) => r <= top && (top < 1 || r >= 1)))].sort((a, b) => b - a);
+    const floor = Math.min(top, minRatio ?? (top < 1 ? 0 : 1));
+    this.levels = [...new Set([top, 1.25, 1, 0.85, 0.75, 0.6].filter((r) => r <= top && r >= floor))].sort((a, b) => b - a);
   }
 
   get pixelRatio(): number {
     return this.levels[this.index];
+  }
+
+  /** At the lowest ratio and still missing the frame budget for a while: a lighter preset is needed. */
+  get struggling(): boolean {
+    return this.index === this.levels.length - 1 && this.slowWindows >= STRUGGLE_WINDOWS;
   }
 
   /** Drop the current measuring window, e.g. after the frame-rate cap changed mid-window. */
