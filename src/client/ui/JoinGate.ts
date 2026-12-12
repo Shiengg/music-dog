@@ -86,6 +86,9 @@ export function randomLook(): AvatarLook {
 }
 
 /** Name + avatar picker with a small rotating 3D preview; its submit click unlocks audio. */
+/** Frame interval of the avatar preview (30 fps). */
+const PREVIEW_FRAME_MS = 1000 / 30;
+
 export class JoinGate {
   private readonly root = $('#join');
   private readonly nameInput = $<HTMLInputElement>('#join-name');
@@ -226,12 +229,17 @@ export class JoinGate {
     this.avatar = avatar;
     this.renderer = renderer;
     const t0 = performance.now();
-    const loop = () => {
-      const t = (performance.now() - t0) / 1000;
-      avatar.animate(1 / 60, t, 0, 0);
+    let last = 0;
+    const loop = (now = performance.now()) => {
+      this.frame = requestAnimationFrame(loop);
+      // A small idle preview: 30 fps is plenty, and 120 Hz displays would otherwise draw it 120 times a second.
+      if (last && now - last < PREVIEW_FRAME_MS - 2) return;
+      const dt = last ? Math.min((now - last) / 1000, 0.1) : 1 / 30;
+      last = now;
+      const t = (now - t0) / 1000;
+      avatar.animate(dt, t, 0, 0);
       avatar.root.rotation.y = Math.PI + Math.sin(t * 0.8) * 0.6; // body faces −z by default
       renderer.render(scene, camera);
-      this.frame = requestAnimationFrame(loop);
     };
     loop();
   }

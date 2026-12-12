@@ -1240,8 +1240,12 @@ export class LoungeGame {
   private maxFps(): number {
     const base = this.baseFps();
     if (!document.hasFocus()) return Math.min(base, FPS_UNFOCUSED);
-    if (this.inputEnabled && performance.now() - this.lastActiveAt > IDLE_AFTER_MS) return Math.min(base, FPS_IDLE);
-    return base;
+    return this.idle ? Math.min(base, FPS_IDLE) : base;
+  }
+
+  /** Nothing has moved for IDLE_AFTER_MS (see trackActivity). */
+  private get idle(): boolean {
+    return this.inputEnabled && performance.now() - this.lastActiveAt > IDLE_AFTER_MS;
   }
 
   /** Mark the room active when anything visibly moves; maxFps drops to FPS_IDLE after a quiet spell. */
@@ -1309,8 +1313,10 @@ export class LoungeGame {
     }
     this.lastFrameAt = now;
     const shadows = this.renderer.shadowMap;
-    shadows.autoUpdate = !this.poolFocused && this.quality === 'high' && this.cine < 1;
-    if (!this.poolFocused && this.quality === 'medium' && this.cine < 1 && now >= this.nextShadowAt - 1) {
+    // While idle nothing that casts a shadow moves, so the last shadow map is still right: reuse it.
+    const redrawShadows = !this.poolFocused && this.cine < 1 && !this.idle;
+    shadows.autoUpdate = redrawShadows && this.quality === 'high';
+    if (redrawShadows && this.quality === 'medium' && now >= this.nextShadowAt - 1) {
       shadows.needsUpdate = true;
       this.nextShadowAt = Math.max(now, this.nextShadowAt + MEDIUM_SHADOW_INTERVAL_MS);
     }

@@ -1,0 +1,2 @@
+# Local code-index cache with a live socket; never part of a deploy.
+.codegraph/

@@ -809,11 +809,14 @@ function buildSofa(fabric: THREE.Material, legMat: THREE.Material, length: numbe
   return g;
 }
 
+/** Shared by every coffee table, so bakeStatic merges the tops into one draw call. */
+let coffeeTop: THREE.MeshStandardMaterial | undefined;
+
 function buildCoffeeTable(brass: THREE.Material, metal: THREE.Material): THREE.Group {
   const g = new THREE.Group();
   const top = new THREE.Mesh(
     new THREE.CylinderGeometry(0.75, 0.75, 0.06, 40),
-    new THREE.MeshPhysicalMaterial({ color: '#d9d4e8', roughness: 0.05, transmission: 0.0, metalness: 0, clearcoat: 1 }),
+    (coffeeTop ??= new THREE.MeshStandardMaterial({ color: '#d9d4e8', roughness: 0.05, metalness: 0 })),
   );
   top.position.y = 0.48;
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.025, 8, 48), brass);
