@@ -7,6 +7,14 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.9.4] - 2026-12-12
+
+### Changed
+
+- The room skips redrawing shadows while nothing moves, which saves about 9% more GPU per idle frame (`src/client/game/LoungeGame.ts`).
+- The avatar preview on the join screen draws at 30 FPS instead of the display's full refresh rate (`src/client/ui/JoinGate.ts`).
+- The coffee tables share one simpler material, so the room needs fewer draw calls (`src/client/world/Lounge.ts`).
+
 ## [1.9.3] - 2026-12-12
 
 ### Changed
