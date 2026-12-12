@@ -148,7 +148,12 @@ export class Avatar {
   private readonly base = neutral();
   private readonly emo = neutral();
 
-  constructor(name: string, look: AvatarLook, readonly isLocal = false) {
+  constructor(
+    name: string,
+    look: AvatarLook,
+    readonly isLocal = false,
+    outfit?: { head: THREE.Group; body: THREE.Group },
+  ) {
     this.root.name = 'avatar';
     this.bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.75 });
     this.darkMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
@@ -301,6 +306,11 @@ export class Avatar {
 
     this.setName(name);
     this.setLook(look);
+    if (outfit) {
+      this.labelObj.renderOrder = 1;
+      this.hatSlot.add(outfit.head);
+      this.bodySlot.add(outfit.body);
+    }
   }
 
   setName(name: string): void {

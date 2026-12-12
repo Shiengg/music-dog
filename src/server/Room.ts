@@ -11,6 +11,7 @@ import {
   KICK_VOTE_MS,
   ACCESS_MODES,
   atBar,
+  atBarStool,
   atWatchSofa,
   CHEERS,
   DRINKS,
@@ -779,9 +780,15 @@ export class Room {
       return !!m && !!m.drink && Math.hypot(m.x - c.x, m.z - c.z) <= CHEERS.radius + 1.5;
     });
     if (!c.members.length) return;
+    if (c.members.length === 1) {
+      const guest = this.members.get(c.members[0])!;
+      const seated = (m: Member) => m.emote?.id === 'sit' && atBarStool(m.x, m.z);
+      if (seated(guest) && ![...this.members.values()].some((m) => m !== guest && seated(m))) c.bartender = true;
+    }
     this.emit('cheers:go', c);
     const names = c.members.map((mid) => this.members.get(mid)!.name);
-    if (names.length === 1) this.system(`🍺 ${names[0]} cụng ly với không khí… uống một mình buồn ghê`);
+    if (c.bartender) this.system(`🍻 ${names[0]} cụng ly với Linh ở quầy bar! Dô!`);
+    else if (names.length === 1) this.system(`🍺 ${names[0]} cụng ly với không khí… uống một mình buồn ghê`);
     else {
       const list = names.length === 2 ? names.join(' và ') : `${names.slice(0, -1).join(', ')} và ${names.at(-1)}`;
       this.system(`🍻 ${list} cụng ly! Dô!`);

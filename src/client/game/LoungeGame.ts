@@ -3,6 +3,7 @@ import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   atBar,
+  atBarStool,
   atWatchSofa,
   BAR,
   type Cheers,
@@ -30,6 +31,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Loop } from '../../core/Loop';
 import { AdaptiveResolution } from './AdaptiveResolution';
 import { AvatarManager, type Seat } from '../entities/AvatarManager';
+import { Bartender } from '../entities/Bartender';
 import { nearPool, POOL } from '../../shared/pool';
 import type { PoolPointAction } from '../world/poolAim';
 import { POOL_COLLIDER, PoolTable } from '../world/PoolTable';
@@ -116,6 +118,7 @@ export class LoungeGame {
   readonly pool = new PoolTable();
   readonly camera: THREE.PerspectiveCamera;
   readonly avatars = new AvatarManager();
+  private readonly bartender = new Bartender();
   private readonly stageScreen: StageScreen;
   private readonly sofaScreen: StageScreen;
   private watchingSofa = false;
@@ -245,7 +248,7 @@ export class LoungeGame {
       minZ: WATCH_SCREEN.z - 0.6, maxZ: WATCH_SCREEN.z + 0.27 });
     this.setWatchScreens(false, null, { viewers: 0, item: null });
 
-    this.scene.add(this.avatars.group);
+    this.scene.add(this.avatars.group, this.bartender.root);
     this.avatars.seats = this.lounge.seats;
     this.scene.add(this.fx.group, this.strobe, this.bursts.mesh);
 
@@ -426,6 +429,7 @@ export class LoungeGame {
         this.flushPosition(); // the server cancels emotes on movement: send the move before the pose
         local.setEmote('sit');
         this.cb.onLocalEmote('sit');
+        if (atBarStool(p.x, p.z)) this.bartender.greet(local, this.camera);
         return;
       case 'stageUp': {
         const x = Math.min(STAGE.maxX - 1.2, Math.max(STAGE.minX + 1.2, p.x));
@@ -500,6 +504,12 @@ export class LoungeGame {
 
   // ---------- bar ----------
 
+  /** The server has confirmed a drink was poured for the local player. */
+  drinkServed(): void {
+    const guest = this.avatars.local;
+    if (guest) this.bartender.serve(guest, this.camera);
+  }
+
   /** C / 🍻 button: start or join a toast (needs a drink in hand). */
   cheers(): void {
     const local = this.avatars.local;
@@ -529,22 +539,30 @@ export class LoungeGame {
     this.cheersCountdown(c, 0);
     const t = this.toasts.get(c.id)!;
     t.goneAt = performance.now() + 1600;
-    t.el.textContent = c.members.length > 1 ? 'DÔ! 🍻' : '🍺…';
+    const participants = c.members.length + Number(!!c.bartender);
+    t.el.textContent = participants > 1 ? 'DÔ! 🍻' : '🍺…';
     t.el.classList.add('go');
     this.avatars.cheers(c);
+    if (c.bartender) {
+      const guest = this.avatars.byId(c.members[0]);
+      if (guest?.drink) {
+        this.bartender.cheers(guest, guest.drink, this.camera, c.members[0] === this.selfId);
+        guest.faceTowards(this.bartender.root.position.x, this.bartender.root.position.z, 1.6);
+      }
+    }
     const local = this.avatars.local;
     const d = local ? Math.hypot(local.position.x - c.x, local.position.z - c.z) : 0;
     const vol = Math.max(0, 1 - d / 26);
     // the glasses meet ~0.3 s into the raise
     setTimeout(() => {
-      sfx.clink(vol, c.members.length);
-      if (c.members.length < 2) return;
+      sfx.clink(vol, participants);
+      if (participants < 2) return;
       const colors = c.members
         .map((id) => this.avatars.byId(id)?.drink)
         .filter((x): x is DrinkId => !!x)
         .map((x) => DRINK_COLOR[x]);
       if (this.quality !== 'low') {
-        this.bursts.burst(new THREE.Vector3(c.x, 2.3, c.z), [...colors, '#fffaf0', '#fffaf0'], 26 + c.members.length * 8);
+        this.bursts.burst(new THREE.Vector3(c.x, 2.3, c.z), [...colors, '#fffaf0', '#fffaf0'], 26 + participants * 8);
       }
     }, 320);
   }
@@ -916,7 +934,11 @@ export class LoungeGame {
       this.updateCamera(dt);
       this.updateCinema(dt);
     }
-    if (!this.poolFocused) this.avatars.updateRemotes(dt, t, this.camera, QUALITY[this.quality].avatarDetailDistance);
+    if (!this.poolFocused) {
+      const detailDistance = QUALITY[this.quality].avatarDetailDistance;
+      this.avatars.updateRemotes(dt, t, this.camera, detailDistance);
+      this.bartender.update(dt, t, this.camera, detailDistance);
+    }
     this.lounge.update(t);
     if (this.quality !== 'low') {
       this.fx.update(dt, t);
@@ -1293,6 +1315,7 @@ export class LoungeGame {
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
     this.avatars.dispose();
+    this.bartender.dispose();
     this.environment?.dispose();
     this.renderer.dispose();
   }

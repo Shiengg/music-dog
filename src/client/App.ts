@@ -509,6 +509,10 @@ export class App {
       if (memberId === this.state?.selfId) {
         this.updateCheersButton();
         if (spilled) toast('Bị đấm rớt ly rồi 😭', 'info', 2500);
+        else if (drink) {
+          this.game?.drinkServed();
+          toast('Chọn Dô! để cụng ly cùng bạn bè hoặc với Linh khi ngồi một mình 🍻', 'ok', 3000);
+        }
       }
     });
     s.on('cheers:update', (c) => this.game?.cheersCountdown(c, c.at - this.clock.now()));
@@ -664,7 +668,6 @@ export class App {
     this.game?.flushPosition(); // the server only pours at the bar
     this.socket.emit('drink:set', drink);
     $('#drink-menu').hidden = true;
-    if (drink) toast('Có ngay! Đứng gần bạn bè rồi bấm C để cụng ly 🍻', 'ok', 3000);
   }
 
   private updateCheersButton(): void {

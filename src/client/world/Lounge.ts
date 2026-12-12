@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BAR, RING, ROOM, STAGE } from '../../shared/protocol';
+import { BAR, BAR_STOOLS, RING, ROOM, STAGE } from '../../shared/protocol';
 import type { Seat } from '../entities/AvatarManager';
 import type { Box } from './colliders';
 import { connectLounge, SCREEN, type LoungeBuild } from './LoungeScene';
@@ -443,14 +443,13 @@ export function buildLounge(): LoungeBuild {
   box(barX - 0.1, barZ, 1.9, 3.95);
   box(ROOM.maxX - 0.34, barZ, 0.34, 4.1);
   const stoolMat = velvet('#80304c');
-  for (let i = 0; i < 6; i++) {
-    const z = -7.4 + i * 1.3;
+  for (const z of BAR_STOOLS.z) {
     const stool = buildStool(brass, stoolMat);
-    stool.position.set(barX - 2.45, 0, z);
+    stool.position.set(BAR_STOOLS.x, 0, z);
     root.add(stool);
-    seats.push({ x: barX - 2.45, z, y: 0.89, facing: Math.PI / 2 });
+    seats.push({ x: BAR_STOOLS.x, z, y: 0.89, facing: Math.PI / 2 });
   }
-  box(barX - 2.45, -4.15, 0.3, 3.55);
+  box(BAR_STOOLS.x, -4.15, 0.3, 3.55);
 
   // armchairs by the right window
   for (const [z, rot] of [

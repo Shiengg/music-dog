@@ -149,6 +149,15 @@ export function atBar(x: number, z: number): boolean {
   return x > BAR.counterX - BAR.reach && z > BAR.minZ && z < BAR.maxZ;
 }
 
+export const BAR_STOOLS = {
+  x: BAR.counterX - 2.45,
+  z: Array.from({ length: 6 }, (_, i) => -7.4 + i * 1.3),
+} as const;
+
+export function atBarStool(x: number, z: number): boolean {
+  return Math.abs(x - BAR_STOOLS.x) <= 0.3 && BAR_STOOLS.z.some((seatZ) => Math.abs(z - seatZ) <= 0.3);
+}
+
 export const DRINKS = ['beer', 'milktea', 'coffee', 'soda'] as const;
 export type DrinkId = (typeof DRINKS)[number];
 export const DRINK_LABELS: Record<DrinkId, string> = {
@@ -160,7 +169,15 @@ export const DRINK_LABELS: Record<DrinkId, string> = {
 
 /** "1, 2, 3, dô!": everyone holding a drink near the caller who joins before the count ends. */
 export const CHEERS = { radius: 4.5, countdownMs: 3000 } as const;
-export type Cheers = { id: string; byName: string; x: number; z: number; at: number; members: string[] };
+export type Cheers = {
+  id: string;
+  byName: string;
+  x: number;
+  z: number;
+  at: number;
+  members: string[];
+  bartender?: true;
+};
 
 export const REACTIONS = ['🔥', '❤️', '😂', '👏', '😮', '🎉'] as const;
 export type Reaction = (typeof REACTIONS)[number];
