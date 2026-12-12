@@ -92,7 +92,7 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.getByLabel('Số ghế').selectOption('2');
     await panel.getByRole('button', { name: 'Đổi bàn' }).click();
     await panel.getByRole('button', { name: 'Ghế 1 · Ngồi' }).click();
-    await expect(panel).toContainText('Ghế 1 · Bạn');
+    await expect(panel.locator('.ct-seat-own')).toContainText('Bạn');
     guest.emit('move', { x: CARD_TABLE.x + 3, z: CARD_TABLE.z });
     expect((await guest.timeout(4000).emitWithAck('cards:act', { type: 'sit', seat: 1 })).ok).toBe(true);
     expect((await guest.timeout(4000).emitWithAck('cards:act', { type: 'ready' })).ok).toBe(true);
@@ -115,7 +115,8 @@ test('the west table can be approached, played and left through the room UI', as
     await expect(panel).toContainText('Kết quả');
     await panel.getByLabel('Trò chơi').selectOption('xiDach');
     await panel.getByRole('button', { name: 'Đổi bàn' }).click();
-    await expect(panel).toContainText('Xì Dách · 2/2 ghế');
+    await expect(panel.locator('.ct-title')).toHaveText('Xì Dách');
+    await expect(panel.locator('.ct-meta')).toHaveText('2/2 ghế');
     await expect(panel.locator('.table-cards')).toHaveCount(0);
     await panel.getByRole('button', { name: 'Rời ghế' }).click();
     await expect(panel).toContainText('Đang xem');
