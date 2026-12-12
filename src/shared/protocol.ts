@@ -130,9 +130,17 @@ export const LIMITS = {
 
 /** Interior of the lounge (inside faces of the walls). */
 export const ROOM = { minX: -32, maxX: 32, minZ: -24, maxZ: 26, height: 24 } as const;
-export const WATCH_SOFA = { x: 22, z: ROOM.maxZ - 1.1 } as const;
-export function atWatchSofa(x: number, z: number): boolean {
-  return Math.abs(x - WATCH_SOFA.x) <= 1.8 && Math.abs(z - WATCH_SOFA.z) <= 0.55;
+export const WATCH_SIDES = ['left', 'right'] as const;
+export type WatchSide = (typeof WATCH_SIDES)[number];
+export const WATCH_SOFAS = {
+  left: { x: -27, z: ROOM.minZ + 6.1, label: 'TV bên trái' },
+  right: { x: 27, z: ROOM.minZ + 6.1, label: 'TV bên phải' },
+} as const;
+export function watchSideAt(x: number, z: number): WatchSide | null {
+  return WATCH_SIDES.find((side) => {
+    const sofa = WATCH_SOFAS[side];
+    return Math.abs(x - sofa.x) <= 1.8 && Math.abs(z - sofa.z) <= 0.55;
+  }) ?? null;
 }
 /** Raised stage across the back wall. People get on it with E (see the client game). */
 export const STAGE = { minX: -22, maxX: 22, minZ: -24, maxZ: -15, height: 1.3 } as const;
@@ -296,9 +304,12 @@ export type ChatMessage = {
 };
 
 export type Votes = { count: number; needed: number; voters: string[] };
-export type WatchStatus = { viewers: number; item: QueueItem | null };
+export type WatchPreview = { viewers: number; item: QueueItem | null };
+export type WatchStatus = WatchPreview & { sides?: Record<WatchSide, WatchPreview> };
+export type WatchTarget = WatchSide | boolean;
 export type WatchMedia = {
   sofa: boolean;
+  side?: WatchSide;
   controllerId: string | null;
   queue: QueueItem[];
   playback: Playback;
@@ -362,15 +373,15 @@ export interface ClientToServerEvents {
   emote: (id: EmoteId | null) => void;
   'chat:send': (msg: { text: string }, ack: (res: Ack) => void) => void;
   /** A track link, or a YouTube playlist link (adds up to LIMITS.playlistMax tracks; `data` says how many). */
-  'queue:add': (req: { url: string; sofa?: boolean }, ack: (res: Ack<PlaylistAdded | undefined>) => void) => void;
+  'queue:add': (req: { url: string; sofa?: WatchTarget }, ack: (res: Ack<PlaylistAdded | undefined>) => void) => void;
   'watch:leave': () => void;
   /** Search YouTube by name; add a hit with queue:add and its watch URL. */
   search: (req: { q: string }, ack: (res: Ack<SearchHit[]>) => void) => void;
-  'queue:remove': (req: { itemId: string; sofa?: boolean }) => void;
+  'queue:remove': (req: { itemId: string; sofa?: WatchTarget }) => void;
   /** Drop every waiting track of one pasted playlist (and skip its current track if allowed to). */
-  'queue:removeBatch': (req: { batchId: string; sofa?: boolean }) => void;
-  'skip:vote': (sofa?: boolean) => void;
-  'host:skip': (sofa?: boolean) => void;
+  'queue:removeBatch': (req: { batchId: string; sofa?: WatchTarget }) => void;
+  'skip:vote': (sofa?: WatchTarget) => void;
+  'host:skip': (sofa?: WatchTarget) => void;
   /** At the bar: order (or, anywhere, put down with null). */
   'drink:set': (drink: DrinkId | null) => void;
   /** Start a toast, or join the one nearby. */
@@ -380,13 +391,13 @@ export interface ClientToServerEvents {
   'access:set': (req: { mode: AccessMode; password?: string }, ack: (res: Ack) => void) => void;
   'access:decide': (req: { id: string; allow: boolean }) => void;
   /** Host/DJ: crossfade into the next track now. */
-  'mix:now': (sofa?: boolean) => void;
+  'mix:now': (sofa?: WatchTarget) => void;
   /** Host/DJ: AutoMix length, one of MIX_OPTIONS. */
-  'mix:set': (sec: number, sofa?: boolean) => void;
-  'host:pause': (sofa?: boolean) => void;
-  'host:resume': (sofa?: boolean) => void;
-  'host:seek': (req: { sec: number; sofa?: boolean }) => void;
-  'player:report': (req: { itemId: string; duration?: number; error?: string; sofa?: boolean }) => void;
+  'mix:set': (sec: number, sofa?: WatchTarget) => void;
+  'host:pause': (sofa?: WatchTarget) => void;
+  'host:resume': (sofa?: WatchTarget) => void;
+  'host:seek': (req: { sec: number; sofa?: WatchTarget }) => void;
+  'player:report': (req: { itemId: string; duration?: number; error?: string; sofa?: WatchTarget }) => void;
   'time:ping': (t0: number, ack: (res: { t0: number; serverTime: number }) => void) => void;
   mic: (on: boolean) => void;
   'rtc:signal': (msg: { to: string; data: unknown }) => void;
@@ -396,7 +407,7 @@ export interface ClientToServerEvents {
   'dj:claim': () => void;
   'dj:leave': () => void;
   'dj:fx': (fx: DjFx) => void;
-  'queue:promote': (req: { itemId: string; sofa?: boolean }) => void;
+  'queue:promote': (req: { itemId: string; sofa?: WatchTarget }) => void;
   'kick:start': (req: { targetId: string }, ack: (res: Ack) => void) => void;
   'kick:vote': (yes: boolean) => void;
 }

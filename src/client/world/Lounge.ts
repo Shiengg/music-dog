@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BAR, BAR_STOOLS, RING, ROOM, STAGE } from '../../shared/protocol';
+import { BAR, BAR_STOOLS, RING, ROOM, STAGE, WATCH_SOFAS } from '../../shared/protocol';
 import type { Seat } from '../entities/AvatarManager';
 import type { Box } from './colliders';
 import { connectLounge, SCREEN, type LoungeBuild } from './LoungeScene';
@@ -388,18 +388,18 @@ export function buildLounge(): LoungeBuild {
   const colors = ['#6b2d5c', '#2d4a6b', '#5c2d6b', '#2d6b5a', '#7a3b2e', '#3b2d6b'];
   // left lounge: four sofas along the wall facing into the room
   [-9, 0, 18].forEach((z, i) => sofa(ROOM.minX + 1.1, z, Math.PI / 2, 4.2, colors[i % colors.length], [ROOM.minX + 3.7, z]));
-  // left + right nooks beside the stage, facing the crowd
-  sofa(-27, ROOM.minZ + 1.1, 0, 4.2, colors[3], [-27, ROOM.minZ + 3.6]);
-  sofa(27, ROOM.minZ + 1.1, 0, 4.2, colors[4], [27, ROOM.minZ + 3.6]);
+  // Each stage-side sofa faces its own TV, with a clear aisle between them.
+  sofa(WATCH_SOFAS.left.x, WATCH_SOFAS.left.z, Math.PI, 4.2, colors[3]);
+  sofa(WATCH_SOFAS.right.x, WATCH_SOFAS.right.z, Math.PI, 4.2, colors[4]);
   // back of the room: sofas facing the stage
   for (const [x, i] of [
     [-22, 0],
     [-12, 1],
     [12, 2],
-    [22, 5],
   ] as const) {
     sofa(x, ROOM.maxZ - 1.1, Math.PI, 4.2, colors[i], [x, ROOM.maxZ - 3.6]);
   }
+  sofa(22, ROOM.maxZ - 1.1, Math.PI, 4.2, colors[5]);
   // conversation pits in the middle back: two sofas facing each other over a table
   for (const x of [-15, 15]) {
     sofa(x, 9.6, 0, 3.6, colors[x < 0 ? 5 : 1]);

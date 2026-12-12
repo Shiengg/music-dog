@@ -7,6 +7,18 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.8.0] - 2026-12-12
+
+### Added
+
+- Two private TVs beside the stage, each with its own queue, playback controls, and cinema view.
+- Linh greets seated bar guests, reacts to drink orders, and joins a toast when a player is seated alone at the bar.
+
+### Changed
+
+- The lower-right corner keeps its sofa as regular seating. The test TV and coffee table were removed.
+- The bar now has a continuous counter, illuminated shelves, and a sign above the backbar.
+
 ## [1.7.2] - 2026-12-11
 
 ### Changed

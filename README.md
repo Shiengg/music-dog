@@ -63,7 +63,7 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
 - **Kéo chuột** (hoặc vuốt một ngón) để xoay camera, **← / →** để xoay nhanh, **cuộn chuột** (hoặc chụm hai ngón) để zoom.
 - **Click hoặc chạm** (không kéo) lên sàn để đi tới đó, hoặc dùng **WASD** / phím mũi tên. W luôn đi theo hướng camera đang nhìn.
 - **Space** để nhảy trong phòng 3D, kể cả khi đang di chuyển (gõ chat thì Space vẫn là dấu cách). Trên điện thoại bấm nút **Nhảy lên ⤒**.
-- Ngồi ở sofa trước **TV góc sofa** để xem cùng nhóm ở chế độ rạp phim. Bấm **☰** để mở hàng đợi riêng và điều khiển. Đứng dậy hoặc bấm **Về sân khấu** để quay lại nhạc chính.
+- Ngồi ở một trong hai sofa hai bên sân khấu để xem TV cùng nhóm ở chế độ rạp phim. Mỗi TV có hàng đợi riêng. Bấm **☰** để mở hàng đợi và điều khiển TV đang xem. Đứng dậy hoặc bấm **Về sân khấu** để quay lại nhạc chính.
 - **Enter** để chat, **Esc** để thoát ô chat.
 - **F7** mở vòng động tác (kiểu GTA), chọn bằng phím **1–8** hoặc click, **0** để dừng. Trên điện thoại bấm nút **💃 Nhảy**.
   - Lặp đến khi bạn di chuyển: Nhảy lắc lư, Xoay hip-hop, Breakdance, Robot, Quẩy.

@@ -1,6 +1,7 @@
 import { PerspectiveCamera, Scene } from 'three';
 import { CSS3DObject, CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
-import { SCREEN, WATCH_SCREEN } from './LoungeScene';
+import type { WatchSide } from '../../shared/protocol';
+import { SCREEN, WATCH_SCREENS } from './LoungeScene';
 
 const VIDEO_WIDTH = 1280;
 const VIDEO_HEIGHT = 720;
@@ -16,15 +17,15 @@ export class StageVideo {
     element.style.width = `${VIDEO_WIDTH}px`;
     element.style.height = `${VIDEO_HEIGHT}px`;
     this.screen = new CSS3DObject(element);
-    this.setWatchScreen(false);
+    this.setWatchScreen(null);
     this.scene.add(this.screen);
     // Mount the DOM once, including on a Minimal Mode startup without a WebGL camera.
     this.resize(window.innerWidth, window.innerHeight);
     this.render(new PerspectiveCamera());
   }
 
-  setWatchScreen(sofa: boolean): void {
-    const screen = sofa ? WATCH_SCREEN : SCREEN;
+  setWatchScreen(sofa: WatchSide | null): void {
+    const screen = sofa ? WATCH_SCREENS[sofa] : SCREEN;
     this.screen.position.set(screen.x, screen.y, screen.z);
     this.screen.scale.setScalar(screen.width / VIDEO_WIDTH);
   }

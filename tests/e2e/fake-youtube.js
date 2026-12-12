@@ -59,7 +59,7 @@
       return this._now();
     }
     getDuration() {
-      return this.state === 1 || this.state === 2 ? DURATION[this.videoId] || 60 : 0;
+      return this.state === 1 || this.state === 2 ? (window.__fakeYtDuration ?? DURATION[this.videoId] ?? 60) : 0;
     }
     getPlayerState() {
       return this.state;

@@ -12,7 +12,7 @@ import {
   ACCESS_MODES,
   atBar,
   atBarStool,
-  atWatchSofa,
+  watchSideAt,
   CHEERS,
   DRINKS,
   REACTIONS,
@@ -44,6 +44,7 @@ import {
   type ServerToClientEvents,
   type Votes,
   type WatchMedia,
+  type WatchSide,
   type WatchStatus,
 } from '../shared/protocol';
 
@@ -110,9 +111,9 @@ export class Room {
   private readonly lastPunch = new Map<string, number>();
   private readonly lastJump = new Map<string, number>();
   private liveTimer: ReturnType<typeof setInterval> | null = null;
-  private sofa: Room | null = null;
+  private readonly sofas = new Map<WatchSide, Room>();
   private readonly watchClients = new Set<string>();
-  private sofaUpdateQueued = false;
+  private readonly pendingSofaUpdates = new Set<WatchSide>();
   private readonly koUntil = new Map<string, number>();
   private readonly koTimers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -450,69 +451,93 @@ export class Room {
   private setEmote(member: Member, emote: Member['emote']): void {
     member.emote = emote;
     this.emit('emote', { memberId: member.id, emote });
-    if (emote?.id === 'sit' && this.watchClients.has(member.id) && atWatchSofa(member.x, member.z)) this.joinSofa(member);
+    const side = emote?.id === 'sit' && this.watchClients.has(member.id) ? watchSideAt(member.x, member.z) : null;
+    if (side) this.joinSofa(member, side);
     else this.leaveSofa(member.id);
   }
 
+  private sofaFor(memberId: string): [WatchSide, Room] | undefined {
+    for (const entry of this.sofas) {
+      if (entry[1].members.has(memberId)) return entry;
+    }
+  }
+
   /** Resolve a media action against the session the client's controls were showing. */
-  mediaRoom(memberId: string, sofa: unknown): Room | undefined {
+  mediaRoom(memberId: string, target: unknown): Room | undefined {
     if (!this.members.has(memberId)) return;
-    const watching = this.sofa?.members.has(memberId) === true;
-    if ((sofa === true) !== watching) return;
-    return watching ? this.sofa ?? undefined : this;
+    const sofa = this.sofaFor(memberId);
+    if (target === true || target === 'left' || target === 'right') {
+      if (sofa && (target === true || sofa[0] === target)) return sofa[1];
+    } else if (!sofa && (target === false || target === undefined)) return this;
   }
 
   leaveWatch(memberId: string): void {
     const member = this.members.get(memberId);
-    if (member && this.sofa?.members.has(memberId)) this.setEmote(member, null);
+    if (member && this.sofaFor(memberId)) this.setEmote(member, null);
   }
 
   private watchStatus(): WatchStatus {
-    return { viewers: this.sofa?.members.size ?? 0, item: this.sofa?.playback.item ?? null };
+    const preview = (side: WatchSide) => {
+      const sofa = this.sofas.get(side);
+      return { viewers: sofa?.members.size ?? 0, item: sofa?.playback.item ?? null };
+    };
+    const sides = { left: preview('left'), right: preview('right') };
+    return {
+      viewers: sides.left.viewers + sides.right.viewers,
+      item: sides.right.item ?? sides.left.item,
+      sides,
+    };
   }
 
-  private watchMedia(sofa: boolean): WatchMedia {
-    return { sofa, controllerId: this.hostId, queue: this.queue, playback: this.playback, votes: this.votes(), mixSec: this.mixSec };
+  private watchMedia(side?: WatchSide): WatchMedia {
+    return { sofa: side !== undefined, side, controllerId: this.hostId, queue: this.queue,
+      playback: this.playback, votes: this.votes(), mixSec: this.mixSec };
   }
 
-  private joinSofa(member: Member): void {
-    if (!this.sofa) {
-      this.sofa = new Room(`${this.id}:sofa`, (event: keyof ServerToClientEvents, ..._args: unknown[]) => {
+  private joinSofa(member: Member, side: WatchSide): void {
+    const previous = this.sofaFor(member.id);
+    if (previous?.[0] === side) return;
+    if (previous) this.leaveSofa(member.id, false);
+
+    let sofa = this.sofas.get(side);
+    if (!sofa) {
+      sofa = new Room(`${this.id}:sofa:${side}`, (event: keyof ServerToClientEvents, ..._args: unknown[]) => {
         if (event === 'queue:update' || event === 'playback:update' || event === 'votes:update' ||
-            event === 'members:update' || event === 'mix:update') this.queueSofaUpdate();
+            event === 'members:update' || event === 'mix:update') this.queueSofaUpdate(side);
       }, this.now, { isLive: this.hooks.isLive });
+      this.sofas.set(side, sofa);
     }
-    if (!this.sofa.members.has(member.id)) {
-      this.sofa.join(member.id, member.name, member.look);
-      this.voters.delete(member.id);
-      this.failed.delete(member.id);
-      this.checkVotes();
-      this.checkFailures();
-      this.emitVotes();
-    }
+    sofa.join(member.id, member.name, member.look);
+    this.voters.delete(member.id);
+    this.failed.delete(member.id);
+    this.checkVotes();
+    this.checkFailures();
+    this.emitVotes();
   }
 
   private leaveSofa(id: string, notify = true): void {
-    if (!this.sofa?.members.has(id)) return;
-    this.sofa.leave(id);
-    if (!this.sofa.members.size) {
-      this.sofa.dispose();
-      this.sofa = null;
+    const entry = this.sofaFor(id);
+    if (!entry) return;
+    const [side, sofa] = entry;
+    sofa.leave(id);
+    if (!sofa.members.size) {
+      sofa.dispose();
+      this.sofas.delete(side);
     }
     if (notify) {
-      this.hooks.watchMedia?.(id, this.watchMedia(false));
+      this.hooks.watchMedia?.(id, this.watchMedia());
       this.emitVotes();
     }
   }
 
-  private queueSofaUpdate(): void {
-    if (this.sofaUpdateQueued) return;
-    this.sofaUpdateQueued = true;
+  private queueSofaUpdate(side: WatchSide): void {
+    if (this.pendingSofaUpdates.has(side)) return;
+    this.pendingSofaUpdates.add(side);
     queueMicrotask(() => {
-      this.sofaUpdateQueued = false;
-      const sofa = this.sofa;
+      if (!this.pendingSofaUpdates.delete(side)) return;
+      const sofa = this.sofas.get(side);
       if (sofa) {
-        const media = sofa.watchMedia(true);
+        const media = sofa.watchMedia(side);
         for (const id of sofa.members.keys()) this.hooks.watchMedia?.(id, media);
       }
       this.emit('watch:status', this.watchStatus());
@@ -979,13 +1004,16 @@ export class Room {
   }
 
   private viewerCount(): number {
-    return this.members.size - (this.sofa?.members.size ?? 0);
+    let viewers = this.members.size;
+    for (const sofa of this.sofas.values()) viewers -= sofa.members.size;
+    return viewers;
   }
 
   dispose(): void {
     this.pool.dispose();
-    this.sofa?.dispose();
-    this.sofa = null;
+    for (const sofa of this.sofas.values()) sofa.dispose();
+    this.sofas.clear();
+    this.pendingSofaUpdates.clear();
     for (const { timer } of this.cheers.values()) clearTimeout(timer);
     this.cheers.clear();
     this.clearEndTimer();

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Room, votesNeeded, type NewItem } from '../../src/server/Room';
-import { WATCH_SOFA, type WatchMedia } from '../../src/shared/protocol';
+import { WATCH_SOFAS, type WatchMedia } from '../../src/shared/protocol';
 import { AVATAR_COLORS, BAR, CHEERS, DJ_SPOT, FIGHT, LIMITS, MIX_LEAD_MS, RING, ROOM_BOUNDS, readableColor } from '../../src/shared/protocol';
 
 const look = { color: 0, hat: 'none' as const };
@@ -69,13 +69,13 @@ describe('Room', () => {
     room.join('b', 'Bình', look, true);
     room.join('c', 'Chi', look, true);
     room.add('a', item(1));
-    room.move('a', WATCH_SOFA.x, WATCH_SOFA.z);
+    room.move('a', WATCH_SOFAS.right.x, WATCH_SOFAS.right.z);
     room.emote('a', 'sit');
     expect(room.mediaRoom('a', false)).toBe(room);
     room.move('c', 0, 0);
     room.emote('c', 'sit');
     expect(room.mediaRoom('c', true)).toBeUndefined();
-    room.move('b', WATCH_SOFA.x, WATCH_SOFA.z);
+    room.move('b', WATCH_SOFAS.right.x, WATCH_SOFAS.right.z);
     room.emote('b', 'sit');
     const sofa = room.mediaRoom('b', true)!;
     expect(room.mediaRoom('b', false)).toBeUndefined();
@@ -87,14 +87,55 @@ describe('Room', () => {
     expect(room.snapshot('a').watch?.item?.title).toBe('Song 2');
     expect(room.playback.item?.title).toBe('Song 1');
     expect(room.queue).toHaveLength(0);
-    room.move('c', WATCH_SOFA.x + 1.2, WATCH_SOFA.z);
+    room.move('c', WATCH_SOFAS.right.x + 1.2, WATCH_SOFAS.right.z);
     room.emote('c', 'sit');
-    room.move('b', WATCH_SOFA.x, WATCH_SOFA.z - 2);
+    room.move('b', WATCH_SOFAS.right.x, WATCH_SOFAS.right.z - 2);
     expect(room.mediaRoom('b', false)).toBe(room);
     expect(media.at(-1)?.state).toMatchObject({ sofa: false, playback: { item: { title: 'Song 1' } } });
     expect(sofa.hostId).toBe('c');
     room.leave('c');
-    expect(room.snapshot('a').watch).toEqual({ viewers: 0, item: null });
+    expect(room.snapshot('a').watch?.sides?.right).toEqual({ viewers: 0, item: null });
+    room.dispose();
+  });
+
+  it('gives stage-side TVs independent controllers, queues and media actions', async () => {
+    const media = new Map<string, WatchMedia>();
+    const room = new Room('test-room', () => {}, Date.now, {
+      watchMedia: (id, state) => media.set(id, state),
+    });
+    room.join('stage', 'An', look, true);
+    room.add('stage', item(1));
+    for (const side of ['left', 'right'] as const) {
+      const { x, z } = WATCH_SOFAS[side];
+      room.join(side, side, look, true);
+      room.move(side, x, z);
+      room.emote(side, 'sit');
+    }
+    const left = room.mediaRoom('left', 'left')!;
+    const right = room.mediaRoom('right', 'right')!;
+    expect(left).not.toBe(right);
+    expect(room.mediaRoom('left', 'right')).toBeUndefined();
+    expect(room.mediaRoom('right', 'left')).toBeUndefined();
+    expect(room.mediaRoom('stage', false)).toBe(room);
+    left.add('left', item(2));
+    left.add('left', item(3));
+    right.add('right', item(4));
+    await Promise.resolve();
+    expect(left.queue.map((entry) => entry.title)).toEqual(['Song 3']);
+    expect(right.queue).toHaveLength(0);
+    expect(media.get('left')).toMatchObject({ side: 'left', playback: { item: { title: 'Song 2' } } });
+    expect(media.get('right')).toMatchObject({ side: 'right', playback: { item: { title: 'Song 4' } } });
+    expect(room.snapshot('stage').watch).toMatchObject({
+      viewers: 2,
+      sides: {
+        left: { viewers: 1, item: { title: 'Song 2' } },
+        right: { viewers: 1, item: { title: 'Song 4' } },
+      },
+    });
+    room.leaveWatch('left');
+    expect(media.get('left')).toMatchObject({ sofa: false, playback: { item: { title: 'Song 1' } } });
+    expect(room.mediaRoom('right', 'right')).toBe(right);
+    expect(right.playback.item?.title).toBe('Song 4');
     room.dispose();
   });
 

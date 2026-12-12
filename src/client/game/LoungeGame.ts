@@ -4,7 +4,10 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   atBar,
   atBarStool,
-  atWatchSofa,
+  watchSideAt,
+  WATCH_SIDES,
+  WATCH_SOFAS,
+  type WatchSide,
   BAR,
   type Cheers,
   type DrinkId,
@@ -36,7 +39,7 @@ import { nearPool, POOL } from '../../shared/pool';
 import type { PoolPointAction } from '../world/poolAim';
 import { POOL_COLLIDER, PoolTable } from '../world/PoolTable';
 import { AVATAR_RADIUS, hit, nearestFree, resolveMove, type Box } from '../world/colliders';
-import { SCREEN, WATCH_SCREEN, type LoungeBuild } from '../world/LoungeScene';
+import { SCREEN, WATCH_SCREENS, type LoungeBuild } from '../world/LoungeScene';
 import { StageScreen } from '../world/StageScreen';
 import type { StageVideo } from '../world/StageVideo';
 
@@ -120,8 +123,8 @@ export class LoungeGame {
   readonly avatars = new AvatarManager();
   private readonly bartender = new Bartender();
   private readonly stageScreen: StageScreen;
-  private readonly sofaScreen: StageScreen;
-  private watchingSofa = false;
+  private readonly sofaScreens: Record<WatchSide, StageScreen>;
+  private watchingSofa: WatchSide | null = null;
   private cinemaSurface = SCREEN;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly poolScene = new THREE.Scene();
@@ -232,24 +235,25 @@ export class LoungeGame {
     this.addLights();
 
     this.stageScreen = new StageScreen();
-    this.sofaScreen = new StageScreen(WATCH_SCREEN);
-    this.scene.add(this.stageScreen.group, this.sofaScreen.group);
-    const bezel = new THREE.Mesh(
-      new THREE.BoxGeometry(WATCH_SCREEN.width + 0.24, WATCH_SCREEN.height + 0.24, 0.18),
-      new THREE.MeshStandardMaterial({ color: '#191522', roughness: 0.65 }),
-    );
-    bezel.position.set(WATCH_SCREEN.x, WATCH_SCREEN.y, WATCH_SCREEN.z - 0.13);
-    const stand = new THREE.Mesh(
-      new THREE.BoxGeometry(2.8, 0.48, 0.8),
-      new THREE.MeshStandardMaterial({ color: '#36283c', roughness: 0.8 }),
-    );
-    stand.position.set(WATCH_SCREEN.x, 0.24, WATCH_SCREEN.z - 0.14);
-    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.2, 0.24), bezel.material);
-    pole.position.set(WATCH_SCREEN.x, 0.94, WATCH_SCREEN.z - 0.24);
-    this.scene.add(bezel, stand, pole);
-    this.lounge.colliders.push({ minX: WATCH_SCREEN.x - 1.4, maxX: WATCH_SCREEN.x + 1.4,
-      minZ: WATCH_SCREEN.z - 0.6, maxZ: WATCH_SCREEN.z + 0.27 });
-    this.setWatchScreens(false, null, { viewers: 0, item: null });
+    this.sofaScreens = {
+      left: new StageScreen(WATCH_SCREENS.left),
+      right: new StageScreen(WATCH_SCREENS.right),
+    };
+    this.scene.add(this.stageScreen.group);
+    const frame = new THREE.MeshStandardMaterial({ color: '#191522', roughness: 0.65 });
+    const cabinet = new THREE.MeshStandardMaterial({ color: '#36283c', roughness: 0.8 });
+    for (const side of WATCH_SIDES) {
+      const { x, y, z, width, height } = WATCH_SCREENS[side];
+      const bezel = new THREE.Mesh(new THREE.BoxGeometry(width + 0.24, height + 0.24, 0.18), frame);
+      bezel.position.set(x, y, z - 0.13);
+      const stand = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.48, 0.8), cabinet);
+      stand.position.set(x, 0.24, z - 0.14);
+      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.2, 0.24), frame);
+      pole.position.set(x, 0.94, z - 0.24);
+      this.scene.add(this.sofaScreens[side].group, bezel, stand, pole);
+      this.lounge.colliders.push({ minX: x - 1.4, maxX: x + 1.4, minZ: z - 0.6, maxZ: z + 0.27 });
+    }
+    this.setWatchScreens(null, null, { viewers: 0, item: null });
 
     this.scene.add(this.avatars.group, this.bartender.root);
     this.avatars.seats = this.lounge.seats;
@@ -388,18 +392,23 @@ export class LoungeGame {
   }
 
   get screen(): StageScreen {
-    return this.watchingSofa ? this.sofaScreen : this.stageScreen;
+    return this.watchingSofa ? this.sofaScreens[this.watchingSofa] : this.stageScreen;
   }
 
-  setWatchScreens(watching: boolean, stageItem: QueueItem | null, sofa: WatchStatus, stageViewers = 0): void {
+  setWatchScreens(watching: WatchSide | null, stageItem: QueueItem | null, status: WatchStatus, stageViewers = 0): void {
     this.watchingSofa = watching;
     if (watching) this.stageScreen.setPreview(stageItem, 'Sân khấu chính', `${stageViewers} đang xem`);
-    else this.sofaScreen.setPreview(sofa.item, 'TV góc sofa', `${sofa.viewers} đang xem · E để ngồi xem`);
+    for (const side of WATCH_SIDES) {
+      if (side === watching) continue;
+      const preview = status.sides?.[side] ?? (side === 'right' ? status : undefined);
+      this.sofaScreens[side].setPreview(preview?.item ?? null, WATCH_SOFAS[side].label,
+        `${preview?.viewers ?? 0} đang xem · E để ngồi xem`);
+    }
   }
 
   leaveWatchSeat(): boolean {
     const local = this.avatars.local;
-    if (!local || local.emote !== 'sit' || !atWatchSofa(local.position.x, local.position.z)) return false;
+    if (!local || local.emote !== 'sit' || !watchSideAt(local.position.x, local.position.z)) return false;
     this.getUp();
     return true;
   }
@@ -744,7 +753,7 @@ export class LoungeGame {
     if (nearPool(p.x, p.z)) return { kind: 'pool', label: 'Bi-a 8 bóng' };
     const seat = this.avatars.nearestSeat(p.x, p.z, 4, true); // coffee tables sit in front of most sofas
     if (seat) {
-      const label = seat.cinema ? 'Xem phim' : atWatchSofa(seat.x, seat.z) ? 'Xem TV cùng nhóm' : 'Ngồi';
+      const label = seat.cinema ? 'Xem phim' : watchSideAt(seat.x, seat.z) ? 'Xem TV cùng nhóm' : 'Ngồi';
       return { kind: 'sit', label, seat };
     }
     return null;
@@ -874,7 +883,7 @@ export class LoungeGame {
     const seat = this.sitSeat;
     if (!local || local.emote !== 'sit' || this.hop) return null;
     const { x, z } = local.position;
-    if (this.watchingSofa && atWatchSofa(x, z)) return WATCH_SCREEN;
+    if (this.watchingSofa && watchSideAt(x, z) === this.watchingSofa) return WATCH_SCREENS[this.watchingSofa];
     if (seat?.cinema && Math.hypot(x - seat.x, z - seat.z) < 0.5) return SCREEN;
     return null;
   }

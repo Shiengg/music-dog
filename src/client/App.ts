@@ -18,7 +18,9 @@ import {
   type RoomSnapshot,
   type SearchHit,
   type Votes,
+  WATCH_SOFAS,
   type WatchMedia,
+  type WatchSide,
   type WatchStatus,
 } from '../shared/protocol';
 import { LoungeGame, type FrameRate, type GraphicsQuality } from './game/LoungeGame';
@@ -85,7 +87,7 @@ export class App {
     (this.graphics === 'low' ? 30 : 60);
   private stageItem: QueueItem | null = null;
   private mainItem: QueueItem | null = null;
-  private watchingSofa = false;
+  private watchingSofa: WatchSide | null = null;
   private sofaController: string | null = null;
   private watchStatus: WatchStatus = { viewers: 0, item: null };
   private readonly landing: Landing;
@@ -134,9 +136,9 @@ export class App {
     });
     this.voice = new VoiceChat((to, data) => this.socket.emit('rtc:signal', { to, data }));
     this.mini = new MiniPlayer({
-      voteSkip: () => this.socket.emit('skip:vote', this.watchingSofa),
-      togglePause: () => this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause', this.watchingSofa),
-      skip: () => this.socket.emit('host:skip', this.watchingSofa),
+      voteSkip: () => this.socket.emit('skip:vote', this.watchTarget),
+      togglePause: () => this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause', this.watchTarget),
+      skip: () => this.socket.emit('host:skip', this.watchTarget),
       mixNow: () => this.mixNow(),
       volume: (v) => this.np.setVolume(v),
       now: () => this.clock.now(),
@@ -154,15 +156,15 @@ export class App {
     this.chat = new ChatPanel((text) => this.sendChat(text));
     this.queue = new QueuePanel(
       (url) => this.addTrack(url),
-      (itemId) => this.socket.emit('queue:remove', { itemId, sofa: this.watchingSofa }),
-      (itemId) => this.socket.emit('queue:promote', { itemId, sofa: this.watchingSofa }),
+      (itemId) => this.socket.emit('queue:remove', { itemId, sofa: this.watchTarget }),
+      (itemId) => this.socket.emit('queue:promote', { itemId, sofa: this.watchTarget }),
       (q) => this.searchTracks(q),
-      (batchId) => this.socket.emit('queue:removeBatch', { batchId, sofa: this.watchingSofa }),
+      (batchId) => this.socket.emit('queue:removeBatch', { batchId, sofa: this.watchTarget }),
     );
     this.np = new NowPlaying({
-      voteSkip: () => this.socket.emit('skip:vote', this.watchingSofa),
-      togglePause: () => this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause', this.watchingSofa),
-      seek: (sec) => this.socket.emit('host:seek', { sec, sofa: this.watchingSofa }),
+      voteSkip: () => this.socket.emit('skip:vote', this.watchTarget),
+      togglePause: () => this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause', this.watchTarget),
+      seek: (sec) => this.socket.emit('host:seek', { sec, sofa: this.watchTarget }),
       volume: (v) => {
         this.sync.setVolume(v);
         setSfxVolume(v);
@@ -186,6 +188,10 @@ export class App {
     this.route();
 
     if (this.debug) (window as unknown as { __lounge: unknown }).__lounge = this;
+  }
+
+  private get watchTarget(): WatchSide | false {
+    return this.watchingSofa ?? false;
   }
 
   private get game(): LoungeGame | null {
@@ -331,7 +337,7 @@ export class App {
     this.state = null;
     this.poolPanel.close();
     this.updatePool(null);
-    this.watchingSofa = false;
+    this.watchingSofa = null;
     this.sofaController = null;
     this.refreshWatchScreens();
     if (this.mini.isOpen) void this.mini.toggle();
@@ -407,7 +413,7 @@ export class App {
 
   private enterRoom(snap: RoomSnapshot): void {
     this.poolPanel.close();
-    this.watchingSofa = false;
+    this.watchingSofa = null;
     this.sofaController = null;
     this.mainItem = snap.playback.item;
     this.watchStatus = snap.watch ?? { viewers: 0, item: null };
@@ -605,8 +611,9 @@ export class App {
   private onWatchMedia(media: WatchMedia): void {
     const state = this.state;
     if (!state) return;
-    const switched = this.watchingSofa !== media.sofa;
-    this.watchingSofa = media.sofa;
+    const side = media.sofa ? media.side ?? 'right' : null;
+    const switched = this.watchingSofa !== side;
+    this.watchingSofa = side;
     this.sofaController = media.controllerId;
     if (!media.sofa) this.mainItem = media.playback.item;
     this.refreshWatchScreens();
@@ -619,8 +626,10 @@ export class App {
   }
 
   private refreshWatchScreens(): void {
-    $('#watch-session').hidden = !this.watchingSofa;
-    $('#dj-panel').hidden = this.watchingSofa || !this.state || this.state.djId !== this.state.selfId;
+    const side = this.watchingSofa;
+    $('#watch-session').hidden = !side;
+    if (side) $('#watch-session strong').textContent = WATCH_SOFAS[side].label;
+    $('#dj-panel').hidden = !!this.watchingSofa || !this.state || this.state.djId !== this.state.selfId;
     this.video.setWatchScreen(this.watchingSofa);
     const stageViewers = Math.max(0, (this.state?.members.length ?? 0) - this.watchStatus.viewers);
     this.game?.setWatchScreens(this.watchingSofa, this.mainItem, this.watchStatus, stageViewers);
@@ -820,7 +829,7 @@ export class App {
   }
 
   private mixNow(): void {
-    this.socket.emit('mix:now', this.watchingSofa);
+    this.socket.emit('mix:now', this.watchTarget);
   }
 
   private onDj(djId: string | null): void {
@@ -828,7 +837,7 @@ export class App {
     this.state.djId = djId;
     this.game?.setDj(djId);
     const me = djId === this.state.selfId;
-    $('#dj-panel').hidden = this.watchingSofa || !me;
+    $('#dj-panel').hidden = !!this.watchingSofa || !me;
     this.applyControl();
     this.renderPeople();
   }
@@ -1111,7 +1120,7 @@ export class App {
 
   private addTrack(url: string): Promise<boolean> {
     return new Promise((resolve) => {
-      this.socket.timeout(15000).emit('queue:add', { url, sofa: this.watchingSofa }, (err, res) => {
+      this.socket.timeout(15000).emit('queue:add', { url, sofa: this.watchTarget }, (err, res) => {
         if (err) {
           toast('Máy chủ phản hồi chậm, thử lại nhé', 'error');
           return resolve(false);
@@ -1127,9 +1136,9 @@ export class App {
   // ---------- sync / HUD ----------
 
   private wireSync(): void {
-    this.sync.onReportDuration = (itemId, duration) => this.socket.emit('player:report', { itemId, duration, sofa: this.watchingSofa });
+    this.sync.onReportDuration = (itemId, duration) => this.socket.emit('player:report', { itemId, duration, sofa: this.watchTarget });
     this.sync.onReportError = (itemId, error) => {
-      this.socket.emit('player:report', { itemId, error, sofa: this.watchingSofa });
+      this.socket.emit('player:report', { itemId, error, sofa: this.watchTarget });
       toast(`Bài này không phát được trên trình duyệt của bạn (${error}). Nếu đa số cũng lỗi, phòng sẽ tự bỏ qua.`, 'error', 6000);
     };
     this.sync.onStatus = (s) => {
@@ -1261,7 +1270,7 @@ export class App {
     };
     $('#mix-btn').addEventListener('click', () => this.mixNow());
     document.querySelectorAll<HTMLButtonElement>('#mix-options [data-mix]').forEach((b) =>
-      b.addEventListener('click', () => this.socket.emit('mix:set', Number(b.dataset.mix), this.watchingSofa)),
+      b.addEventListener('click', () => this.socket.emit('mix:set', Number(b.dataset.mix), this.watchTarget)),
     );
     $('#mic-btn').addEventListener('click', () => void this.toggleMic());
     window.addEventListener('keydown', (e) => {
@@ -1291,8 +1300,8 @@ export class App {
     document.querySelectorAll<HTMLButtonElement>('#dj-panel [data-dj]').forEach((b) =>
       b.addEventListener('click', () => {
         const action = b.dataset.dj;
-        if (action === 'skip') this.socket.emit('host:skip', this.watchingSofa);
-        else if (action === 'pause') this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause', this.watchingSofa);
+        if (action === 'skip') this.socket.emit('host:skip', this.watchTarget);
+        else if (action === 'pause') this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause', this.watchTarget);
         else if (action === 'mix') this.mixNow();
       }),
     );

@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { io } from 'socket.io-client';
+import { WATCH_SOFAS, type WatchSide } from '../../src/shared/protocol';
 import { fileURLToPath } from 'node:url';
 
 const fakeYouTube = readFileSync(fileURLToPath(new URL('./fake-youtube.js', import.meta.url)), 'utf8');
@@ -18,9 +19,23 @@ type Snap = {
 };
 
 /** `create`: this person opens the room, as if they had pressed "Tạo phòng mới". */
-async function person(browser: Browser, room: string, name: string, create = false): Promise<Page> {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+async function person(
+  browser: Browser,
+  room: string,
+  name: string,
+  create = false,
+  options: { graphics?: 'low'; videoDuration?: number; viewport?: { width: number; height: number } } = {},
+): Promise<Page> {
+  const ctx = await browser.newContext({ viewport: options.viewport ?? { width: 1440, height: 900 } });
   if (create) await ctx.addInitScript((id) => sessionStorage.setItem('lounge.created', id), room);
+  if (options.graphics) {
+    await ctx.addInitScript((quality) => localStorage.setItem('lounge.graphics', quality), options.graphics);
+  }
+  if (options.videoDuration) {
+    await ctx.addInitScript((duration) => {
+      (window as Window & { __fakeYtDuration?: number }).__fakeYtDuration = duration;
+    }, options.videoDuration);
+  }
   await ctx.route('https://www.youtube.com/iframe_api', (route) =>
     route.fulfill({ contentType: 'text/javascript', body: fakeYouTube }),
   );
@@ -262,14 +277,24 @@ test('two people share a room: presence, chat bubbles, synced YouTube playback, 
   await expect.poll(() => remotePos(b)).toEqual({ x: 23, z: 22, visible: true });
 });
 
-test('sofa viewers share a separate TV queue and return to the stage on standing', async ({ browser }) => {
-  test.setTimeout(90_000);
+test('each stage-side TV shares its own queue and returns viewers to the stage on standing', async ({ browser }) => {
+  test.setTimeout(150_000);
   const room = `sofa${Date.now().toString(36)}`;
-  const a = await person(browser, room, 'An', true);
-  const b = await person(browser, room, 'Bình');
-  const add = async (page: Page, id: string) => {
-    await page.fill('#add-url', `https://www.youtube.com/watch?v=${id}`);
-    await page.click('#add-btn');
+  const options = { graphics: 'low', videoDuration: 240, viewport: { width: 960, height: 640 } } as const;
+  const a = await person(browser, room, 'An', true, options);
+  const b = await person(browser, room, 'Bình', false, options);
+  const add = async (page: Page, id: string, sofa: WatchSide | false) => {
+    const response = await page.evaluate(({ id, sofa }) => {
+      const { socket } = (window as unknown as { __lounge: {
+        socket: {
+          timeout(ms: number): {
+            emitWithAck(event: 'queue:add', request: { url: string; sofa: WatchSide | false }): Promise<{ ok: boolean }>;
+          };
+        };
+      } }).__lounge;
+      return socket.timeout(10000).emitWithAck('queue:add', { url: `https://www.youtube.com/watch?v=${id}`, sofa });
+    }, { id, sofa });
+    expect(response).toMatchObject({ ok: true });
   };
   type TheaterWindow = { __lounge: { game: {
     avatars: { local: { position: { x: number; z: number } } };
@@ -277,29 +302,31 @@ test('sofa viewers share a separate TV queue and return to the stage on standing
   } } };
   const cameraX = (page: Page) => page.evaluate(() =>
     (window as unknown as TheaterWindow).__lounge.game.camera.position.x);
-  const sit = async (page: Page, x: number) => {
-    await page.evaluate((seatX) => {
-      Object.assign((window as unknown as TheaterWindow).__lounge.game.avatars.local.position, { x: seatX, z: 21.5 });
-    }, x);
+  const sit = async (page: Page, side: WatchSide, offset = 0) => {
+    const { x, z, label } = WATCH_SOFAS[side];
+    await page.evaluate((position) => {
+      Object.assign((window as unknown as TheaterWindow).__lounge.game.avatars.local.position, position);
+    }, { x: x + offset, z: z + 2 });
     await expect(page.locator('#interact-label')).toHaveText('Xem TV cùng nhóm');
     await page.click('#interact', { timeout: 5000 });
     await expect(page.locator('body')).toHaveClass(/\bcinema\b/);
     await expect(page.locator('#watch-session')).toBeHidden();
     await expect.poll(async () => (await snap(page)).render.fpsCap).toBe(15);
     await expect.poll(() => page.locator('.cine-mask').evaluate((mask) => Number((mask as HTMLElement).style.opacity))).toBe(1);
-    expect(await cameraX(page)).toBeCloseTo(22);
+    expect(await cameraX(page)).toBeCloseTo(x);
     await page.click('#cinema-fab');
     await expect(page.locator('#watch-session')).toBeVisible();
+    await expect(page.locator('#watch-session strong')).toHaveText(label);
   };
-  await add(a, 'dQw4w9WgXcQ');
+  await add(a, 'dQw4w9WgXcQ', false);
   await expect(b.locator('#np-title')).toContainText('Never Gonna Give You Up');
   const mainTrack = (await snap(a)).state?.playback.item?.title;
-  await sit(b, 22);
+  await sit(b, 'right');
   await expect(b.locator('#np-title')).toHaveText('Chưa phát bài nào');
-  await add(b, '9bZkp7q19f0');
+  await add(b, '9bZkp7q19f0', 'right');
   await expect(b.locator('#np-title')).toContainText('GANGNAM', { ignoreCase: true });
   await expect(a.locator('#np-title')).toHaveText(mainTrack!);
-  await sit(a, 20.8);
+  await sit(a, 'right', -1.2);
   await expect(a.locator('#np-title')).toContainText('GANGNAM', { ignoreCase: true });
   await expect.poll(async () => (await snap(a)).sync.state).toBe('playing');
   await expect.poll(async () => (await snap(b)).sync.state).toBe('playing');
@@ -311,6 +338,11 @@ test('sofa viewers share a separate TV queue and return to the stage on standing
   await expect(b.locator('#np-title')).toHaveText(mainTrack!);
   await expect(a.locator('#watch-session')).toBeVisible();
   await expect(a.locator('#host-toggle')).toBeVisible();
+  await sit(b, 'left');
+  await expect(b.locator('#np-title')).toHaveText('Chưa phát bài nào');
+  await add(b, 'dQw4w9WgXcQ', 'left');
+  await expect(b.locator('#np-title')).toHaveText(mainTrack!);
+  await expect(a.locator('#np-title')).toContainText('GANGNAM', { ignoreCase: true });
   await a.keyboard.press('Escape');
   await expect(a.locator('#watch-session')).toBeHidden();
   await expect(a.locator('body')).toHaveClass(/\bcinema\b/);
