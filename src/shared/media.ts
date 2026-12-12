@@ -82,6 +82,7 @@ function youtube(id: string | null | undefined): ParsedMedia | null {
 }
 
 export function sourceLabel(source: MediaSource): string {
+  if (source === 'upload') return 'Tệp nhạc';
   return source === 'youtube' ? 'YouTube' : 'SoundCloud';
 }
 

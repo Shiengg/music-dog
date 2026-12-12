@@ -20,6 +20,10 @@
       "destination": "https://hpe-ubuntu.tail4ed3a9.ts.net:10000/api/img"
     },
     {
+      "source": "/api/audio/link/:token",
+      "destination": "https://hpe-ubuntu.tail4ed3a9.ts.net:10000/api/audio/link/:token"
+    },
+    {
       "source": "/r/:roomId",
       "destination": "/index.html"
     }

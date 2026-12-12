@@ -108,7 +108,7 @@ export class YouTubeAdapter implements PlayerAdapter {
   private lastTime = 0;
   private lastTimeAt = 0;
   private rates: number[] = [1];
-  private readonly muted: boolean;
+  private muted: boolean;
 
   constructor(opts: YouTubeAdapterOptions = {}) {
     const win = opts.win ?? window;
@@ -249,6 +249,17 @@ export class YouTubeAdapter implements PlayerAdapter {
         return this.wantPlay ? 'loading' : 'paused';
       default:
         return 'loading';
+    }
+  }
+
+  /** Video only (AutoMix plays the sound from the server stream). Unlike volume, works on iOS. */
+  setMuted(on: boolean): void {
+    if (this.muted === on) return;
+    this.muted = on;
+    if (on) this.player?.mute();
+    else {
+      this.player?.setVolume(this.volume);
+      this.player?.unMute();
     }
   }
 

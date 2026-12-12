@@ -1,7 +1,7 @@
 import express from 'express';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
 import type { ClientToServerEvents, IceServer, ServerToClientEvents } from '../shared/protocol';
@@ -10,6 +10,8 @@ import { createLimits } from './rateLimit';
 import { fetchPlaylist, searchYouTube } from './search';
 import { parsePlaylistUrl } from '../shared/media';
 import { ROOM_ID, RoomManager } from './RoomManager';
+import { AudioUploads } from './AudioUploads';
+import { LinkAudio } from './LinkAudio';
 
 type SocketData = { roomId?: string };
 
@@ -31,7 +33,9 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents, Record<string,
     callback(hasCapacity ? null : 'Server at capacity', hasCapacity);
   },
 });
-const rooms = new RoomManager(io);
+const linkAudio = LinkAudio.setup(app, process.env.DATA_DIR || join(root, 'data'));
+const rooms = new RoomManager(io, 64, linkAudio);
+const uploads = AudioUploads.setup(app, root);
 
 // Voice chat: public STUN always; add a TURN relay for people behind strict NATs with
 // TURN_URLS (comma separated), TURN_USERNAME and TURN_CREDENTIAL.
@@ -173,6 +177,21 @@ io.on('connection', (socket) => {
   });
 
   socket.on('watch:leave', () => room()?.leaveWatch(socket.id));
+
+  socket.on('upload:available', (ack) => {
+    if (typeof ack === 'function') ack(!!uploads);
+  });
+
+  socket.on('upload:prepare', (req, ack) => {
+    if (typeof ack !== 'function') return;
+    const sofa = req?.sofa;
+    const r = mediaRoom(sofa);
+    if (!r || !uploads) return ack({ ok: false, error: 'Phòng chưa hỗ trợ tải nhạc' });
+    if (!limits.add.take()) return ack({ ok: false, error: 'Thêm bài chậm lại chút nhé' });
+    const error = r.canAdd(socket.id);
+    if (error) return ack({ ok: false, error });
+    ack(uploads.prepare(r, () => mediaRoom(sofa), socket.id, req?.name));
+  });
 
   socket.on('queue:add', async (req, ack) => {
     if (typeof ack !== 'function') return;

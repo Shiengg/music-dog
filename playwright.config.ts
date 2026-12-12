@@ -18,7 +18,8 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: 'npm run dev',
+    // Tests drive a fake YouTube player: keep link AutoMix from swapping in the server stream.
+    command: 'LINK_AUDIO=off npm run dev',
     url: 'http://127.0.0.1:5188/health',
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,

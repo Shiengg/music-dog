@@ -3,11 +3,13 @@ import { CardTablePanel } from './ui/CardTablePanel';
 import {
   ACCESS_MODES,
   LIMITS,
+  MAX_AUDIO_UPLOAD_BYTES,
   atBar,
   DRINKS,
   REACTIONS,
   type AccessMode,
   type AccessRequest,
+  type Ack,
   type DrinkId,
   AVATAR_COLORS,
   DJ_FX,
@@ -168,6 +170,7 @@ export class App {
       (q) => this.searchTracks(q),
       (batchId) => this.socket.emit('queue:removeBatch', { batchId, sofa: this.watchTarget }),
     );
+    this.wireAudioUpload();
     this.np = new NowPlaying({
       voteSkip: () => this.socket.emit('skip:vote', this.watchTarget),
       togglePause: () => this.socket.emit(this.state?.playback.pausedAt !== null ? 'host:resume' : 'host:pause', this.watchTarget),
@@ -1155,6 +1158,50 @@ export class App {
         else toast('Đã thêm vào hàng đợi', 'ok', 1800);
         resolve(res.ok);
       });
+    });
+  }
+
+  private wireAudioUpload(): void {
+    const row = $('#audio-upload');
+    const button = $<HTMLButtonElement>('#audio-upload-btn');
+    const input = $<HTMLInputElement>('#audio-upload-file');
+    this.socket.on('connect', () => {
+      this.socket.timeout(5000).emit('upload:available', (error, enabled) => {
+        row.hidden = !!error || !enabled;
+      });
+    });
+    button.addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      input.value = '';
+      if (!file) return;
+      if (file.size > MAX_AUDIO_UPLOAD_BYTES) {
+        toast('Tệp nhạc vượt quá 20 MB', 'error');
+        return;
+      }
+      button.disabled = true;
+      button.textContent = 'Đang xử lý nhạc…';
+      try {
+        const ticket = await this.socket.timeout(5000).emitWithAck('upload:prepare', { name: file.name, sofa: this.watchTarget });
+        if (!ticket.ok || !ticket.data) {
+          toast(ticket.ok ? 'Không mở được phiên tải nhạc' : ticket.error, 'error');
+          return;
+        }
+        const response = await fetch(`/api/audio/upload/${ticket.data}`, {
+          method: 'POST',
+          body: file,
+          headers: { 'Content-Type': 'application/octet-stream' },
+          signal: AbortSignal.timeout(150_000),
+        });
+        const result = await response.json() as Ack;
+        if (result.ok) toast('Đã thêm vào hàng đợi', 'ok');
+        else toast(result.error, 'error');
+      } catch {
+        toast('Không tải được nhạc, thử lại nhé', 'error');
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Tải tệp âm thanh';
+      }
     });
   }
 

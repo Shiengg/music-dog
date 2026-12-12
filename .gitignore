@@ -10,3 +10,7 @@ artifacts/
 .vercel
 .codegraph/
 .ua/
+.venv-beat/
+
+# AutoMix analysis cache (per link)
+/data/

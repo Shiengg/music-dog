@@ -161,6 +161,11 @@ export class QueuePanel {
         const sub = el('span', 'qi-sub');
         sub.append(el('span', `src ${item.source}`, sourceLabel(item.source)));
         if (item.live) sub.append(el('span', 'src live', 'TRỰC TIẾP'));
+        if (item.audio) {
+          const chip = el('span', 'src mix-ready', 'AutoMix');
+          chip.title = 'Đã phân tích nhịp, sẵn sàng phối chuyển bài';
+          sub.append(chip);
+        }
         sub.append(document.createTextNode(` · ${item.addedByName}`));
         text.appendChild(sub);
         li.append(img, text);

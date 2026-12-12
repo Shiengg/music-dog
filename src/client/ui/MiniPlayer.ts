@@ -1,5 +1,6 @@
 import type { Playback, QueueItem, Votes } from '../../shared/protocol';
 import { sourceLabel } from '../../shared/media';
+import { playbackPosition } from '../../shared/playbackTime';
 import { YouTubeAdapter } from '../media/YouTubeAdapter';
 import { fmt, proxied } from '../world/StageScreen';
 
@@ -81,7 +82,7 @@ export class MiniPlayer {
   private els: Record<string, HTMLElement> = {};
   private view: MiniPlayerView | null = null;
   /** What the window shows: during an AutoMix lead-in, still the outgoing track. */
-  private shown: { item: QueueItem; startedAt: number; pausedAt: number | null } | null = null;
+  private shown: (Pick<Playback, 'startedAt' | 'pausedAt' | 'beatMix'> & { item: QueueItem }) | null = null;
   private startTimer: ReturnType<typeof setTimeout> | null = null;
   private lastSeekAt = 0;
 
@@ -120,7 +121,7 @@ export class MiniPlayer {
       pb.mix && pb.pausedAt === null && now < pb.startedAt
         ? { item: pb.mix.item, startedAt: pb.mix.startedAt, pausedAt: null }
         : pb.item
-          ? { item: pb.item, startedAt: pb.startedAt, pausedAt: pb.pausedAt }
+          ? { item: pb.item, startedAt: pb.startedAt, pausedAt: pb.pausedAt, beatMix: pb.beatMix }
           : null;
     if (target?.item.id !== this.shown?.item.id) this.show(target);
     else if (target && this.shown && (target.startedAt !== this.shown.startedAt || target.pausedAt !== this.shown.pausedAt)) {
@@ -165,11 +166,11 @@ export class MiniPlayer {
 
   // ---------- internals ----------
 
-  private position(s: { startedAt: number; pausedAt: number | null }): number {
-    return s.pausedAt !== null ? s.pausedAt : (this.actions.now() - s.startedAt) / 1000;
+  private position(s: NonNullable<MiniPlayer['shown']>): number {
+    return playbackPosition(s, this.actions.now());
   }
 
-  private show(target: { item: QueueItem; startedAt: number; pausedAt: number | null } | null): void {
+  private show(target: MiniPlayer['shown']): void {
     this.shown = target;
     const e = this.els;
     if (this.startTimer) clearTimeout(this.startTimer);

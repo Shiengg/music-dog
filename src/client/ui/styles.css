@@ -602,6 +602,13 @@ h2 {
 .add-form .btn {
   flex: none;
 }
+#audio-upload {
+  padding: 0 10px 8px;
+}
+#audio-upload-help {
+  margin: 4px 0 0;
+  padding: 0;
+}
 .queue-list {
   margin: 0;
   padding: 0 6px 8px;
@@ -693,6 +700,15 @@ h2 {
   border-radius: 4px;
   background: #e5243b;
   color: #fff;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+.qi-sub .src.mix-ready {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  color: var(--accent, #7cf);
   font-size: 10px;
   letter-spacing: 0.03em;
 }

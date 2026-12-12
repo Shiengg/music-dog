@@ -4,6 +4,9 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { nanoid } from 'nanoid';
 import { PoolMatch } from './PoolMatch';
 import { nearPool } from '../shared/pool';
+import { playbackPosition, playbackTimeAt } from '../shared/playbackTime';
+import { planTransition, type AudioAnalysis, type Transition } from './beatMix';
+import { linkSource, type LinkAudioProvider } from './LinkAudio';
 import {
   DJ_FX,
   DJ_SPOT,
@@ -66,7 +69,12 @@ export type RoomHooks = {
   isLive?(videoId: string): Promise<boolean | null>;
   cardState?(memberId: string, view: CardTableView): void;
   watchMedia?(memberId: string, media: WatchMedia): void;
+  /** AutoMix for pasted links: analysis and a direct audio stream for queued tracks. */
+  linkAudio?: LinkAudioProvider;
 };
+
+/** How many tracks ahead (plus the one playing) get their audio prepared for AutoMix. */
+export const LINK_AUDIO_LOOKAHEAD = 2;
 
 /** How often a playing livestream is checked for having ended. */
 export const LIVE_CHECK_MS = 60_000;
@@ -80,7 +88,7 @@ function hashPassword(p: string): Buffer {
 }
 
 /** Errors from these codes belong to the video itself, not the reporting client. */
-export const FATAL_MEDIA_ERRORS = new Set(['yt:2', 'yt:100', 'yt:101', 'yt:150', 'sc:load']);
+export const FATAL_MEDIA_ERRORS = new Set(['yt:2', 'yt:100', 'yt:101', 'yt:150', 'sc:load', 'upload:load']);
 
 export class Room {
   readonly members = new Map<string, Member>();
@@ -93,6 +101,9 @@ export class Room {
   private readonly voters = new Set<string>();
   /** Members whose player failed on the current item. One broken browser must not skip for everyone. */
   private readonly failed = new Set<string>();
+  private readonly audioAnalyses = new WeakMap<QueueItem, AudioAnalysis>();
+  private readonly audioRequested = new WeakSet<QueueItem>();
+  private disposed = false;
   /** Members whose position changed since the last broadcast → when they were there (server clock). */
   private readonly dirtyPositions = new Map<string, number>();
   private endTimer: ReturnType<typeof setTimeout> | null = null;
@@ -536,7 +547,7 @@ export class Room {
       sofa = new Room(`${this.id}:sofa:${side}`, (event: keyof ServerToClientEvents, ..._args: unknown[]) => {
         if (event === 'queue:update' || event === 'playback:update' || event === 'votes:update' ||
             event === 'members:update' || event === 'mix:update') this.queueSofaUpdate(side);
-      }, this.now, { isLive: this.hooks.isLive });
+      }, this.now, { isLive: this.hooks.isLive, linkAudio: this.hooks.linkAudio });
       this.sofas.set(side, sofa);
     }
     sofa.join(member.id, member.name, member.look);
@@ -618,13 +629,19 @@ export class Room {
     return null;
   }
 
-  add(memberId: string, item: NewItem): Ack {
+  hasAudioUpload(id: string): boolean {
+    return !this.disposed && [this.playback.item, this.playback.mix?.item, ...this.queue]
+      .some((item) => item?.source === 'upload' && item.mediaId === id);
+  }
+
+  add(memberId: string, item: NewItem, analysis?: AudioAnalysis): Ack {
     const err = this.canAdd(memberId);
     if (err) return { ok: false, error: err };
     const member = this.members.get(memberId)!;
     const full: QueueItem = { ...item, id: nanoid(10), addedBy: memberId, addedByName: member.name };
+    if (analysis) this.audioAnalyses.set(full, analysis);
     this.queue.push(full);
-    this.emit('queue:update', this.queue);
+    this.queueChanged();
     if (!this.playback.item) this.advance();
     else {
       this.system(`${member.name} đã thêm “${full.title}”`);
@@ -652,7 +669,7 @@ export class Room {
     for (const item of items.slice(0, n)) {
       this.queue.push({ ...item, id: nanoid(10), addedBy: memberId, addedByName: member.name, batch });
     }
-    this.emit('queue:update', this.queue);
+    this.queueChanged();
     this.system(`${member.name} đã thêm ${n} bài từ playlist “${title}”`);
     if (!this.playback.item) this.advance();
     else if (wasEmpty) this.scheduleEnd(); // there is now something to mix into
@@ -668,6 +685,7 @@ export class Room {
     const member = this.members.get(memberId);
     if (!member || !batchId) return;
     const dropped = this.queue.filter((q) => q.batch?.id === batchId);
+    const removedHead = this.queue[0]?.batch?.id === batchId;
     const cur = this.playback.item;
     const skipCurrent =
       cur?.batch?.id === batchId && (cur.addedBy === memberId || this.canControl(memberId));
@@ -676,12 +694,12 @@ export class Room {
     const { title } = sample.batch!;
     if (dropped.length) {
       this.queue = this.queue.filter((q) => q.batch?.id !== batchId);
-      this.emit('queue:update', this.queue);
+      this.queueChanged();
       const whose = sample.addedBy === memberId ? '' : `, ${sample.addedByName} chọn`;
       this.system(`${member.name} đã bỏ playlist “${title}” (${dropped.length} bài${whose})`);
     }
     if (skipCurrent) this.advance(`${member.name} đã bỏ qua playlist “${title}”`);
-    else if (this.queue.length === 0) this.scheduleEnd(); // nothing left to mix into
+    else if (removedHead) this.scheduleEnd();
   }
 
   remove(memberId: string, itemId: string): void {
@@ -692,9 +710,9 @@ export class Room {
     // Anyone can drop a track that hasn't played yet; say who did, so it stays friendly.
     const item = this.queue[idx];
     this.queue.splice(idx, 1);
-    this.emit('queue:update', this.queue);
+    this.queueChanged();
     if (item.addedBy !== memberId) this.system(`${member.name} đã bỏ “${item.title}” (${item.addedByName} chọn) khỏi hàng đợi`);
-    if (this.queue.length === 0) this.scheduleEnd(); // nothing left to mix into: play to the end
+    if (idx === 0) this.scheduleEnd();
   }
 
   // ---------- playback ----------
@@ -702,15 +720,14 @@ export class Room {
   /** Seconds into the current track according to the server clock. */
   position(): number {
     if (!this.playback.item) return 0;
-    if (this.playback.pausedAt !== null) return this.playback.pausedAt;
-    return Math.max(0, (this.now() - this.playback.startedAt) / 1000);
+    return Math.max(0, playbackPosition(this.playback, this.now()));
   }
 
   /**
    * Move to the next queued track. With `mix`, the current track keeps playing and fades out
    * under the new one (AutoMix); otherwise it is a hard cut.
    */
-  advance(reason?: string, mix = false): void {
+  advance(reason?: string, mix = false, beat?: Transition): void {
     this.clearEndTimer();
     this.clearMixTimer();
     this.voters.clear();
@@ -721,10 +738,10 @@ export class Room {
     let startedAt = this.now() + LIMITS.trackLeadInMs;
     // No crossfade into or out of a livestream: it has no clock to line the fade up with.
     if (mix && next && cur.item && cur.pausedAt === null && !cur.item.live && !next.live) {
-      startedAt = this.now() + MIX_LEAD_MS;
+      startedAt = beat ? playbackTimeAt(cur, beat.exit) : this.now() + MIX_LEAD_MS;
       // Fade over the chosen length, but never past the end of the outgoing track.
-      let fadeMs = (this.mixSec || MIX_DEFAULT) * 1000;
-      if (cur.duration !== null) fadeMs = Math.min(fadeMs, cur.startedAt + cur.duration * 1000 - startedAt);
+      let fadeMs = (beat?.seconds ?? (this.mixSec || MIX_DEFAULT)) * 1000;
+      if (cur.duration !== null) fadeMs = Math.min(fadeMs, playbackTimeAt(cur, cur.duration) - startedAt);
       if (fadeMs >= 1000) {
         fade = { item: cur.item, startedAt: cur.startedAt, fadeMs };
         this.mixClearTimer = setTimeout(() => {
@@ -738,15 +755,22 @@ export class Room {
       item: next,
       startedAt,
       pausedAt: null,
-      duration: null,
+      duration: next ? this.audioAnalyses.get(next)?.duration ?? null : null,
       mix: fade,
+      ...(beat && fade && { beatMix: { cue: beat.cue, rate: beat.rate, seconds: fade.fadeMs / 1000 } }),
     };
     if (reason) this.system(reason);
-    this.emit('queue:update', this.queue);
+    this.queueChanged();
     this.emit('playback:update', this.playback);
     this.emitVotes();
     if (next) this.system(`${next.live ? 'Đang phát trực tiếp' : 'Đang phát'}: “${next.title}” — ${next.addedByName} chọn`);
+    if (next && fade && beat?.kind === 'beat') {
+      const from = this.audioAnalyses.get(fade.item)?.bpm;
+      const to = this.audioAnalyses.get(next)?.bpm;
+      this.system(from && to ? `AutoMix khớp nhịp ${Math.round(from)} → ${Math.round(to)} BPM` : 'AutoMix khớp nhịp');
+    }
     this.watchLive();
+    if (this.playback.duration !== null) this.scheduleEnd();
   }
 
   /** While a livestream plays, ask YouTube now and then whether it is still on air; move on when not. */
@@ -974,13 +998,15 @@ export class Room {
     if (idx <= 0) return;
     const [item] = this.queue.splice(idx, 1);
     this.queue.unshift(item);
-    this.emit('queue:update', this.queue);
+    this.queueChanged();
+    this.scheduleEnd();
   }
 
   pause(memberId: string): void {
     if (!this.canControl(memberId) || !this.playback.item || this.playback.pausedAt !== null) return;
     if (this.playback.item.live) return; // a stream does not wait
-    this.playback = { ...this.playback, pausedAt: this.position(), mix: null };
+    this.playback = { ...this.playback, pausedAt: this.position(), mix: null, beatMix: undefined };
+    this.clearMixTimer();
     this.clearEndTimer();
     this.emit('playback:update', this.playback);
   }
@@ -1002,7 +1028,8 @@ export class Room {
     if (this.playback.pausedAt !== null) {
       this.playback = { ...this.playback, pausedAt: target };
     } else {
-      this.playback = { ...this.playback, startedAt: this.now() + 300 - target * 1000, mix: null };
+      this.playback = { ...this.playback, startedAt: this.now() + 300 - target * 1000, mix: null, beatMix: undefined };
+      this.clearMixTimer();
       this.scheduleEnd();
     }
     this.emit('playback:update', this.playback);
@@ -1012,6 +1039,10 @@ export class Room {
     if (!this.members.has(memberId)) return;
     const item = this.playback.item;
     if (!item || item.id !== itemId) return;
+    if (error === 'upload:load' && item.audio) {
+      this.dropLinkAudio();
+      return;
+    }
     if (error && FATAL_MEDIA_ERRORS.has(error)) {
       this.failed.add(memberId);
       this.checkFailures();
@@ -1042,6 +1073,7 @@ export class Room {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.pool.dispose();
     this.cards.dispose();
     for (const sofa of this.sofas.values()) sofa.dispose();
@@ -1060,26 +1092,95 @@ export class Room {
 
   // ---------- internals ----------
 
+  private queueChanged(): void {
+    this.emit('queue:update', this.queue);
+    this.prepareLinkAudio();
+  }
+
+  /**
+   * AutoMix for links: fetch analysis (and a direct audio stream) for the playing track and the
+   * next few. A track whose audio is ready before it starts plays from that stream; the one
+   * already playing keeps its embed and only lends its analysis to the transition.
+   */
+  private prepareLinkAudio(): void {
+    const provider = this.hooks.linkAudio;
+    if (!provider || this.disposed) return;
+    const wanted = [this.playback.item, ...this.queue.slice(0, LINK_AUDIO_LOOKAHEAD)];
+    for (const item of wanted) {
+      if (!item || this.audioRequested.has(item) || !linkSource(item)) continue;
+      this.audioRequested.add(item);
+      const cached = provider.cached(item);
+      if (cached) this.audioAnalyses.set(item, cached);
+      const inUse = () =>
+        !this.disposed &&
+        (this.queue.includes(item) || this.playback.item === item || this.playback.mix?.item === item);
+      void provider.request(item, inUse).then((track) => {
+        if (!track || this.disposed) return;
+        this.audioAnalyses.set(item, track.analysis);
+        const idx = this.queue.indexOf(item);
+        if (idx >= 0 && track.url) {
+          item.audio = track.url;
+          this.emit('queue:update', this.queue);
+        }
+        if (idx === 0 || (this.playback.item === item && !cached)) this.replanMix();
+      });
+    }
+  }
+
+  /** New analysis arrived: plan the coming transition again, unless it is about to start. */
+  private replanMix(): void {
+    const { item, duration, pausedAt } = this.playback;
+    if (!item || duration === null || pausedAt !== null || this.mixSec <= 0) return;
+    const latest = Math.min(duration, this.audioAnalyses.get(item)?.outroStart ?? duration) - this.mixSec - 8;
+    if (playbackTimeAt(this.playback, latest) > this.now()) this.scheduleEnd();
+  }
+
+  /** The direct stream failed: continue on the embed at the same spot, for everyone. */
+  private dropLinkAudio(): void {
+    const item = this.playback.item;
+    if (!item?.audio) return;
+    const { audio: _drop, ...plain } = item;
+    const position = this.position();
+    this.playback = {
+      ...this.playback,
+      item: plain,
+      beatMix: undefined,
+      startedAt: this.playback.pausedAt === null ? this.now() + 300 - position * 1000 : this.playback.startedAt,
+    };
+    const analysis = this.audioAnalyses.get(item);
+    if (analysis) this.audioAnalyses.set(plain, analysis);
+    this.audioRequested.add(plain);
+    this.emit('playback:update', this.playback);
+    this.scheduleEnd();
+  }
+
   private scheduleEnd(): void {
     this.clearEndTimer();
-    const { duration, pausedAt, startedAt, item } = this.playback;
+    const { duration, pausedAt, item } = this.playback;
     if (!item || duration === null || pausedAt !== null) return;
     // AutoMix: announce the next track so its crossfade ends exactly when this one does.
     // Short tracks (< 2 fades + 15s) and an empty queue just play out.
     // A livestream up next starts on a hard cut at the end instead.
-    if (this.mixSec > 0 && this.queue.length > 0 && !this.queue[0].live && duration >= this.mixSec * 2 + 15) {
-      const mixDelay = startedAt + (duration - this.mixSec) * 1000 - MIX_LEAD_MS - this.now();
+    const next = this.queue[0];
+    if (this.mixSec > 0 && next && !next.live && duration >= this.mixSec * 2 + 15) {
+      const earliest = playbackPosition(this.playback, this.now() + MIX_LEAD_MS + 100);
+      // Tempo-stretching needs both tracks on the direct-audio deck; embeds cannot change speed.
+      const direct = (q: QueueItem) => q.source === 'upload' || !!q.audio;
+      const beat = planTransition(this.audioAnalyses.get(item), this.audioAnalyses.get(next), {
+        earliest, fadeSec: this.mixSec, duration, canBeatMatch: direct(item) && direct(next),
+      });
+      const mixDelay = playbackTimeAt(this.playback, beat?.exit ?? duration - this.mixSec) - MIX_LEAD_MS - this.now();
       if (mixDelay > 0) {
         this.endTimer = setTimeout(() => {
           this.endTimer = null;
           // The queue changed since (a stream moved up): play this track out instead.
           if (this.queue[0]?.live) this.scheduleEnd();
-          else this.advance(undefined, true);
+          else this.advance(undefined, true, beat);
         }, mixDelay);
         return;
       }
     }
-    const delay = Math.max(0, startedAt + duration * 1000 + 1000 - this.now());
+    const delay = Math.max(0, playbackTimeAt(this.playback, duration) + 1000 - this.now());
     this.endTimer = setTimeout(() => {
       this.endTimer = null;
       this.advance();

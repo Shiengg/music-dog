@@ -2,6 +2,7 @@ import type { Server } from 'socket.io';
 import { LIMITS, type ClientToServerEvents, type ServerToClientEvents } from '../shared/protocol';
 import { probeLive } from './search';
 import { Room } from './Room';
+import type { LinkAudioProvider } from './LinkAudio';
 
 export const ROOM_ID = /^[A-Za-z0-9_-]{4,32}$/;
 
@@ -13,6 +14,7 @@ export class RoomManager {
   constructor(
     private readonly io: Server<ClientToServerEvents, ServerToClientEvents>,
     private readonly maxRooms = 64,
+    private readonly linkAudio?: LinkAudioProvider,
   ) {
     this.flushTimer = setInterval(() => {
       for (const room of this.rooms.values()) room.flushPositions();
@@ -48,6 +50,7 @@ export class RoomManager {
           send: (socketId, event, payload) => {
             this.io.to(socketId).emit(event, payload as never);
           },
+          linkAudio: this.linkAudio,
         },
       );
       this.rooms.set(roomId, room);

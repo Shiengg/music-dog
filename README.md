@@ -89,8 +89,36 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
 - Gần hết bài, bài tiếp theo trong hàng đợi vào dần trong lúc bài cũ nhỏ dần (crossfade equal-power), video trên màn hình sân khấu cũng hoà dần sang bài mới. Cả phòng chuyển cùng lúc theo đồng hồ server.
 - Độ dài mix chỉnh trong khung **Hàng đợi**: Tắt / 5s / 10s / **15s** (mặc định 10s). Chỉ chủ phòng hoặc DJ chỉnh được.
 - Nút **🔀 Mix** (thanh đang phát, bàn DJ, cửa sổ nổi): chủ phòng/DJ bấm để mix sang bài sau ngay, ví dụ đúng lúc hết điệp khúc.
-- Không khớp nhịp (beat-match) như AutoMix của Apple Music/Spotify: trình duyệt không cho đọc âm thanh từ player YouTube/SoundCloud nhúng. Bài ngắn (< 2 lần mix + 15s) hoặc hàng đợi trống thì phát hết rồi chuyển như cũ.
-- iPhone/iPad không cho chỉnh âm lượng player nhúng nên ở đó chuyển thẳng (cắt) khi bài mới bắt đầu.
+- Khi máy chủ có `yt-dlp` + `ffmpeg`, AutoMix khớp nhịp và cắt khoảng lặng như Apple Music (xem **AutoMix cho link dán vào** bên dưới). Không có thì chỉ crossfade thường, vì trình duyệt không cho đọc âm thanh từ player YouTube/SoundCloud nhúng. Bài ngắn (< 2 lần mix + 15s) hoặc hàng đợi trống thì phát hết rồi chuyển như cũ.
+- iPhone/iPad không cho chỉnh âm lượng player nhúng nên ở đó chuyển thẳng (cắt) khi bài mới bắt đầu, trừ khi cả hai bài đều phát từ luồng âm thanh AutoMix.
+
+### AutoMix cho link dán vào
+
+Chỉ cần dán link YouTube/SoundCloud như bình thường. Máy chủ tải âm thanh của bài đang phát và 2 bài kế tiếp bằng `yt-dlp`, rồi phân tích khoảng lặng đầu/cuối, lưới nhịp, BPM và tông. Bài nào xong sẽ hiện nhãn **AutoMix** trong hàng đợi. Với mỗi cặp bài, AutoMix tự chọn cách chuyển:
+
+- **Khớp nhịp**: cả hai bài phát từ luồng âm thanh của máy chủ, nhịp ổn định và chênh không quá 4% BPM. Bài vào được kéo giãn tốc độ (giữ cao độ) cho trùng phách trong lúc chồng nhau. Tông lệch thì đoạn chồng ngắn lại. Chat báo “AutoMix khớp nhịp 123 → 128 BPM”.
+- **Cắt khoảng lặng**: bỏ đuôi lặng hoặc đoạn fade dài của bài ra và khoảng lặng đầu bài vào, rồi blend theo độ dài Mix của phòng.
+- **Crossfade thường**: khi chưa có dữ liệu phân tích.
+
+Tiếng phát từ máy chủ, còn video YouTube vẫn chạy (tắt tiếng) trên màn hình sân khấu. Bài đầu tiên (phát ngay khi dán) dùng trình phát nhúng như cũ. Nếu luồng âm thanh lỗi, phòng tự quay về trình phát nhúng ở đúng vị trí đang nghe.
+
+**Dữ liệu và bộ nhớ:** tệp âm thanh chỉ được giữ khi bài còn trong hàng đợi hoặc đang phát, sau đó bị xoá. Kết quả phân tích (khoảng 4 KB mỗi bài) được giữ lâu dài trong `data/audio-analysis.json` (đổi chỗ bằng `DATA_DIR`), theo từng link. Dán lại link cũ thì chỉ cần tải lại âm thanh, không phân tích lại. Nếu lần tải đó thất bại, bài vẫn được cắt khoảng lặng và canh thời điểm chuyển nhờ dữ liệu đã lưu.
+
+Yêu cầu: `yt-dlp` (khuyên dùng `pipx install yt-dlp && pipx inject yt-dlp yt-dlp-ejs`) và `ffmpeg` trong `PATH`. Đặt `YTDLP_BIN` nếu `yt-dlp` nằm chỗ khác, hoặc `LINK_AUDIO=off` để tắt. `Dockerfile` đã cài sẵn. Thiếu công cụ thì máy chủ ghi cảnh báo và phòng chạy như cũ. Nhớ cập nhật `yt-dlp` thường xuyên vì YouTube hay đổi cách chặn. Lưu ý: tải âm thanh từ YouTube/SoundCloud vi phạm điều khoản của hai nền tảng này (xem `docs/automix-research.md`).
+
+### Thử nghiệm Beat Mix cho tệp tải lên
+
+Chạy thử trên Linux có `bwrap`, `ffmpeg` và Python 3.12. Cài model vào một môi trường Python riêng rồi chạy app cùng máy chủ.
+
+```bash
+uv venv --python 3.12 .venv-beat
+uv pip install --python .venv-beat/bin/python torch --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python .venv-beat/bin/python beat-this==1.1.0
+curl -fL https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt -o .venv-beat/final0.ckpt
+BEAT_MIX_PYTHON="$PWD/.venv-beat/bin/python" BEAT_MIX_MODEL="$PWD/.venv-beat/final0.ckpt" npm run dev
+```
+
+Trong **Hàng đợi**, chọn **Tải tệp âm thanh** và thêm hai tệp bạn có quyền chia sẻ và phối. Hỗ trợ MP3, WAV, FLAC và Ogg, tối đa 20 MB và 10 phút mỗi tệp. AutoMix thử khớp nhịp khi cả hai bản có lưới nhịp ổn định. Nếu không tìm được cặp nhịp phù hợp, app dùng crossfade hiện tại. Tệp chỉ phục vụ qua đường dẫn ngẫu nhiên khi còn nằm trong phiên phát hoặc hàng đợi. Bản thử nghiệm dùng cùng origin với máy chủ API (hoặc proxy Vite khi chạy local) và chưa được bật trong Docker/Vercel hiện tại.
 
 ## Cửa sổ nổi
 

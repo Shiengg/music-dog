@@ -153,6 +153,11 @@
               <input id="add-url" type="text" enterkeyhint="search" placeholder="Tìm tên bài hoặc dán link" autocomplete="off" aria-label="Tìm bài hoặc dán link YouTube / SoundCloud" maxlength="500" />
               <button id="add-btn" class="btn btn-primary" type="submit">Tìm</button>
             </form>
+            <div id="audio-upload" hidden>
+              <button id="audio-upload-btn" class="btn btn-small" type="button" aria-describedby="audio-upload-help">Tải tệp âm thanh</button>
+              <input id="audio-upload-file" type="file" accept=".mp3,.wav,.flac,.ogg,.opus" hidden />
+              <p id="audio-upload-help" class="empty">Chỉ tải nhạc bạn có quyền chia sẻ và phối trong phòng. Tối đa 20 MB.</p>
+            </div>
             <div class="search-head">
               <span id="search-title"></span>
               <button id="search-close" class="icon-btn" type="button" aria-label="Đóng kết quả tìm kiếm" title="Đóng, về hàng đợi">✕</button>

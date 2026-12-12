@@ -3,7 +3,8 @@ import type { PoolAction, PoolState } from './pool';
 
 // Shared wire protocol between the lounge client and server.
 
-export type MediaSource = 'youtube' | 'soundcloud';
+export type MediaSource = 'youtube' | 'soundcloud' | 'upload';
+export const MAX_AUDIO_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 export const AVATAR_COLORS = [
   '#ff6b9d',
@@ -259,7 +260,7 @@ export type Member = {
 export type QueueItem = {
   id: string;
   source: MediaSource;
-  mediaId: string; // YouTube video id, or canonical SoundCloud track URL
+  mediaId: string; // YouTube video ID, SoundCloud track URL, or private audio asset ID
   url: string;
   title: string;
   author: string;
@@ -273,6 +274,12 @@ export type QueueItem = {
    * apart), it cannot be paused or seeked, and it plays until skipped or the stream ends.
    */
   live?: boolean;
+  /**
+   * AutoMix: the server prepared this link's audio as a direct stream (same-origin URL). Clients
+   * play the sound from it (beat-matchable, sample-accurate fades) and keep a YouTube video muted
+   * on the stage screen.
+   */
+  audio?: string;
 };
 
 export type Playback = {
@@ -282,6 +289,8 @@ export type Playback = {
   /** Seconds into the track when paused, or null while playing. */
   pausedAt: number | null;
   duration: number | null;
+  /** Incoming audio starts at a cue and plays at this rate until the overlap ends. */
+  beatMix?: { cue: number; rate: number; seconds: number };
   /**
    * AutoMix: the previous track still fading out under this one. It keeps playing on its own clock
    * (`startedAt`); its volume ramps down from this track's `startedAt` over `fadeMs`.
@@ -377,6 +386,8 @@ export interface ClientToServerEvents {
   'chat:send': (msg: { text: string }, ack: (res: Ack) => void) => void;
   /** A track link, or a YouTube playlist link (adds up to LIMITS.playlistMax tracks; `data` says how many). */
   'queue:add': (req: { url: string; sofa?: WatchTarget }, ack: (res: Ack<PlaylistAdded | undefined>) => void) => void;
+  'upload:available': (ack: (enabled: boolean) => void) => void;
+  'upload:prepare': (req: { name: string; sofa?: WatchTarget }, ack: (res: Ack<string>) => void) => void;
   'watch:leave': () => void;
   /** Search YouTube by name; add a hit with queue:add and its watch URL. */
   search: (req: { q: string }, ack: (res: Ack<SearchHit[]>) => void) => void;

@@ -3,6 +3,8 @@ import type { ClockSync } from '../net/ClockSync';
 import type { PlayerAdapter } from './PlayerAdapter';
 import { SoundCloudAdapter } from './SoundCloudAdapter';
 import { YouTubeAdapter } from './YouTubeAdapter';
+import { UploadAdapter } from './UploadAdapter';
+import { playbackPosition } from '../../shared/playbackTime';
 
 export type SyncStatus = {
   drift: number; // seconds, actual - expected (positive = ahead)
@@ -38,6 +40,7 @@ const CAN_FADE = !(
 class Deck {
   readonly yt = new YouTubeAdapter();
   readonly sc: SoundCloudAdapter;
+  readonly upload: UploadAdapter;
   active: PlayerAdapter | null = null;
   itemId: string | null = null;
   loadedAt = 0;
@@ -48,6 +51,12 @@ class Deck {
   liveStuckSince = 0;
   liveRetries = 0;
   startTimer: ReturnType<typeof setTimeout> | null = null;
+  rateTimer: ReturnType<typeof setTimeout> | null = null;
+  /** AutoMix link: sound from the direct stream, this YouTube player shows the video muted. */
+  video = false;
+  /** The direct stream URL loaded for `itemId` (it can be dropped mid-track for the embed). */
+  audioUrl: string | undefined;
+  lastVideoSeekAt = 0;
   /** 0..1, multiplied with the user's volume. */
   gain = 1;
   /** Last applied clock state, to ignore updates that change nothing (e.g. a duration report). */
@@ -56,16 +65,26 @@ class Deck {
 
   constructor(hidden: HTMLElement) {
     this.sc = new SoundCloudAdapter(hidden);
+    this.upload = new UploadAdapter(hidden);
     this.yt.element.classList.add('yt-deck');
   }
 
   adapterFor(item: QueueItem): PlayerAdapter {
+    if (item.source === 'upload' || item.audio) return this.upload;
     return item.source === 'youtube' ? this.yt : this.sc;
+  }
+
+  setVideo(on: boolean): void {
+    if (this.video && !on) this.yt.stop();
+    this.video = on;
+    this.yt.setMuted(on);
   }
 
   clearStart(): void {
     if (this.startTimer) clearTimeout(this.startTimer);
     this.startTimer = null;
+    if (this.rateTimer) clearTimeout(this.rateTimer);
+    this.rateTimer = null;
   }
 
   stop(): void {
@@ -73,6 +92,8 @@ class Deck {
     this.active?.stop();
     this.active = null;
     this.itemId = null;
+    this.audioUrl = undefined;
+    this.setVideo(false);
     this.yt.element.style.opacity = '0';
   }
 }
@@ -105,6 +126,7 @@ export class SyncEngine {
   private pendingSession: Playback | null = null;
   private tickTimer: ReturnType<typeof setInterval>;
   private enabled = false;
+  private audioContext: AudioContext | undefined;
 
   constructor(
     private readonly clock: ClockSync,
@@ -116,7 +138,7 @@ export class SyncEngine {
     for (const deck of this.decks) {
       this.screenElement.appendChild(deck.yt.element);
       deck.yt.element.style.opacity = '0';
-      for (const adapter of [deck.yt, deck.sc] as PlayerAdapter[]) {
+      for (const adapter of [deck.yt, deck.sc, deck.upload]) {
         adapter.onError = (code) => {
           const id = this.playback?.item?.id;
           if (id && deck === this.deck && adapter === deck.active) this.onReportError?.(id, code);
@@ -143,11 +165,17 @@ export class SyncEngine {
   /** Call from a user gesture (the "join" click) so the browser allows audio. */
   enable(): void {
     this.enabled = true;
+    if (typeof AudioContext !== 'undefined' && !this.audioContext) {
+      this.audioContext = new AudioContext();
+      for (const deck of this.decks) deck.upload.connect(this.audioContext);
+    }
+    void this.audioContext?.resume().catch(() => {});
     if (this.playback) this.apply(this.playback);
   }
 
   /** Retry playback from a user gesture when the browser blocked autoplay. */
   unblock(): void {
+    void this.audioContext?.resume().catch(() => {});
     this.status = { ...this.status, blocked: false };
     this.deck.itemId = null;
     if (this.playback) this.apply(this.playback);
@@ -156,8 +184,7 @@ export class SyncEngine {
 
   expectedPosition(pb: Playback | null = this.playback): number {
     if (!pb?.item || pb.item.live) return 0; // a stream has no shared position
-    if (pb.pausedAt !== null) return pb.pausedAt;
-    return (this.clock.now() - pb.startedAt) / 1000;
+    return playbackPosition(pb, this.clock.now());
   }
 
   apply(pb: Playback): void {
@@ -177,7 +204,7 @@ export class SyncEngine {
     }
 
     const deck = this.deck;
-    if (deck.itemId === item.id) {
+    if (deck.itemId === item.id && deck.audioUrl === item.audio) {
       this.applySame(deck, pb);
       if (!pb.mix) this.endMix(); // paused / seeked mid-mix: drop the outgoing track
       return;
@@ -191,7 +218,7 @@ export class SyncEngine {
       incoming.stop();
       this.out = { deck, start: pb.startedAt, ms: mix.fadeMs };
       this.cur = 1 - this.cur;
-      this.setGain(incoming, CAN_FADE ? 0 : 1);
+      this.setGain(incoming, this.canFade(pb) ? 0 : 1);
       this.load(incoming, pb);
       this.startFade();
       return;
@@ -244,6 +271,8 @@ export class SyncEngine {
     deck.clearStart();
     deck.active = adapter;
     deck.itemId = item.id;
+    deck.audioUrl = item.audio;
+    deck.setVideo(adapter === deck.upload && item.source === 'youtube');
     deck.loadedAt = performance.now();
     deck.durationReported = false;
     deck.appliedStartedAt = pb.startedAt;
@@ -260,15 +289,21 @@ export class SyncEngine {
     const expected = this.expectedPosition(pb);
     const paused = pb.pausedAt !== null;
     if (!paused && expected < 0) {
-      // Lead-in: cue at 0 and start exactly when the shared clock reaches 0.
-      adapter.load(item, 0, false);
+      adapter.load(item, pb.beatMix?.cue ?? 0, false);
+      if (deck.video) deck.yt.load(item, pb.beatMix?.cue ?? 0, false);
       deck.startTimer = setTimeout(() => {
         deck.startTimer = null;
+        if (adapter === deck.upload && this.clock.now() > pb.startedAt + 50) {
+          adapter.seek(this.expectedPosition(pb));
+        }
         adapter.play();
+        if (deck.video) deck.yt.play();
       }, -expected * 1000);
     } else {
       adapter.load(item, Math.max(0, expected), !paused);
+      if (deck.video) deck.yt.load(item, Math.max(0, expected), !paused);
     }
+    this.applyUploadRate(deck, pb);
   }
 
   /** Same track, new clock state: pause / resume / seek. */
@@ -280,17 +315,23 @@ export class SyncEngine {
     deck.appliedStartedAt = pb.startedAt;
     deck.appliedPausedAt = pb.pausedAt;
     deck.clearStart();
+    this.applyUploadRate(deck, pb);
     const expected = this.expectedPosition(pb);
-    if (pb.pausedAt !== null) {
-      adapter.pause();
-      adapter.seek(Math.max(0, expected));
-    } else if (expected < 0) {
-      adapter.pause();
-      adapter.seek(0);
-      deck.startTimer = setTimeout(() => adapter.play(), -expected * 1000);
-    } else {
-      adapter.seek(expected);
-      adapter.play();
+    const targets = deck.video ? [adapter, deck.yt] : [adapter];
+    for (const a of targets) {
+      if (pb.pausedAt !== null) {
+        a.pause();
+        a.seek(Math.max(0, expected));
+      } else if (expected < 0) {
+        a.pause();
+        a.seek(pb.beatMix?.cue ?? 0);
+      } else {
+        a.seek(expected);
+        a.play();
+      }
+    }
+    if (pb.pausedAt === null && expected < 0) {
+      deck.startTimer = setTimeout(() => { for (const a of targets) a.play(); }, -expected * 1000);
     }
   }
 
@@ -299,10 +340,24 @@ export class SyncEngine {
     const v = Math.round(this.volume * gain * this.sessionGain);
     deck.yt.setVolume(v);
     deck.sc.setVolume(v);
+    deck.upload.setVolume(this.volume * gain * this.sessionGain);
+  }
+
+  private applyUploadRate(deck: Deck, pb: Playback): void {
+    if (deck.active !== deck.upload) return;
+    const mix = pb.beatMix;
+    const remaining = mix ? pb.startedAt + mix.seconds * 1000 - this.clock.now() : 0;
+    deck.upload.setRate(mix && remaining > 0 ? mix.rate : 1);
+    if (remaining > 0) deck.rateTimer = setTimeout(() => deck.upload.setRate(1), remaining);
+  }
+
+  private canFade(pb: Playback): boolean {
+    const direct = (item: QueueItem | undefined) => item?.source === 'upload' || !!item?.audio;
+    return CAN_FADE || (!!this.audioContext && direct(pb.item ?? undefined) && direct(pb.mix?.item));
   }
 
   private showVideo(deck: Deck, alpha: number): void {
-    deck.yt.element.style.opacity = deck.active === deck.yt ? String(alpha) : '0';
+    deck.yt.element.style.opacity = deck.active === deck.yt || deck.video ? String(alpha) : '0';
   }
 
   // ---------- crossfade ----------
@@ -318,7 +373,7 @@ export class SyncEngine {
     if (!out) return;
     const now = this.clock.now();
     const u = Math.min(1, Math.max(0, (now - out.start) / out.ms));
-    if (!CAN_FADE) {
+    if (!this.playback || !this.canFade(this.playback)) {
       // Cut on the first beat of the new track instead.
       if (now >= out.start) this.endMix();
       return;
@@ -365,6 +420,7 @@ export class SyncEngine {
     const expected = this.expectedPosition(pb);
     const paused = pb.pausedAt !== null;
     const sinceLoad = performance.now() - deck.loadedAt;
+    if (deck.video) this.followVideo(deck, expected, paused || expected < 0);
 
     if (paused || expected < 0) {
       if (state === 'playing') adapter.pause();
@@ -380,6 +436,7 @@ export class SyncEngine {
 
     // Should be playing but is not: retry, and after a few seconds ask the user for a tap.
     if (state === 'paused' || state === 'ended' || (state === 'loading' && sinceLoad > 4000)) {
+      if (adapter === deck.upload) adapter.seek(expected);
       adapter.play();
       const blocked = sinceLoad > 3000;
       this.emit({ state, drift: 0, blocked, expected });
@@ -408,12 +465,41 @@ export class SyncEngine {
       } else {
         deck.yt.setRate(1);
       }
+    } else if (adapter === deck.upload) {
+      if (this.audioContext?.state !== 'running' && sinceLoad > 3000) {
+        this.emit({ state, drift, blocked: true, expected });
+        return;
+      }
+      if (abs > 0.12 && now - deck.lastSeekAt > SEEK_COOLDOWN_MS) {
+        adapter.seek(expected);
+        deck.lastSeekAt = now;
+      }
     } else if (abs > 0.8 && now - deck.lastSeekAt > SEEK_COOLDOWN_MS) {
       adapter.seek(expected + 0.05);
       deck.lastSeekAt = now;
     }
 
     this.emit({ state, drift, blocked: false, expected });
+  }
+
+  /** The muted stage video loosely follows the audio clock (picture only: a few frames is fine). */
+  private followVideo(deck: Deck, expected: number, stopped: boolean): void {
+    const yt = deck.yt;
+    const state = yt.state();
+    if (stopped) {
+      if (state === 'playing') yt.pause();
+      return;
+    }
+    if (state === 'paused' || state === 'ended') {
+      yt.play();
+      return;
+    }
+    if (state !== 'playing') return;
+    const now = performance.now();
+    if (Math.abs(yt.currentTime() - expected) > 0.8 && now - deck.lastVideoSeekAt > 5000) {
+      yt.seek(expected + 0.15);
+      deck.lastVideoSeekAt = now;
+    }
   }
 
   /**
@@ -467,5 +553,6 @@ export class SyncEngine {
       d.stop();
       d.sc.dispose();
     }
+    void this.audioContext?.close().catch(() => {});
   }
 }
