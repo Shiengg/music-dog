@@ -295,7 +295,7 @@ export type Playback = {
    * AutoMix: the previous track still fading out under this one. It keeps playing on its own clock
    * (`startedAt`); its volume ramps down from this track's `startedAt` over `fadeMs`.
    */
-  mix?: { item: QueueItem; startedAt: number; fadeMs: number } | null;
+  mix?: { item: QueueItem; startedAt: number; fadeMs: number; beatMix?: Playback['beatMix'] } | null;
 };
 
 /** AutoMix crossfade lengths (seconds) the host/DJ can pick; 0 = off (hard cut). */

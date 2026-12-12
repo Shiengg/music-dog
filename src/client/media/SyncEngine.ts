@@ -117,7 +117,8 @@ export class SyncEngine {
   private readonly decks: [Deck, Deck];
   private cur = 0;
   /** The deck fading out, and when (server ms) / for how long. */
-  private out: { deck: Deck; start: number; ms: number } | null = null;
+  private out: { deck: Deck; start: number; ms: number; timeline: Pick<Playback, 'startedAt' | 'pausedAt' | 'beatMix'> } | null = null;
+  private lastNudge = 0;
   private fadeTimer: ReturnType<typeof setInterval> | null = null;
   private playback: Playback | null = null;
   private volume = 80;
@@ -216,7 +217,7 @@ export class SyncEngine {
       this.endMix();
       const incoming = this.otherDeck;
       incoming.stop();
-      this.out = { deck, start: pb.startedAt, ms: mix.fadeMs };
+      this.out = { deck, start: pb.startedAt, ms: mix.fadeMs, timeline: { startedAt: mix.startedAt, pausedAt: null, beatMix: mix.beatMix } };
       this.cur = 1 - this.cur;
       this.setGain(incoming, this.canFade(pb) ? 0 : 1);
       this.load(incoming, pb);
@@ -351,6 +352,32 @@ export class SyncEngine {
     if (remaining > 0) deck.rateTimer = setTimeout(() => deck.upload.setRate(1), remaining);
   }
 
+  /** The direct deck's nominal rate now: the beat-mix stretch during its overlap, else 1. */
+  private uploadBaseRate(pb: Pick<Playback, 'startedAt' | 'beatMix'>): number {
+    const mix = pb.beatMix;
+    if (!mix) return 1;
+    const t = this.clock.now();
+    return t >= pb.startedAt && t < pb.startedAt + mix.seconds * 1000 ? mix.rate : 1;
+  }
+
+  /**
+   * Keep a direct-audio deck on the shared clock without audible jumps: speed up or slow down a
+   * little in proportion to the drift (pitch preserved), and seek only when it is far off.
+   */
+  private nudgeUpload(deck: Deck, expected: number, base: number): void {
+    const drift = deck.upload.currentTime() - expected;
+    const now = performance.now();
+    if (Math.abs(drift) > 0.25 && now - deck.lastSeekAt > SEEK_COOLDOWN_MS) {
+      deck.upload.seek(expected);
+      deck.lastSeekAt = now;
+      deck.upload.setRate(base);
+    } else if (Math.abs(drift) > 0.01) {
+      deck.upload.setRate(base * (1 - Math.max(-0.05, Math.min(0.05, drift))));
+    } else {
+      deck.upload.setRate(base);
+    }
+  }
+
   private canFade(pb: Playback): boolean {
     const direct = (item: QueueItem | undefined) => item?.source === 'upload' || !!item?.audio;
     return CAN_FADE || (!!this.audioContext && direct(pb.item ?? undefined) && direct(pb.mix?.item));
@@ -377,6 +404,17 @@ export class SyncEngine {
       // Cut on the first beat of the new track instead.
       if (now >= out.start) this.endMix();
       return;
+    }
+    // Beat-matched overlaps need both decks on the shared clock to within a few ms.
+    if (now - this.lastNudge >= 250) {
+      this.lastNudge = now;
+      const deck = this.deck;
+      if (deck.active === deck.upload && deck.upload.state() === 'playing') {
+        this.nudgeUpload(deck, this.expectedPosition(this.playback), this.uploadBaseRate(this.playback));
+      }
+      if (out.deck.active === out.deck.upload && out.deck.upload.state() === 'playing') {
+        this.nudgeUpload(out.deck, playbackPosition(out.timeline, now), this.uploadBaseRate(out.timeline));
+      }
     }
     // Equal-power curve: the sum stays about as loud as one track all the way through.
     this.setGain(out.deck, Math.cos((u * Math.PI) / 2));
@@ -470,10 +508,7 @@ export class SyncEngine {
         this.emit({ state, drift, blocked: true, expected });
         return;
       }
-      if (abs > 0.12 && now - deck.lastSeekAt > SEEK_COOLDOWN_MS) {
-        adapter.seek(expected);
-        deck.lastSeekAt = now;
-      }
+      this.nudgeUpload(deck, expected, this.uploadBaseRate(pb));
     } else if (abs > 0.8 && now - deck.lastSeekAt > SEEK_COOLDOWN_MS) {
       adapter.seek(expected + 0.05);
       deck.lastSeekAt = now;

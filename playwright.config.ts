@@ -3,6 +3,13 @@ import { defineConfig, devices } from '@playwright/test';
 // Set CHROME_BIN to reuse an already-downloaded Chromium instead of `npx playwright install`.
 const executablePath = process.env.CHROME_BIN || undefined;
 
+/**
+ * Render WebGL on the real GPU. Headless Chromium otherwise falls back to SwiftShader (CPU), where
+ * the 3D room takes ~3.5 s per frame and the join preview blocks typing, so every WebGL test crawls
+ * into its timeout. Without a usable GPU Chromium still falls back to SwiftShader.
+ */
+const gpuArgs = ['--ignore-gpu-blocklist', '--enable-gpu', ...(process.platform === 'linux' ? ['--use-angle=vulkan', '--enable-features=Vulkan'] : [])];
+
 export default defineConfig({
   testDir: './tests/e2e',
   workers: 1,
@@ -14,7 +21,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     launchOptions: {
       executablePath,
-      args: ['--autoplay-policy=no-user-gesture-required'],
+      args: ['--autoplay-policy=no-user-gesture-required', ...gpuArgs],
     },
   },
   webServer: {

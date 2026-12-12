@@ -743,7 +743,8 @@ export class Room {
       let fadeMs = (beat?.seconds ?? (this.mixSec || MIX_DEFAULT)) * 1000;
       if (cur.duration !== null) fadeMs = Math.min(fadeMs, playbackTimeAt(cur, cur.duration) - startedAt);
       if (fadeMs >= 1000) {
-        fade = { item: cur.item, startedAt: cur.startedAt, fadeMs };
+        // The outgoing track's own timeline (its cue), so clients can keep it in sync while it fades.
+        fade = { item: cur.item, startedAt: cur.startedAt, fadeMs, ...(cur.beatMix && { beatMix: cur.beatMix }) };
         this.mixClearTimer = setTimeout(() => {
           // Done fading: late joiners no longer need the outgoing track. (No emit: nothing to do for clients.)
           this.mixClearTimer = null;

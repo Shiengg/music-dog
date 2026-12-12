@@ -20,11 +20,20 @@ export type AnalysisResult = {
   introEnd: number;
   /** Where the music has effectively ended: trailing silence and a long fade tail trimmed. */
   outroStart: number;
+  /**
+   * Loudness every ENERGY_STEP seconds, in whole dB relative to the track's median loudness
+   * (0 = typical, -12 = clearly fading, -60 = silence). Lets the planner tell a natural fade-out
+   * from a loud, abrupt ending.
+   */
+  energy: number[];
 };
+
+/** Seconds per `energy` value. */
+export const ENERGY_STEP = 0.5;
 
 const ONSET_N = 1024;
 const ONSET_HOP = 256;
-const CHROMA_N = 4096;
+const CHROMA_N = 8192;
 const CHROMA_HOP = 4096;
 
 /** In-place iterative radix-2 FFT. `re`/`im` length must be a power of two. */
@@ -91,7 +100,7 @@ function stft(pcm: Float32Array, n: number, hop: number, each: (mag: Float64Arra
 
 // ---------- silence ----------
 
-function edges(pcm: Float32Array, sr: number): { introEnd: number; outroStart: number } {
+function edges(pcm: Float32Array, sr: number): { introEnd: number; outroStart: number; energy: number[] } {
   const duration = pcm.length / sr;
   const win = Math.round(sr * 0.05);
   const rms: number[] = [];
@@ -100,9 +109,9 @@ function edges(pcm: Float32Array, sr: number): { introEnd: number; outroStart: n
     for (let i = off; i < off + win; i++) s += pcm[i] * pcm[i];
     rms.push(Math.sqrt(s / win));
   }
-  if (rms.length === 0) return { introEnd: 0, outroStart: duration };
+  if (rms.length === 0) return { introEnd: 0, outroStart: duration, energy: [] };
   const peak = Math.max(...rms);
-  if (peak < 1e-4) return { introEnd: 0, outroStart: duration };
+  if (peak < 1e-4) return { introEnd: 0, outroStart: duration, energy: [] };
   // Leading edge: anything audible counts, so quiet intros are kept.
   const audible = Math.max(peak * 10 ** (-42 / 20), 3e-4);
   const first = rms.findIndex((v) => v > audible);
@@ -118,13 +127,21 @@ function edges(pcm: Float32Array, sr: number): { introEnd: number; outroStart: n
     loud.push(Math.sqrt(s / perSec));
   }
   const sorted = loud.filter((v) => v > audible).sort((a, b) => a - b);
-  if (sorted.length === 0) return { introEnd, outroStart: duration };
+  if (sorted.length === 0) return { introEnd, outroStart: duration, energy: [] };
   const median = sorted[Math.floor(sorted.length / 2)];
+  const per = Math.round(ENERGY_STEP / 0.05);
+  const energy: number[] = [];
+  for (let i = 0; i + per <= rms.length; i += per) {
+    let e = 0;
+    for (let j = i; j < i + per; j++) e += rms[j] * rms[j];
+    const db = 20 * Math.log10(Math.max(1e-6, Math.sqrt(e / per)) / median);
+    energy.push(Math.max(-60, Math.min(20, Math.round(db))));
+  }
   const floor = median * 10 ** (-24 / 20);
   let last = loud.length - 1;
   while (last > 0 && loud[last] < floor) last--;
   const outroStart = Math.min(duration, Math.max(introEnd + 1, (last + 1) * 1));
-  return { introEnd, outroStart };
+  return { introEnd, outroStart, energy };
 }
 
 // ---------- onset envelope ----------
@@ -270,8 +287,9 @@ function smoothGrid(beats: number[], half = 16, tolerance = 0.07): number[] {
 
 // ---------- key ----------
 
-const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
-const MINOR = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+// Key profiles from Ibrahim Sha'ath's KeyFinder (tuned on popular music rather than classical).
+const MAJOR = [6.6, 2.0, 3.5, 2.3, 4.6, 4.0, 2.5, 5.2, 2.4, 3.7, 2.3, 3.4];
+const MINOR = [6.5, 2.7, 3.5, 5.4, 2.6, 3.5, 2.5, 5.2, 4.0, 2.7, 4.3, 3.2];
 /** Camelot wheel numbers by tonic pitch class (C = 0). */
 const CAMELOT_MAJOR = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1];
 const CAMELOT_MINOR = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
@@ -295,10 +313,19 @@ export function estimateKey(pcm: Float32Array, sr: number): MusicalKey | null {
   const binPc: number[] = [];
   for (let k = 0; k <= CHROMA_N / 2; k++) {
     const f = (k * sr) / CHROMA_N;
-    binPc.push(f < 55 || f > 2000 ? -1 : ((Math.round(12 * Math.log2(f / 440)) % 12) + 12 + 9) % 12);
+    binPc.push(f < 65 || f > 2000 ? -1 : ((Math.round(12 * Math.log2(f / 440)) % 12) + 12 + 9) % 12);
   }
+  // Spectral peaks only (partials, not the noise between them), weighted by energy, and every
+  // frame votes equally so loud choruses do not drown out the rest of the song.
+  const frame = new Array<number>(12);
   stft(pcm, CHROMA_N, CHROMA_HOP, (mag) => {
-    for (let k = 1; k < mag.length; k++) if (binPc[k] >= 0) chroma[binPc[k]] += Math.log1p(10 * mag[k]);
+    frame.fill(0);
+    for (let k = 2; k < mag.length - 1; k++) {
+      if (binPc[k] < 0 || mag[k] <= mag[k - 1] || mag[k] < mag[k + 1]) continue;
+      frame[binPc[k]] += mag[k] * mag[k];
+    }
+    const sum = frame.reduce((a, v) => a + v, 0);
+    if (sum > 0) for (let i = 0; i < 12; i++) chroma[i] += frame[i] / sum;
   });
   if (chroma.every((v) => v === 0)) return null;
   let best: MusicalKey | null = null;
@@ -335,7 +362,7 @@ export function keysCompatible(a: MusicalKey | null | undefined, b: MusicalKey |
 
 export function analyzePcm(pcm: Float32Array, sr: number): AnalysisResult {
   const duration = pcm.length / sr;
-  const { introEnd, outroStart } = edges(pcm, sr);
+  const { introEnd, outroStart, energy } = edges(pcm, sr);
   const fps = sr / ONSET_HOP;
   const { env, low } = onsets(pcm, sr);
   const period = tempoPeriod(env, fps);
@@ -387,5 +414,5 @@ export function analyzePcm(pcm: Float32Array, sr: number): AnalysisResult {
       beats = [];
     }
   }
-  return { duration, beats, downbeats, bpm, key: estimateKey(pcm, sr), introEnd, outroStart };
+  return { duration, beats, downbeats, bpm, key: estimateKey(pcm, sr), introEnd, outroStart, energy };
 }

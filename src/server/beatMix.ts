@@ -1,4 +1,4 @@
-import { keysCompatible, type MusicalKey } from './audio/analyze';
+import { ENERGY_STEP, keysCompatible, type MusicalKey } from './audio/analyze';
 
 export type AudioAnalysis = {
   duration: number;
@@ -10,6 +10,8 @@ export type AudioAnalysis = {
   introEnd?: number;
   /** The music has effectively ended here: trailing silence / fade tail trimmed. */
   outroStart?: number;
+  /** Loudness per ENERGY_STEP seconds, dB relative to the song's median. */
+  energy?: number[];
 };
 
 function stableBeatPeriod(beats: number[], downbeat: number, end: number): number | undefined {
@@ -56,16 +58,40 @@ export type Transition = {
   rate: number;
   /** Overlap length (seconds of the shared clock). */
   seconds: number;
-  kind: 'beat' | 'trim';
+  kind: 'beat' | 'fade' | 'quick';
 };
+
+/** Overlap when two songs cannot be beat-matched and the outgoing one ends loud. */
+export const QUICK_MIX_SEC = 2;
+/** A fade-out tail shorter than this is an abrupt ending, not a fade. */
+const MIN_FADE_TAIL_SEC = 3;
+/** Loudness (dB vs the song's median) below which the outgoing song counts as fading out. */
+const FADING_DB = -6;
+
+/**
+ * Where the outgoing song's natural fade-out starts: walking back from `end`, the first moment at
+ * or above FADING_DB. Undefined when the song stays loud to the end (abrupt ending) or there is
+ * no loudness data.
+ */
+export function fadeOutStart(a: AudioAnalysis, end: number): number | undefined {
+  const e = a.energy;
+  if (!e?.length) return undefined;
+  let j = Math.min(e.length, Math.floor(end / ENERGY_STEP)) - 1;
+  while (j >= 0 && e[j] < FADING_DB) j--;
+  const start = (j + 1) * ENERGY_STEP;
+  return end - start >= MIN_FADE_TAIL_SEC ? start : undefined;
+}
 
 /**
  * AutoMix for one pair, like a DJ would choose:
  * 1. **beat**: both tracks stream as direct audio with steady grids within 4% tempo: line up
  *    downbeats and time-stretch the incoming track during the overlap (shorter when keys clash);
- * 2. **trim**: skip the outgoing track's silent/faded tail and the incoming track's leading
- *    silence, then blend over the normal fade;
- * 3. undefined: no analysis worth acting on, use the room's plain crossfade.
+ * 2. **fade**: the outgoing song fades out on its own: bring the next one in over that fade,
+ *    never over a loud chorus;
+ * 3. **quick**: the outgoing song ends loud: a short blend right where its music stops (two
+ *    unsynced beats overlapping for long is a trainwreck);
+ * 4. undefined: no analysis of the outgoing song, use the room's plain crossfade.
+ * The incoming song always skips its leading silence.
  */
 export function planTransition(
   outgoing: AudioAnalysis | undefined,
@@ -78,10 +104,20 @@ export function planTransition(
     const beat = planBeatMix(outgoing, incoming, earliest, clash ? Math.min(fadeSec, 6) : fadeSec);
     if (beat) return { ...beat, kind: 'beat' };
   }
-  const end = Math.min(duration, outgoing?.outroStart ?? duration);
-  const exit = Math.max(earliest, end - fadeSec);
   const lead = incoming?.introEnd ?? 0;
   const cue = lead > 0.3 ? lead : 0;
-  if (exit >= duration - fadeSec - 0.5 && cue === 0) return undefined;
-  return { exit, cue, rate: 1, seconds: Math.max(1, Math.min(fadeSec, duration - exit)), kind: 'trim' };
+  if (!outgoing) {
+    if (cue === 0) return undefined;
+    const exit = Math.max(earliest, duration - fadeSec);
+    return { exit, cue, rate: 1, seconds: Math.max(1, Math.min(fadeSec, duration - exit)), kind: 'fade' };
+  }
+  const end = Math.min(duration, outgoing.outroStart ?? duration);
+  const fading = fadeOutStart(outgoing, end);
+  if (fading !== undefined) {
+    const exit = Math.max(earliest, fading, end - fadeSec);
+    return { exit, cue, rate: 1, seconds: Math.max(1, Math.min(fadeSec, end - exit)), kind: 'fade' };
+  }
+  const seconds = Math.min(QUICK_MIX_SEC, fadeSec);
+  const exit = Math.max(earliest, end - seconds);
+  return { exit, cue, rate: 1, seconds: Math.max(1, Math.min(seconds, duration - exit)), kind: 'quick' };
 }

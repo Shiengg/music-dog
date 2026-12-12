@@ -63,10 +63,11 @@ it('recomputes a pending transition if the next upload is removed', () => {
     room.add('host', upload('compatible'), grid(60, 0.49, 0.75));
     room.add('host', upload('different'), grid(60, 0.42));
     room.remove('host', room.queue[0].id);
-    vi.advanceTimersByTime(51_000);
+    // No beat match with the 0.42 s grid: a quick blend where the outgoing track ends.
+    vi.advanceTimersByTime(58_000);
     expect(room.playback.item?.mediaId).toBe('different');
     expect(room.playback.mix).toBeTruthy();
-    expect(room.playback.beatMix).toBeUndefined();
+    expect(room.playback.beatMix?.rate ?? 1).toBe(1);
     expect(room.hasAudioUpload('compatible')).toBe(false);
   } finally {
     room.dispose();

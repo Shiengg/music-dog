@@ -52,18 +52,35 @@ describe('linkSource', () => {
 });
 
 describe('planTransition', () => {
-  it('trims a silent tail and a silent intro when beats cannot be matched', () => {
-    const out = grid(200, 0.5, { outroStart: 185 });
+  /** Loudness per 0.5 s: 0 dB (typical) until `loudUntil`, then `tailDb` until the end. */
+  const energy = (duration: number, loudUntil: number, tailDb: number) =>
+    Array.from({ length: duration * 2 }, (_, i) => (i * 0.5 < loudUntil ? 0 : tailDb));
+
+  it('blends over a natural fade-out and skips the silent intro', () => {
+    const out = grid(200, 0.5, { outroStart: 190, energy: energy(200, 178, -12) });
     const inc = grid(180, 0.42, { introEnd: 2.4 });
     const plan = planTransition(out, inc, { earliest: 100, fadeSec: 10, duration: 200, canBeatMatch: true });
-    expect(plan).toMatchObject({ kind: 'trim', exit: 175, cue: 2.4, rate: 1, seconds: 10 });
+    expect(plan).toMatchObject({ kind: 'fade', exit: 180, cue: 2.4, rate: 1, seconds: 10 });
+  });
+
+  it('never fades over a loud ending: quick blend where the music stops', () => {
+    const out = grid(200, 0.5, { outroStart: 190, energy: energy(200, 190, -40) });
+    const inc = grid(180, 0.42);
+    const plan = planTransition(out, inc, { earliest: 100, fadeSec: 10, duration: 200, canBeatMatch: true });
+    expect(plan).toMatchObject({ kind: 'quick', exit: 188, cue: 0, rate: 1, seconds: 2 });
+  });
+
+  it('a short fade tail is still an abrupt ending', () => {
+    const out = grid(200, 0.5, { outroStart: 190, energy: energy(200, 188, -12) });
+    const plan = planTransition(out, grid(180, 0.42), { earliest: 100, fadeSec: 10, duration: 200, canBeatMatch: true });
+    expect(plan?.kind).toBe('quick');
   });
 
   it('beat-matches only on the direct-audio deck', () => {
     const out = grid(200, 0.5);
     const inc = grid(180, 0.49, { introEnd: 0.75 });
     expect(planTransition(out, inc, { earliest: 100, fadeSec: 10, duration: 200, canBeatMatch: true })?.kind).toBe('beat');
-    expect(planTransition(out, inc, { earliest: 100, fadeSec: 10, duration: 200, canBeatMatch: false })).toMatchObject({ kind: 'trim', cue: 0.75 });
+    expect(planTransition(out, inc, { earliest: 100, fadeSec: 10, duration: 200, canBeatMatch: false })).toMatchObject({ kind: 'quick', cue: 0.75 });
   });
 
   it('shortens the overlap when the keys clash', () => {
@@ -160,8 +177,9 @@ describe('Room with link audio', () => {
       room.add('host', yt('bbbbbbbbbbb'));
       await finish('bbbbbbbbbbb');
       room.report('host', room.playback.item!.id, 120);
-      // Cached analysis: the faded tail (110 s on) is skipped without any download for this track.
-      vi.advanceTimersByTime(room.playback.startedAt + 100_000 - 2_500 + 10 - Date.now());
+      // Cached analysis: the music stops at 110 s (no fade data, so a quick blend just before),
+      // known without any download for this track.
+      vi.advanceTimersByTime(room.playback.startedAt + 108_000 - 2_500 + 10 - Date.now());
       expect(room.playback.item?.mediaId).toBe('bbbbbbbbbbb');
       expect(room.playback.item?.audio).toBeTruthy();
       vi.advanceTimersByTime(30_000);
