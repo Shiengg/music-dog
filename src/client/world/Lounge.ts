@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { RING, ROOM, STAGE } from '../../shared/protocol';
+import { BAR, RING, ROOM, STAGE } from '../../shared/protocol';
 import type { Seat } from '../entities/AvatarManager';
 import type { Box } from './colliders';
 import { connectLounge, SCREEN, type LoungeBuild } from './LoungeScene';
@@ -305,14 +305,6 @@ export function buildLounge(): LoungeBuild {
   sign.rotation.y = Math.PI / 2;
   sign.position.set(ROOM.minX + 0.03, 8.5, -4);
   root.add(sign);
-  const signBar = new THREE.Mesh(
-    new THREE.PlaneGeometry(6.4, 1.6),
-    new THREE.MeshBasicMaterial({ map: neonSignTexture('bar', '#ffb347'), transparent: true, toneMapped: false }),
-  );
-  signBar.rotation.y = -Math.PI / 2;
-  signBar.position.set(ROOM.maxX - 0.03, 7.6, -4.2);
-  root.add(signBar);
-
   const cityWindow = (w: number, h: number) => {
     const g = new THREE.Group();
     const frame = new THREE.Mesh(new RoundedBoxGeometry(0.24, h + 0.4, w + 0.4, 2, 0.05), trimMat);
@@ -441,15 +433,16 @@ export function buildLounge(): LoungeBuild {
     root.add(marquee);
   }
 
-  // bar along the right wall: two counter modules + six stools
-  const barX = ROOM.maxX - 3.1;
-  for (const z of [-6, -2.2]) {
-    const bar = buildBar(darkMetal, brass, warmGlow);
-    bar.root.position.set(barX, 0, z);
-    root.add(bar.root);
-  }
-  box(barX - 0.1, -4.1, 1.9, 3.95);
-  const stoolMat = velvet('#c2416b');
+  // The bar faces the room, with its backbar fitted against the right wall.
+  const barX = BAR.counterX;
+  const barZ = -4.1;
+  const bar = buildBar(darkMetal, warmGlow);
+  bar.position.set(barX, 0, barZ);
+  bar.rotation.y = -Math.PI / 2;
+  root.add(bar);
+  box(barX - 0.1, barZ, 1.9, 3.95);
+  box(ROOM.maxX - 0.34, barZ, 0.34, 4.1);
+  const stoolMat = velvet('#80304c');
   for (let i = 0; i < 6; i++) {
     const z = -7.4 + i * 1.3;
     const stool = buildStool(brass, stoolMat);
@@ -833,60 +826,96 @@ function buildCoffeeTable(brass: THREE.Material, metal: THREE.Material): THREE.G
   return g;
 }
 
-function buildBar(metal: THREE.Material, brass: THREE.Material, glow: THREE.Material) {
-  const root = new THREE.Group();
-  const counter = new THREE.Mesh(
-    new RoundedBoxGeometry(1.1, 1.15, 3.6, 3, 0.06),
-    new THREE.MeshStandardMaterial({ color: '#3b2230', roughness: 0.6 }),
-  );
-  counter.position.set(-1.4, 0.575, 0);
-  const top = new THREE.Mesh(
-    new RoundedBoxGeometry(1.35, 0.08, 3.8, 2, 0.03),
-    new THREE.MeshStandardMaterial({ color: '#efe6f2', roughness: 0.15, metalness: 0.1 }),
-  );
-  top.position.set(-1.4, 1.19, 0);
-  const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 3.5, 8), brass);
-  rail.rotation.x = Math.PI / 2;
-  rail.position.set(-2.05, 0.2, 0);
-  const glowStrip = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.05, 3.5), glow);
-  glowStrip.position.set(-1.96, 1.08, 0);
-  root.add(counter, top, rail, glowStrip);
+function buildBar(metal: THREE.Material, glow: THREE.Material): THREE.Group {
+  const bar = new THREE.Group();
+  bar.name = 'bar';
+  const walnut = new THREE.MeshStandardMaterial({
+    color: '#653627', roughness: 0.61, emissive: '#653627', emissiveIntensity: 0.22,
+  });
+  const stone = new THREE.MeshStandardMaterial({
+    color: '#332c38', roughness: 0.27, metalness: 0.14, emissive: '#332c38', emissiveIntensity: 0.16,
+  });
+  const bronze = new THREE.MeshStandardMaterial({
+    color: '#bf8650', roughness: 0.37, metalness: 0.52, emissive: '#bf8650', emissiveIntensity: 0.22,
+  });
+  const niche = new THREE.MeshStandardMaterial({
+    color: '#56333a', roughness: 0.75, emissive: '#b66d43', emissiveIntensity: 0.26,
+  });
 
-  // back shelf
-  const shelf = new THREE.Mesh(
-    new RoundedBoxGeometry(0.6, 2.6, 3.8, 2, 0.04),
-    new THREE.MeshStandardMaterial({ color: '#1a1220', roughness: 0.7 }),
-  );
-  shelf.position.set(1.4, 1.3, 0);
-  root.add(shelf);
-  const boardGeo = new THREE.BoxGeometry(0.5, 0.04, 3.6);
-  for (const y of [1.0, 1.7, 2.4]) {
-    const board = new THREE.Mesh(boardGeo, brass);
-    board.position.set(1.05, y, 0);
-    root.add(board);
+  const panel = (material: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+    mesh.position.set(x, y, z);
+    bar.add(mesh);
+  };
+
+  const counter = new THREE.Mesh(new RoundedBoxGeometry(7.6, 1.13, 1.1, 2, 0.06), metal);
+  counter.position.set(0, 0.565, 1.4);
+  const top = new THREE.Mesh(new RoundedBoxGeometry(7.72, 0.12, 1.35, 2, 0.055), stone);
+  top.position.set(0, 1.19, 1.4);
+  bar.add(counter, top);
+
+  // Warm light traces the edge of the stone and picks out the walnut ribs.
+  const rib = new THREE.BoxGeometry(0.108, 0.84, 0.07);
+  for (let i = 0; i < 47; i++) {
+    const slat = new THREE.Mesh(rib, walnut);
+    slat.position.set((i - 23) * 0.16, 0.59, 1.959);
+    bar.add(slat);
   }
-  const bottleColors = ['#7bd88f', '#ffb347', '#ff6b9d', '#6c8cff', '#f5f0e8'];
-  const bottleGeo = new THREE.CylinderGeometry(0.07, 0.08, 0.38, 10);
-  const neckGeo = new THREE.CylinderGeometry(0.025, 0.04, 0.14, 8);
-  // One merged mesh per bottle colour keeps the shelf at 5 draw calls instead of 44.
-  const byColor = new Map<string, THREE.BufferGeometry[]>();
-  let k = 0;
-  for (const y of [1.0, 1.7]) {
-    for (let z = -1.6; z <= 1.6; z += 0.32) {
-      const color = bottleColors[k++ % bottleColors.length];
-      const bz = z + (k % 2) * 0.05;
-      const list = byColor.get(color) ?? [];
-      list.push(bottleGeo.clone().translate(1.0, y + 0.21, bz), neckGeo.clone().translate(1.0, y + 0.47, bz));
-      byColor.set(color, list);
+  panel(glow, 7.48, 0.034, 0.024, 0, 1.055, 1.963);
+  panel(bronze, 7.4, 0.048, 0.04, 0, 0.17, 1.99);
+
+  // A framed backbar brings the neon and shelves into one composition.
+  panel(metal, 8.18, 5.45, 0.17, 0, 2.725, -2.99);
+  panel(walnut, 8.02, 1.08, 0.54, 0, 0.54, -2.72);
+  panel(stone, 8.12, 0.1, 0.64, 0, 1.13, -2.72);
+  panel(walnut, 8.18, 0.18, 0.62, 0, 5.41, -2.73);
+  panel(bronze, 8.0, 0.032, 0.035, 0, 5.29, -2.405);
+  panel(niche, 7.98, 2.55, 0.04, 0, 2.46, -2.88);
+  for (const x of [-4, -1.31, 1.31, 4]) {
+    panel(walnut, 0.16, 4.18, 0.54, x, 3.27, -2.72);
+  }
+  for (const y of [1.26, 2.45, 3.66]) {
+    panel(walnut, 7.96, 0.085, 0.58, 0, y, -2.68);
+    panel(y === 1.26 ? bronze : glow, 7.86, 0.03, 0.035, 0, y - 0.04, -2.43);
+  }
+
+  const marquee = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.2, 1.3),
+    new THREE.MeshBasicMaterial({
+      map: neonSignTexture('bar', '#ffae65'), transparent: true, depthWrite: false, toneMapped: false,
+    }),
+  );
+  marquee.position.set(0, 4.52, -2.866);
+  bar.add(marquee);
+  for (const x of [-2.36, 2.36]) {
+    panel(bronze, 1.34, 0.023, 0.034, x, 4.5, -2.86);
+  }
+
+  // Varied silhouettes in grouped rows read as bottles from across the room.
+  const bottleGeo = new THREE.CylinderGeometry(0.08, 0.095, 0.38, 10);
+  const neckGeo = new THREE.CylinderGeometry(0.029, 0.046, 0.17, 8);
+  const colors = ['#c27c3b', '#66886d', '#a74e55', '#7377a6'];
+  const bottles = colors.map((): THREE.BufferGeometry[] => []);
+  for (const [row, y] of [1.305, 2.495].entries()) {
+    for (const [bay, center] of [-2.65, 0, 2.65].entries()) {
+      for (let i = 0; i < 7; i++) {
+        const height = [1.24, 0.85, 1.08, 0.94][(i + row + bay) % 4];
+        const x = center + (i - 3) * 0.3;
+        const z = -2.63 + (i % 2) * 0.08;
+        const group = bottles[(Math.floor(i / 2) + row + bay) % colors.length];
+        group.push(
+          bottleGeo.clone().scale(1, height, 1).translate(x, y + 0.19 * height, z),
+          neckGeo.clone().translate(x, y + 0.38 * height + 0.08, z),
+        );
+      }
     }
   }
-  root.traverse((o) => (o.castShadow = true));
-  for (const [color, geos] of byColor) {
-    const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.55, roughness: 0.1, transparent: true, opacity: 0.85 });
-    root.add(new THREE.Mesh(mergeGeometries(geos), mat));
-  }
-  void metal;
-  return { root };
+  bottles.forEach((geometries, i) => {
+    const color = colors[i];
+    const glass = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.46, roughness: 0.28 });
+    bar.add(new THREE.Mesh(mergeGeometries(geometries), glass));
+  });
+  return bar;
 }
 
 function buildStool(brass: THREE.Material, seat: THREE.Material): THREE.Group {
@@ -897,8 +926,8 @@ function buildStool(brass: THREE.Material, seat: THREE.Material): THREE.Group {
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.015, 6, 20), brass);
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.35;
-  const cushion = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.22, 0.1, 24), seat);
-  cushion.position.y = 0.84;
+  const cushion = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.14, 24), seat);
+  cushion.position.y = 0.82;
   g.add(pole, base, ring, cushion);
   g.traverse((o) => (o.castShadow = true));
   return g;
