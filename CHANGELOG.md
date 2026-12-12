@@ -7,6 +7,14 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.9.3] - 2026-12-12
+
+### Changed
+
+- The room uses much less GPU, so fanless laptops such as the MacBook Air stay cool. The stage and ring lights are now soft glow patches that still follow the track colour, and the "Cao" (high) preset renders at 1.25x instead of 1.5x. GPU time per frame dropped by about 44% (`src/client/world/Lounge.ts`, `src/client/game/LoungeGame.ts`).
+- The room redraws at 30 FPS when nothing has moved for 2 seconds and at 20 FPS while the browser window is not focused. Any movement, input, DJ effect or pool shot brings full speed back at once.
+- The highest FPS limit is now 90 instead of 120. A saved 120 becomes 90.
+
 ## [1.9.2] - 2026-12-12
 
 ### Changed
