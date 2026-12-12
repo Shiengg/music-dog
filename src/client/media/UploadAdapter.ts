@@ -6,6 +6,7 @@ export class UploadAdapter implements PlayerAdapter {
   onError: PlayerAdapter['onError'] = null;
   private readonly audio = new Audio();
   private gain: GainNode | undefined;
+  private bass: BiquadFilterNode | undefined;
   private pendingSeek: number | undefined;
 
   constructor(container: HTMLElement) {
@@ -23,7 +24,18 @@ export class UploadAdapter implements PlayerAdapter {
   connect(context: AudioContext): void {
     if (this.gain) return;
     this.gain = context.createGain();
-    context.createMediaElementSource(this.audio).connect(this.gain).connect(context.destination);
+    // Low-shelf "bass knob" for DJ-style bass swaps; flat (0 dB) unless a mix turns it down.
+    this.bass = context.createBiquadFilter();
+    this.bass.type = 'lowshelf';
+    this.bass.frequency.value = 200;
+    this.bass.gain.value = 0;
+    context.createMediaElementSource(this.audio).connect(this.bass).connect(this.gain).connect(context.destination);
+  }
+
+  /** Bass level in dB (0 = untouched, about -24 = killed). Needs the AudioContext graph. */
+  setBass(db: number): void {
+    if (!this.bass || Math.abs(this.bass.gain.value - db) < 0.05) return;
+    this.bass.gain.setTargetAtTime(db, this.bass.context.currentTime, 0.03);
   }
 
   load(item: QueueItem, startSec: number, play: boolean): void {

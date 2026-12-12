@@ -4,7 +4,7 @@ import type { PlayerAdapter } from './PlayerAdapter';
 import { SoundCloudAdapter } from './SoundCloudAdapter';
 import { YouTubeAdapter } from './YouTubeAdapter';
 import { UploadAdapter } from './UploadAdapter';
-import { playbackPosition } from '../../shared/playbackTime';
+import { beatMixRate, playbackPosition } from '../../shared/playbackTime';
 
 export type SyncStatus = {
   drift: number; // seconds, actual - expected (positive = ahead)
@@ -26,6 +26,8 @@ const SEEK_COOLDOWN_MS = 3000;
 const LIVE_BROKEN_S = 4;
 const LIVE_STALL_S = 25;
 const FADE_STEP_MS = 50;
+/** Low-shelf cut for the bassline that is not leading during a DJ blend. */
+const BASS_CUT_DB = -24;
 
 /**
  * iOS ignores volume changes on embedded players (the hardware buttons own the volume), so a
@@ -346,18 +348,13 @@ export class SyncEngine {
 
   private applyUploadRate(deck: Deck, pb: Playback): void {
     if (deck.active !== deck.upload) return;
-    const mix = pb.beatMix;
-    const remaining = mix ? pb.startedAt + mix.seconds * 1000 - this.clock.now() : 0;
-    deck.upload.setRate(mix && remaining > 0 ? mix.rate : 1);
-    if (remaining > 0) deck.rateTimer = setTimeout(() => deck.upload.setRate(1), remaining);
+    // The sync loop follows the glide from here (every tick, and every 250 ms during a fade).
+    deck.upload.setRate(this.uploadBaseRate(pb));
   }
 
-  /** The direct deck's nominal rate now: the beat-mix stretch during its overlap, else 1. */
+  /** The direct deck's nominal rate now: the beat-mix stretch, its glide back, then 1. */
   private uploadBaseRate(pb: Pick<Playback, 'startedAt' | 'beatMix'>): number {
-    const mix = pb.beatMix;
-    if (!mix) return 1;
-    const t = this.clock.now();
-    return t >= pb.startedAt && t < pb.startedAt + mix.seconds * 1000 ? mix.rate : 1;
+    return beatMixRate(pb.beatMix, (this.clock.now() - pb.startedAt) / 1000);
   }
 
   /**
@@ -416,9 +413,21 @@ export class SyncEngine {
         this.nudgeUpload(out.deck, playbackPosition(out.timeline, now), this.uploadBaseRate(out.timeline));
       }
     }
-    // Equal-power curve: the sum stays about as loud as one track all the way through.
-    this.setGain(out.deck, Math.cos((u * Math.PI) / 2));
-    this.setGain(this.deck, Math.sin((u * Math.PI) / 2));
+    const swap = this.playback.beatMix?.swap;
+    if (swap !== undefined && swap * 1000 < out.ms) {
+      // DJ blend: the new track rises with its bass cut while the old one plays on; on the swap
+      // downbeat the basslines trade places (over ~0.4 s), then the old track fades away.
+      const w = (swap * 1000) / out.ms;
+      const k = Math.min(1, Math.max(0, (now - out.start - swap * 1000) / 400 + 0.5));
+      this.setGain(this.deck, u < w ? Math.sin(((u / w) * Math.PI) / 2) : 1);
+      this.setGain(out.deck, u < w ? 1 : Math.cos((((u - w) / (1 - w)) * Math.PI) / 2));
+      this.deck.upload.setBass(BASS_CUT_DB * (1 - k));
+      out.deck.upload.setBass(BASS_CUT_DB * k);
+    } else {
+      // Equal-power curve: the sum stays about as loud as one track all the way through.
+      this.setGain(out.deck, Math.cos((u * Math.PI) / 2));
+      this.setGain(this.deck, Math.sin((u * Math.PI) / 2));
+    }
     this.showVideo(out.deck, 1 - u);
     this.showVideo(this.deck, u);
     if (u >= 1) this.endMix();
@@ -433,6 +442,8 @@ export class SyncEngine {
     out.deck.stop();
     this.setGain(out.deck, 1);
     this.setGain(this.deck, 1);
+    out.deck.upload.setBass(0);
+    this.deck.upload.setBass(0);
     this.showVideo(this.deck, 1);
   }
 

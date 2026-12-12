@@ -26,6 +26,13 @@ export type AnalysisResult = {
    * from a loud, abrupt ending.
    */
   energy: number[];
+  /**
+   * Per downbeat (same order as `downbeats`): how surely that bar's grid sits on the music, 0–1.
+   * The share of onset energy on the beats versus half-way between them, using the kick band when
+   * the bar has a kick drum and the full band otherwise. Around 0.5 means the grid could be half
+   * a beat out; a long beat-matched blend needs high values on both sides.
+   */
+  barConfidence: number[];
 };
 
 /** Seconds per `energy` value. */
@@ -369,6 +376,7 @@ export function analyzePcm(pcm: Float32Array, sr: number): AnalysisResult {
   let beats: number[] = [];
   let downbeats: number[] = [];
   let bpm: number | null = null;
+  let barConfidence: number[] = [];
   if (period) {
     // The flux of frame t describes the window centred half a frame later.
     const offset = ONSET_N / 2 / sr;
@@ -408,11 +416,41 @@ export function analyzePcm(pcm: Float32Array, sr: number): AnalysisResult {
       });
       const k = phase.indexOf(Math.max(...phase));
       downbeats = beats.filter((_, i) => i % 4 === k);
+      barConfidence = gridConfidence(beats, k, env, low, (t) => (t - offset) * fps);
       const gaps = beats.slice(1).map((t, i) => t - beats[i]).sort((a, b) => a - b);
       bpm = Math.round((60 / gaps[Math.floor(gaps.length / 2)]) * 10) / 10;
     } else {
       beats = [];
     }
   }
-  return { duration, beats, downbeats, bpm, key: estimateKey(pcm, sr), introEnd, outroStart, energy };
+  return { duration, beats, downbeats, bpm, key: estimateKey(pcm, sr), introEnd, outroStart, energy, barConfidence };
+}
+
+function gridConfidence(
+  beats: number[], first: number, env: Float64Array, low: Float64Array, frameAt: (t: number) => number,
+): number[] {
+  const peak = (arr: Float64Array, t: number) => {
+    const f = Math.round(frameAt(t));
+    return Math.max(arr[f - 1] ?? 0, arr[f] ?? 0, arr[f + 1] ?? 0);
+  };
+  let lowMean = 0;
+  for (const v of low) lowMean += v;
+  lowMean /= low.length || 1;
+  const out: number[] = [];
+  for (let i = first; i < beats.length; i += 4) {
+    let lowOn = 0, lowOff = 0, on = 0, off = 0, n = 0;
+    for (let j = i; j < Math.min(i + 4, beats.length - 1); j++) {
+      const half = beats[j] + (beats[j + 1] - beats[j]) / 2;
+      lowOn += peak(low, beats[j]);
+      lowOff += peak(low, half);
+      on += peak(env, beats[j]);
+      off += peak(env, half);
+      n++;
+    }
+    if (!n) { out.push(0); continue; }
+    const kick = lowOn / n > 1.5 * lowMean;
+    const share = kick ? lowOn / (lowOn + lowOff || 1) : on / (on + off || 1);
+    out.push(Math.round(share * 100) / 100);
+  }
+  return out;
 }

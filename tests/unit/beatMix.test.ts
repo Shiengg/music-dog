@@ -14,11 +14,18 @@ function upload(id: string): NewItem {
 
 afterEach(() => vi.useRealTimers());
 
-it('aligns compatible downbeats and declines a large tempo difference', () => {
+it('blends a whole phrase ending with the outgoing music, swaps bass halfway and glides back', () => {
   const current = grid(60, 0.5);
   const plan = planBeatMix(current, grid(60, 0.49, 0.75), 40, 10);
-  expect(plan).toMatchObject({ exit: 50, cue: 0.75, seconds: 10 });
+  // 16 bars (32 s) do not fit after 40 s, so 8 bars (16 s) that end exactly at 60 s.
+  expect(plan).toMatchObject({ exit: 44, cue: 0.75, seconds: 16, swap: 8 });
   expect(plan?.rate).toBeCloseTo(0.98);
+  expect(plan?.ramp).toBeCloseTo(8 * 4 * 0.49);
+  // Same tempo: no glide needed. A long song gets the full 16-bar blend.
+  expect(planBeatMix(grid(200, 0.5), grid(200, 0.5), 100, 10)).toMatchObject({ exit: 168, seconds: 32, swap: 16, ramp: 0 });
+  // A short AutoMix setting keeps the blend to 8 bars.
+  expect(planBeatMix(grid(200, 0.5), grid(200, 0.5), 100, 5)?.seconds).toBe(16);
+  // 0.5 → 0.42 s beats is a 16% tempo change: too much to stretch.
   expect(planBeatMix(current, grid(60, 0.42), 40, 10)).toBeUndefined();
   expect(planBeatMix(current, { duration: 60, beats: [], downbeats: [] }, 40, 10)).toBeUndefined();
 });
@@ -32,14 +39,20 @@ it('uses one timeline for beat mix position, duration, and pause/resume', () => 
     room.add('host', upload('one'), grid(60, 0.5));
     room.add('host', upload('two'), grid(60, 0.49, 0.75));
     const startedAt = room.playback.startedAt;
-    vi.advanceTimersByTime(startedAt + 50_000 - 2_500 - Date.now());
+    vi.advanceTimersByTime(startedAt + 44_000 - 2_500 - Date.now());
     const plan = room.playback;
-    expect(plan.startedAt).toBe(startedAt + 50_000);
-    expect(plan.beatMix?.cue).toBe(0.75);
+    expect(plan.startedAt).toBe(startedAt + 44_000);
+    expect(plan.beatMix).toMatchObject({ cue: 0.75, seconds: 16, swap: 8 });
     expect(plan.mix?.item.mediaId).toBe('one');
-    const endOfFade = plan.startedAt + 10_000;
-    expect(playbackPosition(plan, endOfFade)).toBeCloseTo(10.55);
-    expect(playbackTimeAt(plan, 10.55)).toBeCloseTo(endOfFade);
+    const endOfFade = plan.startedAt + 16_000;
+    expect(playbackPosition(plan, endOfFade)).toBeCloseTo(0.75 + 16 * 0.98);
+    expect(playbackTimeAt(plan, 0.75 + 16 * 0.98)).toBeCloseTo(endOfFade);
+    // The glide back to normal speed covers ramp × the average of 0.98 and 1.
+    const ramp = plan.beatMix!.ramp!;
+    const endOfGlide = endOfFade + ramp * 1000;
+    expect(playbackPosition(plan, endOfGlide)).toBeCloseTo(0.75 + 16 * 0.98 + ramp * 0.99);
+    expect(playbackPosition(plan, endOfGlide + 3000)).toBeCloseTo(0.75 + 16 * 0.98 + ramp * 0.99 + 3);
+    expect(playbackTimeAt(plan, 0.75 + 16 * 0.98 + ramp * 0.5)).toBeGreaterThan(endOfFade);
     vi.advanceTimersByTime(7_500);
     expect(room.position()).toBeCloseTo(5.65);
     room.pause('host');

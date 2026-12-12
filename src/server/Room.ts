@@ -758,7 +758,13 @@ export class Room {
       pausedAt: null,
       duration: next ? this.audioAnalyses.get(next)?.duration ?? null : null,
       mix: fade,
-      ...(beat && fade && { beatMix: { cue: beat.cue, rate: beat.rate, seconds: fade.fadeMs / 1000 } }),
+      ...(beat && fade && {
+        beatMix: {
+          cue: beat.cue, rate: beat.rate, seconds: fade.fadeMs / 1000,
+          ...(beat.ramp && { ramp: beat.ramp }),
+          ...(beat.swap !== undefined && beat.swap < fade.fadeMs / 1000 - 0.5 && { swap: beat.swap }),
+        },
+      }),
     };
     if (reason) this.system(reason);
     this.queueChanged();

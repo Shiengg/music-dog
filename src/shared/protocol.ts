@@ -289,8 +289,12 @@ export type Playback = {
   /** Seconds into the track when paused, or null while playing. */
   pausedAt: number | null;
   duration: number | null;
-  /** Incoming audio starts at a cue and plays at this rate until the overlap ends. */
-  beatMix?: { cue: number; rate: number; seconds: number };
+  /**
+   * Incoming audio starts at a cue and plays at `rate` until the overlap ends (`seconds`), then
+   * glides linearly back to 1 over `ramp` seconds. `swap` (seconds into the overlap) is where a
+   * beat-matched mix hands the bassline from the outgoing track to this one.
+   */
+  beatMix?: { cue: number; rate: number; seconds: number; ramp?: number; swap?: number };
   /**
    * AutoMix: the previous track still fading out under this one. It keeps playing on its own clock
    * (`startedAt`); its volume ramps down from this track's `startedAt` over `fadeMs`.

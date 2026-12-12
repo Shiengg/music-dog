@@ -88,7 +88,10 @@ describe('planTransition', () => {
     const inc = grid(180, 0.5, { key: { tonic: 6, mode: 'major', camelot: '2B' } });
     const plan = planTransition(out, inc, { earliest: 100, fadeSec: 10, duration: 200, canBeatMatch: true });
     expect(plan?.kind).toBe('beat');
-    expect(plan!.seconds).toBeLessThanOrEqual(6);
+    // 8 bars instead of the 16 a compatible pair gets.
+    expect(plan!.seconds).toBe(16);
+    const friendly = grid(180, 0.5, { key: { tonic: 7, mode: 'major', camelot: '9B' } });
+    expect(planTransition(out, friendly, { earliest: 100, fadeSec: 10, duration: 200, canBeatMatch: true })?.seconds).toBe(32);
   });
 
   it('does nothing special without analysis', () => {

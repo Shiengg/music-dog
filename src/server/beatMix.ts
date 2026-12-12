@@ -12,7 +12,25 @@ export type AudioAnalysis = {
   outroStart?: number;
   /** Loudness per ENERGY_STEP seconds, dB relative to the song's median. */
   energy?: number[];
+  /** Per downbeat: how surely the bar's grid sits on the music, 0–1 (see analyzePcm). */
+  barConfidence?: number[];
 };
+
+/**
+ * Whether the grid can be trusted over [from, to): a long blend on a grid that is half a beat out
+ * is a trainwreck. Analyses without confidence data (older uploads) are trusted as before.
+ */
+export function gridTrusted(a: AudioAnalysis, from: number, to: number): boolean {
+  const conf = a.barConfidence;
+  if (!conf?.length) return true;
+  const bars = conf.filter((_, i) => a.downbeats[i] >= from - 0.05 && a.downbeats[i] < to - 0.05);
+  if (!bars.length) return false;
+  // Music with strong off-beats (hi-hats, off-beat basslines) sits near 0.5 even on a correct
+  // grid, so only clear evidence counts against it: a bar with most of its energy between the
+  // beats, or many bars leaning that way.
+  const leaning = bars.filter((v) => v < 0.45).length;
+  return Math.min(...bars) >= 0.25 && leaning <= bars.length / 4;
+}
 
 function stableBeatPeriod(beats: number[], downbeat: number, end: number): number | undefined {
   const grid = beats.filter((beat) => beat >= downbeat - 0.03 && beat <= end + 0.03);
@@ -23,28 +41,61 @@ function stableBeatPeriod(beats: number[], downbeat: number, end: number): numbe
   return period;
 }
 
-export function planBeatMix(outgoing: AudioAnalysis, incoming: AudioAnalysis, earliest: number, fadeSec: number) {
-  const target = Math.min(outgoing.duration, outgoing.outroStart ?? outgoing.duration) - fadeSec;
-  const entryLimit = (incoming.introEnd ?? 0) + 6;
-  const exits = outgoing.downbeats
-    .filter((cue) => cue >= earliest && cue >= target - 2 && cue <= target + 2)
-    .sort((a, b) => Math.abs(a - target) - Math.abs(b - target));
-  for (const exit of exits) {
-    // Only the overlap has to be steady: the fade tail after it can be loose.
-    const outPeriod = stableBeatPeriod(outgoing.beats, exit, Math.min(outgoing.duration, exit + fadeSec));
-    if (!outPeriod) continue;
-    const bars = Math.floor(Math.min(fadeSec, outgoing.duration - exit) / (4 * outPeriod));
-    if (bars < 2) continue;
-    const seconds = bars * 4 * outPeriod;
-    for (const cue of incoming.downbeats) {
-      if (cue > entryLimit) break;
-      const inPeriod = stableBeatPeriod(incoming.beats, cue, cue + seconds * 1.04);
-      if (!inPeriod || Math.abs(inPeriod / outPeriod - 1) > 0.04) continue;
-      if (cue + seconds * inPeriod / outPeriod + 5 >= incoming.duration) continue;
-      // Require 4/4 bar spacing around each candidate as well as a stable beat interval.
+/** Largest tempo change for a beat-matched blend (pitch is preserved by the browser). */
+export const MAX_TEMPO_CHANGE = 0.08;
+/** Longest beat-matched blend, so a slow song does not lose a whole verse. */
+export const MAX_BLEND_SEC = 36;
+/** After the blend, the incoming song glides back to its own tempo over this many bars. */
+const GLIDE_BARS = 8;
+
+const typicalPeriod = (a: AudioAnalysis): number | undefined => {
+  if (a.bpm) return 60 / a.bpm;
+  if (a.beats.length < 2) return;
+  return (a.beats.at(-1)! - a.beats[0]) / (a.beats.length - 1);
+};
+
+/**
+ * A DJ-style blend: the incoming song enters on a downbeat, time-stretched to the outgoing tempo,
+ * and the overlap is a whole phrase (16 or 8 bars, 4 as a last resort) that ends where the
+ * outgoing music ends. Halfway through, on a downbeat, the basslines swap (`swap`). Afterwards
+ * the incoming song glides back to its own tempo over 8 bars (`ramp`) instead of jumping.
+ * `fadeSec` is the room's AutoMix length: short settings get shorter phrases. On a key clash the
+ * melodic overlap is kept to 8 bars.
+ */
+export function planBeatMix(outgoing: AudioAnalysis, incoming: AudioAnalysis, earliest: number, fadeSec: number, clash = false) {
+  const end = Math.min(outgoing.duration, outgoing.outroStart ?? outgoing.duration);
+  const entryLimit = (incoming.introEnd ?? 0) + 8;
+  const outGuess = typicalPeriod(outgoing);
+  const inGuess = typicalPeriod(incoming);
+  if (!outGuess || !inGuess || Math.abs(inGuess / outGuess - 1) > MAX_TEMPO_CHANGE + 0.01) return;
+  let phrases = fadeSec <= 5 ? [8, 4] : [16, 8, 4];
+  if (clash) phrases = phrases.filter((bars) => bars <= 8);
+  for (const bars of phrases) {
+    const guess = bars * 4 * outGuess;
+    if (guess > Math.min(MAX_BLEND_SEC, outgoing.duration / 3)) continue;
+    // Latest exits first: the blend should finish where the outgoing music ends, not earlier.
+    const exits = outgoing.downbeats
+      .filter((d) => d >= earliest && d + guess <= end + 0.5 && d + guess >= end - 4 * 4 * outGuess)
+      .reverse();
+    for (const exit of exits) {
+      const outPeriod = stableBeatPeriod(outgoing.beats, exit, exit + guess);
+      if (!outPeriod) continue;
+      const seconds = bars * 4 * outPeriod;
+      if (exit + seconds > outgoing.duration) continue;
       if (!outgoing.downbeats.some((beat) => Math.abs(beat - exit - outPeriod * 4) < 0.05)) continue;
-      if (!incoming.downbeats.some((beat) => Math.abs(beat - cue - inPeriod * 4) < 0.05)) continue;
-      return { exit, cue, rate: inPeriod / outPeriod, seconds };
+      if (!gridTrusted(outgoing, exit, exit + seconds)) continue;
+      for (const cue of incoming.downbeats) {
+        if (cue > entryLimit) break;
+        const inPeriod = stableBeatPeriod(incoming.beats, cue, cue + (seconds * inGuess) / outGuess);
+        if (!inPeriod) continue;
+        const rate = inPeriod / outPeriod;
+        if (Math.abs(rate - 1) > MAX_TEMPO_CHANGE) continue;
+        if (!incoming.downbeats.some((beat) => Math.abs(beat - cue - inPeriod * 4) < 0.05)) continue;
+        if (!gridTrusted(incoming, cue, cue + seconds * rate)) continue;
+        const ramp = Math.abs(rate - 1) < 0.002 ? 0 : GLIDE_BARS * 4 * inPeriod;
+        if (cue + seconds * rate + ramp + 10 >= incoming.duration) continue;
+        return { exit, cue, rate, seconds, ramp, swap: (bars / 2) * 4 * outPeriod };
+      }
     }
   }
 }
@@ -58,6 +109,10 @@ export type Transition = {
   rate: number;
   /** Overlap length (seconds of the shared clock). */
   seconds: number;
+  /** Beat mixes: seconds after the overlap for the tempo to glide back to 1. */
+  ramp?: number;
+  /** Beat mixes: seconds into the overlap where the basslines swap. */
+  swap?: number;
   kind: 'beat' | 'fade' | 'quick';
 };
 
@@ -84,8 +139,8 @@ export function fadeOutStart(a: AudioAnalysis, end: number): number | undefined 
 
 /**
  * AutoMix for one pair, like a DJ would choose:
- * 1. **beat**: both tracks stream as direct audio with steady grids within 4% tempo: line up
- *    downbeats and time-stretch the incoming track during the overlap (shorter when keys clash);
+ * 1. **beat**: both tracks stream as direct audio with steady grids within 8% tempo: a phrase-long
+ *    blend with a bass swap (see planBeatMix);
  * 2. **fade**: the outgoing song fades out on its own: bring the next one in over that fade,
  *    never over a loud chorus;
  * 3. **quick**: the outgoing song ends loud: a short blend right where its music stops (two
@@ -101,7 +156,7 @@ export function planTransition(
   const { earliest, fadeSec, duration, canBeatMatch } = opts;
   if (outgoing && incoming && canBeatMatch) {
     const clash = !keysCompatible(outgoing.key, incoming.key);
-    const beat = planBeatMix(outgoing, incoming, earliest, clash ? Math.min(fadeSec, 6) : fadeSec);
+    const beat = planBeatMix(outgoing, incoming, earliest, fadeSec, clash);
     if (beat) return { ...beat, kind: 'beat' };
   }
   const lead = incoming?.introEnd ?? 0;

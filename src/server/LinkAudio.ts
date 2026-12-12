@@ -13,7 +13,7 @@ import type { AnalysisResult } from './audio/analyze';
 const run = promisify(execFile);
 
 /** Bump when the analyzer changes so stale cached results are recomputed. */
-export const ANALYZER_VERSION = 2;
+export const ANALYZER_VERSION = 3;
 const SAMPLE_RATE = 22050;
 const MAX_SECONDS = 900;
 const MAX_JOBS = 2;
