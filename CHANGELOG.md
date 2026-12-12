@@ -7,6 +7,17 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.11.0] - 2026-12-12
+
+### Changed
+
+- AutoMix beat matches are now DJ-style blends. The overlap is a whole phrase (16 or 8 bars, up to 36 s) and ends where the outgoing song's music ends. The new song comes in with its bass cut, the two basslines swap on the middle downbeat, and then the old song fades out. Afterwards the new song glides back to its own tempo over 8 bars instead of jumping (`src/server/beatMix.ts`, `src/client/media/SyncEngine.ts`, `src/shared/playbackTime.ts`).
+- Beat matching accepts tempo differences up to 8%, up from 4%, with pitch preserved.
+
+### Fixed
+
+- AutoMix no longer runs a long blend on a beat grid that is half a beat out. The analysis now scores each bar's grid, and blends fall back to a short transition where the grid looks off-beat. Tracks analyzed by earlier versions are re-analyzed the next time they are queued.
+
 ## [1.10.1] - 2026-12-12
 
 ### Fixed
