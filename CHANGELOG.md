@@ -7,6 +7,22 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.12.0] - 2026-12-12
+
+### Changed
+
+- Busy rooms run much better on slower CPUs. Each avatar's body is now one mesh per joint instead of one per shape, and a per-vertex part slot keeps every part's colour and shine, so avatars look the same while costing about 9 draw calls instead of 24 (6 shadow casters instead of 23). Face and neck accessories no longer cast shadows; theirs fell inside the body's own shadow. With 16 people on the medium preset a frame takes about 361 draw calls instead of 591. With the CPU throttled 4x, render time per frame dropped from 11.9 to 7.4 ms, and at 6x the room holds 60 FPS instead of 49 (`src/client/entities/Avatar.ts`).
+- Name labels no longer recompute every object's world position a second time each frame (`src/client/game/LoungeGame.ts`).
+- The stage screen paints its idle and SoundCloud backgrounds (blurred cover, titles) once instead of 8 times a second. A redraw with cover art went from about 10.6 ms to 3 ms, and the picture is pixel-identical (`src/client/world/StageScreen.ts`).
+
+### Added
+
+- On a slow device the medium preset first softens the resolution to 0.85x, then 0.75x, and keeps its lighting, shadows and effects. If frames are still slow there for about 8 seconds and you never picked a preset, the room switches to "Thấp" and says so. If you did pick one, it suggests a lighter preset once per visit (`src/client/game/AdaptiveResolution.ts`, `src/client/App.ts`).
+
+### Fixed
+
+- A 90 FPS limit on a 60 Hz screen no longer lowers the resolution. The frame budget now accounts for the display's refresh rate (`src/core/Loop.ts`).
+
 ## [1.11.0] - 2026-12-12
 
 ### Changed
