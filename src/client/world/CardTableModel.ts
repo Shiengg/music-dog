@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { CARD_TABLE, cardSeats } from '../../shared/cardLayout';
-import { CARD_GAMES, cardLabel, suit, type Card, type CardTableView } from '../../shared/cardTable';
+import { CARD_GAMES, rank, suit, type Card, type CardTableView } from '../../shared/cardTable';
 import { fabricTexture, neonSignTexture } from './textures';
 import type { Box } from './colliders';
 
@@ -18,9 +18,74 @@ const MAX_CHAIRS = Math.max(...Object.values(CARD_GAMES).map(({ max }) => max));
 const CHAIR_COLORS = {
   empty: new THREE.Color(0x60354f),
   occupied: new THREE.Color(0x873e5c),
-  active: new THREE.Color(0x51cfc0),
-  dealer: new THREE.Color(0xe4ac49),
+  active: new THREE.Color(0xe9b866),
+  own: new THREE.Color(0xff4fa3),
 };
+const CHIP_COLORS = [0xc8423f, 0xf3e4c4, 0x24182a].map((hex) => new THREE.Color(hex));
+const MAX_CHIPS = 160;
+const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
+const SUITS = '♠♣♦♥';
+const CARD_FONT = '"Be Vietnam Pro", system-ui, sans-serif';
+
+/** A closed ellipse around the table centre at the given fraction of the tabletop radii. */
+class RailCurve extends THREE.Curve<THREE.Vector3> {
+  constructor(private readonly scale: number, private readonly y: number) { super(); }
+  override getPoint(t: number, target = new THREE.Vector3()): THREE.Vector3 {
+    const a = t * Math.PI * 2;
+    return target.set(x + Math.cos(a) * halfWidth * this.scale, this.y, z + Math.sin(a) * halfLength * this.scale);
+  }
+}
+
+function rounded(ctx: CanvasRenderingContext2D, x0: number, y0: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  ctx.roundRect(x0, y0, w, h, r);
+}
+
+/** Baize top: a lit centre, a soft edge, and the brass betting line the HUD felt also carries. */
+function feltTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const glow = ctx.createRadialGradient(256, 236, 20, 256, 256, 256);
+  glow.addColorStop(0, '#3a9a61');
+  glow.addColorStop(0.55, '#257a49');
+  glow.addColorStop(1, '#134a2b');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 5200; i++) {
+    ctx.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.05)';
+    ctx.fillRect(Math.random() * 512, Math.random() * 512, 1.5, 1.5);
+  }
+  ctx.strokeStyle = 'rgba(240, 214, 160, 0.42)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(256, 256, 186, 0, Math.PI * 2);
+  ctx.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/** Puck face with a centred word, matching the HUD's brass dealer puck. */
+function puckTexture(word: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const fill = ctx.createLinearGradient(0, 0, 0, 128);
+  fill.addColorStop(0, '#f8e2b2');
+  fill.addColorStop(1, '#c8924f');
+  ctx.fillStyle = fill;
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillStyle = '#2a1a10';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 ${word.length > 1 ? 46 : 70}px ${CARD_FONT}`;
+  ctx.fillText(word, 64, 68);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
 
 export class CardTableModel {
   readonly root = new THREE.Group();
@@ -31,8 +96,16 @@ export class CardTableModel {
   private readonly walnut = new THREE.MeshStandardMaterial({ color: 0x372029, roughness: 0.52 });
   private readonly brass = new THREE.MeshStandardMaterial({ color: 0xd4a15a, metalness: 0.65, roughness: 0.42 });
   private readonly upholstery = new THREE.MeshStandardMaterial({ roughness: 0.8 });
-  private readonly active = new THREE.MeshStandardMaterial({ color: 0x51cfc0, emissive: 0x185a52, roughness: 0.58 });
-  private readonly dealer = new THREE.MeshStandardMaterial({ color: 0xe4ac49, emissive: 0x42241a, roughness: 0.6 });
+  private readonly active = new THREE.MeshBasicMaterial({ color: 0xffd89a, transparent: true, opacity: 0.9, toneMapped: false });
+  private readonly activeOwn = new THREE.MeshBasicMaterial({ color: 0xff4fa3, transparent: true, opacity: 0.9, toneMapped: false });
+  private readonly leather = new THREE.MeshStandardMaterial({ color: 0x3b2417, roughness: 0.46 });
+  private readonly chipMaterial = new THREE.MeshStandardMaterial({ roughness: 0.48 });
+  private readonly chipGeometry = new THREE.CylinderGeometry(0.056, 0.056, 0.015, 20);
+  private readonly chips = new THREE.InstancedMesh(this.chipGeometry, this.chipMaterial, MAX_CHIPS);
+  private readonly puckGeometry = new THREE.CylinderGeometry(0.085, 0.085, 0.026, 28);
+  private readonly puckSide = new THREE.MeshStandardMaterial({ color: 0xc8924f, metalness: 0.5, roughness: 0.4 });
+  private readonly puckFaces = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly canvases = new Map<Card | null, HTMLCanvasElement>();
   private readonly chairPad = new RoundedBoxGeometry(chairHalf * 2, 0.13, chairHalf * 2, 2, 0.05);
   private readonly chairBack = new RoundedBoxGeometry(chairHalf * 2, 0.39, 0.11, 2, 0.04);
   private readonly chairLeg = new THREE.CylinderGeometry(0.047, 0.06, 0.68, 10);
@@ -41,7 +114,7 @@ export class CardTableModel {
   private readonly legs = new THREE.InstancedMesh(this.chairLeg, this.brass, MAX_CHAIRS * 4);
   private readonly cardGeometry = new THREE.PlaneGeometry(0.27, 0.38).rotateX(-Math.PI / 2);
   private readonly faces = new Map<Card | null, THREE.MeshBasicMaterial>();
-  private readonly markerGeometry = new THREE.CircleGeometry(0.12, 24).rotateX(-Math.PI / 2);
+  private readonly markerGeometry = new THREE.RingGeometry(0.27, 0.31, 48).rotateX(-Math.PI / 2);
   private readonly motion: { mesh: THREE.Mesh; x: number; z: number; at: number }[] = [];
   private readonly reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private layoutKey = '';
@@ -49,10 +122,13 @@ export class CardTableModel {
   private hadRound = false;
   private previousCenter: Card[] = [];
   private markersKey = '';
+  private chipKey = '';
 
   constructor() {
     this.root.name = 'card-table';
-    this.root.add(this.props, this.pads, this.backs, this.legs, this.cards, this.tokens);
+    this.root.add(this.props, this.pads, this.backs, this.legs, this.cards, this.tokens, this.chips);
+    this.chips.count = 0;
+    this.chips.castShadow = true;
     const ellipse = (radius: number, depth: number, y: number, mat: THREE.Material) => {
       const top = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, depth, 64), mat);
       top.scale.set(halfWidth, 1, halfLength);
@@ -72,9 +148,19 @@ export class CardTableModel {
     }
     ellipse(1, 0.24, height - 0.12, this.walnut);
     ellipse(1.005, 0.027, height - 0.075, this.brass);
-    ellipse(0.91, 0.023, height - 0.003, new THREE.MeshStandardMaterial({
-      color: 0x265f57, roughness: 0.91, roughnessMap: fabricTexture(),
-    }));
+    const feltSide = new THREE.MeshStandardMaterial({ color: 0x1d6038, roughness: 0.95 });
+    const feltTop = new THREE.MeshStandardMaterial({ map: feltTexture(), roughness: 0.92, roughnessMap: fabricTexture() });
+    const felt = new THREE.Mesh(new THREE.CylinderGeometry(0.91, 0.91, 0.023, 96), [feltSide, feltTop, feltSide]);
+    felt.scale.set(halfWidth, 1, halfLength);
+    felt.position.set(x, height - 0.003, z);
+    felt.receiveShadow = true;
+    this.props.add(felt);
+    // Padded rail and its brass inlay, as on the HUD felt.
+    const rail = new THREE.Mesh(new THREE.TubeGeometry(new RailCurve(0.955, height + 0.012), 220, 0.058, 12, true), this.leather);
+    const inlay = new THREE.Mesh(new THREE.TubeGeometry(new RailCurve(0.908, height + 0.006), 220, 0.011, 6, true), this.brass);
+    rail.castShadow = true;
+    rail.receiveShadow = true;
+    this.props.add(rail, inlay);
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.45, 0.86), new THREE.MeshBasicMaterial({
       map: neonSignTexture('bàn bài', '#f0b477'), transparent: true, depthWrite: false, toneMapped: false,
     }));
@@ -82,29 +168,92 @@ export class CardTableModel {
     sign.position.set(x - 2.98, 3.05, z);
     this.props.add(sign);
     this.sync(null);
+    document.fonts?.load(`800 40px ${CARD_FONT}`).then(() => {
+      for (const [card, canvas] of this.canvases) {
+        this.paint(card, canvas);
+        const map = this.faces.get(card)?.map;
+        if (map) map.needsUpdate = true;
+      }
+    }).catch(() => {});
+  }
+
+  /** Card art shared with the HUD: cream face, corner index, large pip; plum back with a brass lattice. */
+  private paint(card: Card | null, canvas: HTMLCanvasElement): void {
+    const W = 128;
+    const H = 180;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, W, H);
+    rounded(ctx, 2, 2, W - 4, H - 4, 14);
+    if (card === null) {
+      ctx.fillStyle = '#4a1f3c';
+      ctx.fill();
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(226, 178, 110, 0.4)';
+      ctx.lineWidth = 2;
+      for (let d = -H; d < W + H; d += 22) {
+        ctx.beginPath(); ctx.moveTo(d, 0); ctx.lineTo(d + H, H); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(d + H, 0); ctx.lineTo(d, H); ctx.stroke();
+      }
+      ctx.restore();
+      rounded(ctx, 8, 8, W - 16, H - 16, 9);
+      ctx.strokeStyle = '#f6ead2';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      return;
+    }
+    const fill = ctx.createLinearGradient(0, 0, W, H);
+    fill.addColorStop(0, '#fffaf1');
+    fill.addColorStop(1, '#f1e2c4');
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.strokeStyle = '#c9b086';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    const glyph = SUITS[suit(card)];
+    const rankText = RANKS[rank(card) - 2];
+    ctx.fillStyle = suit(card) >= 2 ? '#b4233a' : '#1d1620';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    const corner = () => {
+      ctx.font = `800 ${rankText.length > 1 ? 34 : 40}px ${CARD_FONT}`;
+      ctx.fillText(rankText, 26, 46);
+      ctx.font = `700 30px ${CARD_FONT}`;
+      ctx.fillText(glyph, 26, 76);
+    };
+    corner();
+    ctx.save();
+    ctx.translate(W, H);
+    ctx.rotate(Math.PI);
+    corner();
+    ctx.restore();
+    ctx.font = `86px ${CARD_FONT}`;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(glyph, W / 2 + 6, H / 2 + 6);
   }
 
   private face(card: Card | null): THREE.MeshBasicMaterial {
     const existing = this.faces.get(card);
     if (existing) return existing;
     const canvas = document.createElement('canvas');
-    canvas.width = 96;
-    canvas.height = 134;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = card === null ? '#633652' : '#fff1dc';
-    ctx.fillRect(0, 0, 96, 134);
-    ctx.strokeStyle = card === null ? '#edc082' : '#b99364';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(5, 5, 86, 124);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = 'bold 38px system-ui';
-    ctx.fillStyle = card === null ? '#edc082' : suit(card) >= 2 ? '#a1293d' : '#211928';
-    ctx.fillText(card === null ? '✦' : cardLabel(card), 48, 68);
+    canvas.width = 128;
+    canvas.height = 180;
+    this.paint(card, canvas);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    const material = new THREE.MeshBasicMaterial({ map: texture, polygonOffset: true, polygonOffsetFactor: -1 });
+    texture.anisotropy = 4;
+    const material = new THREE.MeshBasicMaterial({ map: texture, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -1 });
     this.faces.set(card, material);
+    this.canvases.set(card, canvas);
+    return material;
+  }
+
+  private puck(word: string): THREE.MeshStandardMaterial {
+    let material = this.puckFaces.get(word);
+    if (!material) {
+      material = new THREE.MeshStandardMaterial({ map: puckTexture(word), metalness: 0.25, roughness: 0.45 });
+      this.puckFaces.set(word, material);
+    }
     return material;
   }
 
@@ -142,23 +291,35 @@ export class CardTableModel {
         mesh.computeBoundingSphere();
       }
     }
-    const key = JSON.stringify([view?.round?.turn, view?.round?.dealer, view?.seats.map((seat) => seat.occupied)]);
+    const own = view?.ownSeat ?? null;
+    const key = JSON.stringify([view?.round?.turn, view?.round?.dealer, own, view?.active, view?.seats.map((seat) => seat.occupied)]);
     if (key !== this.markersKey) {
       this.markersKey = key;
       this.tokens.clear();
       seats.forEach((seat, i) => {
         const isDealer = (view?.round?.dealer ?? (mode === 'xiDach' ? 0 : -1)) === i;
-        const isTurn = view?.round?.turn === i;
-        this.pads.setColorAt(i, isTurn ? CHAIR_COLORS.active : isDealer ? CHAIR_COLORS.dealer :
+        const isTurn = Boolean(view?.active) && view?.round?.turn === i;
+        this.pads.setColorAt(i, isTurn ? (i === own ? CHAIR_COLORS.own : CHAIR_COLORS.active) :
           view?.seats[i].occupied ? CHAIR_COLORS.occupied : CHAIR_COLORS.empty);
-        if (isTurn || isDealer) {
-          const token = new THREE.Mesh(this.markerGeometry, isTurn ? this.active : this.dealer);
-          token.position.set(x + (seat.x - x) * 0.78, height + 0.017, z + (seat.z - z) * 0.71);
-          this.tokens.add(token);
+        const sideX = Math.cos(seat.facing) * 0.2;
+        const sideZ = -Math.sin(seat.facing) * 0.2;
+        if (isTurn) {
+          const ring = new THREE.Mesh(this.markerGeometry, i === own ? this.activeOwn : this.active);
+          ring.position.set(seat.cardX, height + 0.014, seat.cardZ);
+          this.tokens.add(ring);
+        }
+        if (isDealer) {
+          const word = mode === 'xiDach' ? 'Cái' : 'D';
+          const puck = new THREE.Mesh(this.puckGeometry, [this.puckSide, this.puck(word), this.puckSide]);
+          puck.position.set(x + (seat.x - x) * 0.74 + sideX, height + 0.022, z + (seat.z - z) * 0.7 + sideZ);
+          puck.rotation.y = seat.facing + Math.PI;
+          puck.castShadow = true;
+          this.tokens.add(puck);
         }
       });
       this.pads.instanceColor!.needsUpdate = true;
     }
+    this.syncChips(view, seats);
     const center = view?.round?.center ?? [];
     const rows = view?.seats.map(({ count, revealed, folded }) => folded ? [] : revealed ?? Array<Card | null>(Math.min(count, 3)).fill(null)) ?? [];
     const cardKey = JSON.stringify([layoutKey, center, rows]);
@@ -194,6 +355,41 @@ export class CardTableModel {
     });
   }
 
+  /** Chip stacks for live bets in front of each seat and the pot beside the board. */
+  private syncChips(view: CardTableView | null, seats: ReturnType<typeof cardSeats>): void {
+    const live = Boolean(view?.active);
+    const bets = view?.seats.map((seat) => (live ? seat.committed ?? 0 : 0)) ?? [];
+    const pot = live ? view?.round?.pot ?? 0 : 0;
+    const key = JSON.stringify([this.layoutKey, bets, pot]);
+    if (key === this.chipKey) return;
+    this.chipKey = key;
+    const matrix = new THREE.Matrix4();
+    let used = 0;
+    const stack = (amount: number, px: number, pz: number, seed: number) => {
+      const height_ = Math.min(10, 2 + Math.floor(Math.log2(amount)));
+      for (let k = 0; k < height_ && used < MAX_CHIPS; k++) {
+        const jitter = ((seed * 7 + k * 13) % 5 - 2) * 0.0025;
+        matrix.makeTranslation(px + jitter, height + 0.017 + k * 0.0155, pz - jitter);
+        this.chips.setMatrixAt(used, matrix);
+        this.chips.setColorAt(used, CHIP_COLORS[(k + seed) % CHIP_COLORS.length]);
+        used++;
+      }
+    };
+    bets.forEach((amount, i) => {
+      const seat = seats[i];
+      if (!amount || !seat) return;
+      stack(amount, x + (seat.cardX - x) * 0.62 + Math.cos(seat.facing) * 0.16, z + (seat.cardZ - z) * 0.66 - Math.sin(seat.facing) * 0.16, i);
+    });
+    if (pot) {
+      const parts = pot > 6 ? [Math.ceil(pot / 2), Math.floor(pot / 3), pot - Math.ceil(pot / 2) - Math.floor(pot / 3)] : [pot];
+      parts.forEach((part, j) => { if (part > 0) stack(part, x + (j - (parts.length - 1) / 2) * 0.1, z + 1.28 + (j % 2) * 0.05, j + 3); });
+    }
+    this.chips.count = used;
+    this.chips.instanceMatrix.needsUpdate = true;
+    if (this.chips.instanceColor) this.chips.instanceColor.needsUpdate = true;
+    this.chips.computeBoundingSphere();
+  }
+
   update(now: number): void {
     for (let i = this.motion.length - 1; i >= 0; i--) {
       const { mesh, at, x: targetX, z: targetZ } = this.motion[i];
@@ -207,19 +403,24 @@ export class CardTableModel {
   }
 
   dispose(): void {
-    const geometries = new Set<THREE.BufferGeometry>([this.chairPad, this.chairBack, this.chairLeg, this.cardGeometry, this.markerGeometry]);
-    const materials = new Set<THREE.Material>([this.walnut, this.brass, this.upholstery, this.active, this.dealer, ...this.faces.values()]);
+    const geometries = new Set<THREE.BufferGeometry>([this.chairPad, this.chairBack, this.chairLeg, this.cardGeometry, this.markerGeometry, this.chipGeometry, this.puckGeometry]);
+    const materials = new Set<THREE.Material>([this.walnut, this.brass, this.upholstery, this.active, this.activeOwn, this.leather,
+      this.chipMaterial, this.puckSide, ...this.puckFaces.values(), ...this.faces.values()]);
+    this.chips.dispose();
     this.props.traverse((object) => {
       if (object instanceof THREE.Mesh) {
         geometries.add(object.geometry);
-        materials.add(object.material);
+        for (const material of [object.material].flat()) materials.add(material);
       }
     });
     for (const mesh of [this.pads, this.backs, this.legs]) mesh.dispose();
     for (const geometry of geometries) geometry.dispose();
     for (const material of materials) {
       if (material instanceof THREE.MeshBasicMaterial) material.map?.dispose();
-      if (material instanceof THREE.MeshStandardMaterial) material.roughnessMap?.dispose();
+      if (material instanceof THREE.MeshStandardMaterial) {
+        material.map?.dispose();
+        material.roughnessMap?.dispose();
+      }
       material.dispose();
     }
   }
