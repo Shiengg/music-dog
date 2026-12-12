@@ -48,17 +48,28 @@ import type { StageVideo } from '../world/StageVideo';
 
 const SPEED = 6;
 export type GraphicsQuality = 'low' | 'medium' | 'high';
-export type FrameRate = 30 | 60 | 120;
+export type FrameRate = 30 | 60 | 90;
 const QUALITY = {
   low: { scale: 0.7, shadowSize: 0, avatarDetailDistance: 24 },
   medium: { scale: 1, shadowSize: 1024, avatarDetailDistance: 36 },
-  high: { scale: 1.5, shadowSize: 2048, avatarDetailDistance: Infinity },
+  // 1.25x, not the full Retina 2x: the room is fragment-bound, and with MSAA on the difference is hard to see.
+  high: { scale: 1.25, shadowSize: 2048, avatarDetailDistance: Infinity },
 } as const;
+/** Pool view draws a cheap scene, so its table may stay sharper than the room. */
+const POOL_MAX_SCALE = 1.5;
 const MEDIUM_SHADOW_INTERVAL_MS = 1000 / 30;
 /** Frame-rate cap while the room is only a backdrop behind the landing / join screens. */
 const FPS_BACKDROP = 30;
 /** Cinema mode, once the camera has settled: the view is the stage screen, which is a DOM iframe. */
 const FPS_CINEMA = 15;
+/** The window is open but another app has focus (music on, room on a side screen). */
+const FPS_UNFOCUSED = 20;
+/** Nothing has moved for IDLE_AFTER_MS: no input, camera motion, avatar movement or DJ effects. */
+const FPS_IDLE = 30;
+const IDLE_AFTER_MS = 2000;
+/** Fraction of the track accent mixed into the ambient sky light, so avatars still pick up the stage colour. */
+const HEMI_ACCENT = 0.3;
+const HEMI_SKY = new THREE.Color('#a99cff');
 /** Seconds the camera takes to glide between the follow view and the cinema framing. */
 const CINEMA_BLEND_S = 0.9;
 /** Third-person orbit camera. yaw 0 = behind the avatar looking at the stage (−z). */
@@ -148,7 +159,7 @@ export class LoungeGame {
   private rim!: THREE.DirectionalLight;
   private environment: THREE.WebGLRenderTarget | null = null;
   private quality: GraphicsQuality = 'high';
-  private readonly practicalLights: THREE.Light[] = [];
+  private hemi!: THREE.HemisphereLight;
   private readonly keyBasis = new THREE.Matrix4();
   private readonly keyBasisInv = new THREE.Matrix4();
   private interaction: Interaction | null = null;
@@ -205,11 +216,17 @@ export class LoungeGame {
   frameIntervalMs = 16;
   private resolution = new AdaptiveResolution(window.devicePixelRatio || 1);
   // Keep the table at least as sharp as the CSS viewport, even under sustained load.
-  private readonly poolResolution = new AdaptiveResolution(window.devicePixelRatio || 1, QUALITY.high.scale, 500);
+  private readonly poolResolution = new AdaptiveResolution(window.devicePixelRatio || 1, POOL_MAX_SCALE, 500);
   private lastFrameAt = 0;
   private poolFocused = false;
   private poolPress: { id: number; x: number; y: number } | null = null;
   private nextShadowAt = 0;
+  /** Idle detection (see FPS_IDLE): last time anything moved, and the camera pose we compare against. */
+  private lastActiveAt = 0;
+  private readonly lastCamPos = new THREE.Vector3();
+  private readonly lastCamQuat = new THREE.Quaternion();
+  private readonly lastLocalPos = new THREE.Vector3();
+  private lastFpsLimit = 0;
 
   constructor(
     private readonly host: HTMLElement,
@@ -240,9 +257,6 @@ export class LoungeGame {
     this.scene.add(this.lounge.root, this.pool.root, this.cardModel.root);
     this.lounge.colliders.push(POOL_COLLIDER, ...CARD_TABLE_COLLIDERS);
     this.setCardTable(null);
-    this.lounge.root.traverse((object) => {
-      if (object instanceof THREE.PointLight || object instanceof THREE.SpotLight) this.practicalLights.push(object);
-    });
     this.addLights();
 
     this.stageScreen = new StageScreen();
@@ -292,6 +306,8 @@ export class LoungeGame {
     canvas.addEventListener('webglcontextrestored', this.clearPoolBackdrop);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('keydown', this.onKeyDown);
+    for (const type of ['pointerdown', 'wheel'] as const) canvas.addEventListener(type, this.wake, { passive: true });
+    window.addEventListener('keydown', this.wake);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
     window.addEventListener('resize', this.onResize);
@@ -343,7 +359,6 @@ export class LoungeGame {
     this.fx.group.visible = !low;
     if (low) this.bursts.mesh.visible = false;
     this.lounge.bakedShading.visible = low;
-    for (const light of this.practicalLights) light.visible = !low;
   }
 
   start(): void {
@@ -865,7 +880,8 @@ export class LoungeGame {
   }
 
   private addLights(): void {
-    const hemi = new THREE.HemisphereLight('#a99cff', '#3a1f2a', 0.85);
+    const hemi = new THREE.HemisphereLight(HEMI_SKY, '#3a1f2a', 0.85);
+    this.hemi = hemi;
     this.scene.add(hemi);
     const key = new THREE.DirectionalLight('#ffd9b8', 1.5);
     key.position.copy(KEY_OFFSET);
@@ -1059,26 +1075,26 @@ export class LoungeGame {
     // accent colour drift + gentle pulse (decorative: cross-origin iframes expose no audio data)
     this.accent.lerp(this.accentTarget, 1 - Math.exp(-dt * 1.5));
     const pulse = 0.85 + Math.sin(t * 2.2) * 0.15;
-    const { spots, leds, wash } = this.lounge.accent;
-    spots.forEach((s, i) => {
-      s.color.copy(this.accent).offsetHSL(i ? 0.08 : -0.08, 0, 0);
-      s.intensity = 280 + pulse * 120;
+    const { leds, pools } = this.lounge.accent;
+    const rainbow = t < this.fx.rainbowUntil;
+    pools.forEach((m, i) => {
+      const { hueOffset, opacity } = m.userData as { hueOffset: number; opacity: number };
+      // DJ "colors": every stage light runs through the rainbow
+      if (rainbow) m.color.setHSL((t * 0.35 + i * 0.25) % 1, 0.9, 0.6);
+      else m.color.copy(this.accent).offsetHSL(hueOffset, 0, 0);
+      m.opacity = opacity * (0.7 + pulse * 0.3);
     });
-    if (t < this.fx.rainbowUntil) {
-      // DJ "colors": every light runs through the rainbow
-      spots.forEach((s, i) => s.color.setHSL((t * 0.35 + i * 0.25) % 1, 0.9, 0.6));
-    }
     for (const l of leds) {
-      if (t < this.fx.rainbowUntil) l.emissive.setHSL((t * 0.5) % 1, 1, 0.5);
+      if (rainbow) l.emissive.setHSL((t * 0.5) % 1, 1, 0.5);
       else l.emissive.copy(this.accent);
     }
-    wash.color.copy(this.accent);
-    wash.intensity = 60 + pulse * 30;
+    this.hemi.color.copy(HEMI_SKY).lerp(rainbow ? pools[0].color : this.accent, HEMI_ACCENT);
     // DJ strobe: hard white flashes at ~10 Hz
     const strobing = this.activeQuality !== 'low' && t < this.fx.strobeUntil;
     this.strobe.intensity = strobing && Math.floor(t * 20) % 2 === 0 ? 3.2 : 0;
 
     this.screen.update(performance.now(), t);
+    this.trackActivity(t);
     this.frameMs = this.frameMs * 0.9 + (performance.now() - start) * 0.1;
   }
 
@@ -1209,11 +1225,45 @@ export class LoungeGame {
     return false;
   }
 
-  private maxFps(): number {
+  /** Frame-rate cap from the settings and the current view, before the idle / unfocused throttles. */
+  private baseFps(): number {
     if (!this.inputEnabled) return FPS_BACKDROP;
     if (this.poolFocused) return Math.max(60, this.frameRate);
     return this.cine >= 1 ? FPS_CINEMA : this.frameRate;
   }
+
+  /**
+   * The cap the loop renders at. A laptop GPU that keeps up never trips AdaptiveResolution, so without
+   * these throttles a still room would be redrawn at full rate for hours while people just listen.
+   * Focus inside the YouTube iframe still counts as focused (document.hasFocus covers child frames).
+   */
+  private maxFps(): number {
+    const base = this.baseFps();
+    if (!document.hasFocus()) return Math.min(base, FPS_UNFOCUSED);
+    if (this.inputEnabled && performance.now() - this.lastActiveAt > IDLE_AFTER_MS) return Math.min(base, FPS_IDLE);
+    return base;
+  }
+
+  /** Mark the room active when anything visibly moves; maxFps drops to FPS_IDLE after a quiet spell. */
+  private trackActivity(t: number): void {
+    const local = this.avatars.local?.position;
+    const cam = this.camera;
+    const moving =
+      this.keys.size > 0 || this.drag !== null || this.touches.size > 0 || this.moveTarget !== null || this.hop !== null ||
+      this.poolFocused || (this.cine > 0 && this.cine < 1) ||
+      this.fx.busy(t) || (this.activeQuality !== 'low' && this.bursts.busy) || this.pool.busy || this.avatars.remotesMoving ||
+      cam.position.distanceToSquared(this.lastCamPos) > 1e-6 || 1 - Math.abs(cam.quaternion.dot(this.lastCamQuat)) > 1e-7 ||
+      (local !== undefined && local.distanceToSquared(this.lastLocalPos) > 1e-6);
+    this.lastCamPos.copy(cam.position);
+    this.lastCamQuat.copy(cam.quaternion);
+    if (local) this.lastLocalPos.copy(local);
+    if (moving) this.lastActiveAt = performance.now();
+  }
+
+  /** Wake from the idle frame rate at once (input arrives between frames). */
+  private readonly wake = (): void => {
+    this.lastActiveAt = performance.now();
+  };
 
   setPoolFocused(focused: boolean): void {
     if (this.poolFocused === focused) return;
@@ -1251,7 +1301,11 @@ export class LoungeGame {
       const interval = now - this.lastFrameAt;
       if (interval < 250) this.frameIntervalMs = this.frameIntervalMs * 0.95 + interval * 0.05;
       const sample = this.poolFocused ? Math.min(interval, 250) : interval;
-      if (!document.hidden && this.activeResolution.sample(sample, 1000 / this.maxFps(), now)) this.onResize();
+      const limit = this.maxFps();
+      // A window that mixes two caps (e.g. idle 30 fps, then 60) would read as slow frames: start a new one.
+      if (limit !== this.lastFpsLimit) this.activeResolution.reset();
+      else if (!document.hidden && this.activeResolution.sample(sample, 1000 / limit, now)) this.onResize();
+      this.lastFpsLimit = limit;
     }
     this.lastFrameAt = now;
     const shadows = this.renderer.shadowMap;
@@ -1434,7 +1488,8 @@ export class LoungeGame {
       textures: info.memory.textures,
       frameMs: Math.round(this.frameMs * 100) / 100,
       fps: Math.round(1000 / this.frameIntervalMs),
-      fpsCap: this.maxFps(),
+      fpsCap: this.baseFps(),
+      fpsLimit: this.maxFps(),
       pixelRatio: this.activeResolution.pixelRatio,
       quality: this.quality,
       shadows: this.renderer.shadowMap.enabled,
@@ -1449,6 +1504,7 @@ export class LoungeGame {
     this.cardModel.dispose();
     this.loop.stop();
     window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keydown', this.wake);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);

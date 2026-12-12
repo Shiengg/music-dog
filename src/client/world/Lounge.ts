@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BAR, BAR_STOOLS, RING, ROOM, STAGE, WATCH_SOFAS } from '../../shared/protocol';
 import type { Seat } from '../entities/AvatarManager';
 import type { Box } from './colliders';
-import { connectLounge, SCREEN, type LoungeBuild } from './LoungeScene';
+import { connectLounge, SCREEN, TRACK_POOL, type LoungeBuild } from './LoungeScene';
 import {
   cityWindowTexture,
   fabricTexture,
@@ -23,9 +23,21 @@ const W = ROOM.maxX - ROOM.minX;
 const D = ROOM.maxZ - ROOM.minZ;
 /** The cinema row: its centre line (z) and how many recliners. */
 const CINEMA = { z: 17.5, seats: 4 } as const;
-/** Where the (invisible) stage spotlights hang: above the screen, a little in front of the wall. */
-const SPOT_Y = 22.3;
-const SPOT_Z = ROOM.minZ + 2.4;
+
+/** Additive pool of fake light on a static surface (stands in for a real light; see lightPoolTexture). */
+function poolMaterial(map: THREE.Texture, color: THREE.ColorRepresentation, opacity: number): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    map,
+    color,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+}
 
 export function buildLounge(): LoungeBuild {
   const root = new THREE.Group();
@@ -280,22 +292,26 @@ export function buildLounge(): LoungeBuild {
   halo.position.set(SCREEN.x, SCREEN.y, ROOM.minZ + 0.03);
   root.add(halo);
 
-  // Hidden spotlights wash the stage in the track's accent colour (no visible fixtures or beams).
-  for (const d of [
-    { x: -4, color: '#7b6cff', aim: [-2, 0, -2] },
-    { x: 4, color: '#ffb347', aim: [2, 0, -1] },
-  ] as const) {
-    const spot = new THREE.SpotLight(d.color, 400, 60, 0.42, 0.6, 1.6);
-    spot.name = 'track-spot';
-    spot.position.set(d.x, SPOT_Y, SPOT_Z);
-    spot.target.position.set(d.aim[0], d.aim[1], d.aim[2]);
-    root.add(spot, spot.target);
-  }
-
-  const wash = new THREE.PointLight('#ff4fa3', 90, 40, 1.6);
-  wash.name = 'track-wash';
-  wash.position.set(0, 6, -14);
-  root.add(wash);
+  // The stage is washed in the track's accent colour by additive light pools, not real lights: every
+  // real light is evaluated by every lit pixel on screen, and the two spots plus the wash cost about a
+  // third of the GPU frame. The game tints these materials each frame (see TRACK_POOL).
+  const poolTex = lightPoolTexture();
+  const trackPool = (w: number, h: number, hueOffset: number, opacity: number, x: number, y: number, z: number) => {
+    const mat = poolMaterial(poolTex, '#ff4fa3', opacity);
+    mat.name = TRACK_POOL;
+    mat.userData = { hueOffset, opacity };
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(x, y, z);
+    pool.renderOrder = 1;
+    root.add(pool);
+  };
+  // The two spots: wide pools on the dance floor where they used to land.
+  trackPool(26, 22, -0.08, 0.24, -3, 0.02, -2);
+  trackPool(26, 22, 0.08, 0.24, 3, 0.02, -1);
+  // The wash: the stage deck and the floor in front of it.
+  trackPool(stageW + 6, stageD + 4, 0, 0.3, 0, STAGE.height + 0.006, stageZ);
+  trackPool(30, 14, 0, 0.16, 0, 0.022, -11);
 
   // ---------- neon signs + windows on the walls ----------
   const sign = new THREE.Mesh(
@@ -540,9 +556,17 @@ export function buildLounge(): LoungeBuild {
       h.position.set(RING.x + sx, (ROOM.height + 7.1) / 2, RING.z - RING.half - 0.4);
       root.add(h);
     }
-    const ringLight = new THREE.PointLight('#fff2dd', 30, 14, 1.6);
-    ringLight.position.set(RING.x, 6, RING.z);
-    root.add(ringLight);
+    // Overhead ring light, faked with additive pools (see poolMaterial): warm on the canvas, fainter around it.
+    for (const [size, y, opacity] of [
+      [RING.half * 2.6, RING.height + 0.015, 0.2],
+      [RING.half * 4.4, 0.016, 0.14],
+    ] as const) {
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(size, size), poolMaterial(poolTex, '#fff2dd', opacity));
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(RING.x, y, RING.z);
+      pool.renderOrder = 1;
+      root.add(pool);
+    }
   }
 
   // plants + lamps
@@ -566,21 +590,8 @@ export function buildLounge(): LoungeBuild {
   // Floor lamps. Their warm light is faked with additive pools on the floor and the wall behind them:
   // a real PointLight is evaluated by every lit pixel on screen, and five of them nearly doubled the
   // frame cost for light that only reaches a few metres.
-  const poolTex = lightPoolTexture();
-  const poolMat = (opacity: number) =>
-    new THREE.MeshBasicMaterial({
-      map: poolTex,
-      color: LAMP_POOL.color,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      toneMapped: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    });
-  const floorPoolMat = poolMat(LAMP_POOL.floorOpacity);
-  const wallPoolMat = poolMat(LAMP_POOL.wallOpacity);
+  const floorPoolMat = poolMaterial(poolTex, LAMP_POOL.color, LAMP_POOL.floorOpacity);
+  const wallPoolMat = poolMaterial(poolTex, LAMP_POOL.color, LAMP_POOL.wallOpacity);
   for (const [x, z] of [
     [ROOM.minX + 1, -9.8],
     [ROOM.minX + 1, 13.5],

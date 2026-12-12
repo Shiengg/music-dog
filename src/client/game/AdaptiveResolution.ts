@@ -31,6 +31,15 @@ export class AdaptiveResolution {
     return this.levels[this.index];
   }
 
+  /** Drop the current measuring window, e.g. after the frame-rate cap changed mid-window. */
+  reset(): void {
+    this.windowStart = -1;
+    this.sum = 0;
+    this.count = 0;
+    this.slowWindows = 0;
+    this.goodWindows = 0;
+  }
+
   /**
    * Feed the interval since the previous rendered frame. `targetMs` is the frame budget at the current
    * FPS cap. Returns true when the pixel ratio changed and the renderer must be resized.

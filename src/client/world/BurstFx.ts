@@ -29,6 +29,11 @@ export class BurstFx {
     }
   }
 
+  /** True while droplets are still flying. */
+  get busy(): boolean {
+    return this.active > 0;
+  }
+
   /** `up`: fountain (clink) vs a flatter splash on the floor. */
   burst(at: THREE.Vector3, colors: string[], count = 40, up = true): void {
     for (let n = 0; n < count; n++) {

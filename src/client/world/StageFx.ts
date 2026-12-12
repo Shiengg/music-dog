@@ -49,6 +49,11 @@ export class StageFx {
     }
   }
 
+  /** True while any effect is still animating (keeps the game off its idle frame rate). */
+  busy(t: number): boolean {
+    return t < this.confettiUntil || t - this.smokeStart < 10 || t < this.strobeUntil || t < this.rainbowUntil;
+  }
+
   trigger(fx: string, t: number): void {
     if (fx === 'confetti') this.launchConfetti(t);
     else if (fx === 'smoke') this.launchSmoke(t);

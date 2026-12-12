@@ -63,7 +63,7 @@ const COLLAPSE_KEY = 'lounge.collapsed';
 const MINIMAL_KEY = 'lounge.minimal';
 const GRAPHICS_KEY = 'lounge.graphics';
 const FPS_KEY = 'lounge.fps';
-const FRAME_RATES = [30, 60, 120] as const satisfies readonly FrameRate[];
+const FRAME_RATES = [30, 60, 90] as const satisfies readonly FrameRate[];
 /** sessionStorage: the room this tab created with "Tạo phòng mới" and may open. */
 const CREATED_KEY = 'lounge.created';
 
@@ -91,8 +91,7 @@ export class App {
   private viewRequest = 0;
   private minimal = localStorage.getItem(MINIMAL_KEY) === 'true';
   private graphics = savedGraphics(localStorage.getItem(GRAPHICS_KEY));
-  private frameRate = FRAME_RATES.find((fps) => fps === Number(localStorage.getItem(FPS_KEY))) ??
-    (this.graphics === 'low' ? 30 : 60);
+  private frameRate = savedFrameRate(localStorage.getItem(FPS_KEY)) ?? (this.graphics === 'low' ? 30 : 60);
   private stageItem: QueueItem | null = null;
   private mainItem: QueueItem | null = null;
   private watchingSofa: WatchSide | null = null;
@@ -1422,6 +1421,12 @@ function playlistToast(r: PlaylistAdded): string {
   if (r.cut === 'yours') return `${head} (mỗi người tối đa ${LIMITS.queuePerUser} bài trong hàng đợi)`;
   if (r.cut === 'full') return `${head} (hàng đợi đã đầy)`;
   return head;
+}
+
+/** The old top setting was 120 FPS; anyone who picked it gets the new top, 90. */
+function savedFrameRate(value: string | null): FrameRate | undefined {
+  const fps = Number(value);
+  return fps > 90 ? 90 : FRAME_RATES.find((rate) => rate === fps);
 }
 
 function savedGraphics(value: string | null): GraphicsQuality {

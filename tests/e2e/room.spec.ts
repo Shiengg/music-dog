@@ -133,8 +133,8 @@ test('graphics settings apply in the room and keep the selected preset', async (
   await fps.press('ArrowRight');
   await expect.poll(async () => (await snap(page)).render.fpsCap).toBe(60);
   await fps.press('End');
-  await expect(fps).toHaveAttribute('aria-valuetext', '120 FPS');
-  await expect.poll(async () => (await snap(page)).render.fpsCap).toBe(120);
+  await expect(fps).toHaveAttribute('aria-valuetext', '90 FPS');
+  await expect.poll(async () => (await snap(page)).render.fpsCap).toBe(90);
   await settings.getByRole('radio', { name: 'Trung bình' }).check();
   await expect.poll(async () => (await snap(page)).render.shadowSize).toBe(1024);
   await settings.getByRole('radio', { name: 'Thấp', exact: true }).check();
@@ -145,15 +145,15 @@ test('graphics settings apply in the room and keep the selected preset', async (
   await expect(page.locator('#graphics-open')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(settings).toBeVisible();
-  await expect(fps).toHaveAttribute('aria-valuetext', '120 FPS');
-  expect((await snap(page)).render.fpsCap).toBe(120);
+  await expect(fps).toHaveAttribute('aria-valuetext', '90 FPS');
+  expect((await snap(page)).render.fpsCap).toBe(90);
   await page.keyboard.press('Escape');
   await expect(settings).toBeHidden();
   expect((await snap(page)).state?.selfId).toBe(player);
   expect(await page.evaluate(() => localStorage.getItem('lounge.graphics'))).toBe('low');
   await page.reload();
   await page.getByRole('button', { name: 'Cài đặt đồ họa' }).click();
-  await expect(fps).toHaveAttribute('aria-valuetext', '120 FPS');
+  await expect(fps).toHaveAttribute('aria-valuetext', '90 FPS');
 });
 
 // Every person is a software-rendered 3D page: close them all so later tests are not starved of CPU.

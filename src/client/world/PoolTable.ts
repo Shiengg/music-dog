@@ -109,6 +109,11 @@ export class PoolTable {
     this.guide.setPower(power);
   }
 
+  /** True while a shot is still being replayed. */
+  get busy(): boolean {
+    return this.frames.length > 1;
+  }
+
   update(now: number): void {
     while (this.frames.length > 2 && this.frames[1].at <= now) this.frames.shift();
     const [from, to] = this.frames;

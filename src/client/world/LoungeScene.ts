@@ -18,40 +18,42 @@ export type LoungeBuild = {
   /** Obstacles for people standing on the stage. */
   stageColliders: Box[];
   seats: Seat[];
-  /** Coloured lights + materials that follow the current track's accent colour. */
+  /** Materials that follow the current track's accent colour. */
   accent: {
-    spots: THREE.SpotLight[];
     leds: THREE.MeshStandardMaterial[];
-    wash: THREE.PointLight;
+    /** Fake stage light pools; `userData` holds each one's `hueOffset` and base `opacity`. */
+    pools: THREE.MeshBasicMaterial[];
   };
   bakedShading: THREE.Mesh;
   update(elapsed: number): void;
 };
+
+/** Material name of the additive pools that stand in for the stage lights. */
+export const TRACK_POOL = 'track-pool';
 
 export type LoungeLayout = Pick<LoungeBuild, 'colliders' | 'stageColliders' | 'seats'>;
 
 /** Restore the moving parts and shared materials from the prepared scene. */
 export function connectLounge(root: THREE.Group, layout: LoungeLayout): LoungeBuild {
   const records: THREE.Object3D[] = [];
-  const spots: THREE.SpotLight[] = [];
   const leds = new Set<THREE.MeshStandardMaterial>();
+  const pools = new Set<THREE.MeshBasicMaterial>();
   root.traverse((object) => {
     if (typeof object.userData.spinSpeed === 'number') records.push(object);
     else if (object.matrixAutoUpdate) {
       object.updateMatrix();
       object.matrixAutoUpdate = false;
     }
-    if (object instanceof THREE.SpotLight && object.name === 'track-spot') spots.push(object);
     if (object instanceof THREE.Mesh && object.material.name === 'track-led') leds.add(object.material);
+    if (object instanceof THREE.Mesh && object.material.name === TRACK_POOL) pools.add(object.material);
   });
-  const wash = root.getObjectByName('track-wash');
   const bakedShading = root.getObjectByName('floor-contact-shading');
-  if (!(wash instanceof THREE.PointLight) || !(bakedShading instanceof THREE.Mesh) || spots.length !== 2 || !leds.size) {
+  if (!(bakedShading instanceof THREE.Mesh) || !pools.size || !leds.size) {
     throw new Error('Incomplete lounge scene');
   }
   return {
     root, ...layout, bakedShading,
-    accent: { spots, leds: [...leds], wash },
+    accent: { leds: [...leds], pools: [...pools] },
     update(t) {
       for (const record of records) record.rotation.y = t * record.userData.spinSpeed;
     },

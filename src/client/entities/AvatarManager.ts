@@ -36,6 +36,8 @@ export class AvatarManager {
   private readonly viewProjection = new THREE.Matrix4();
   private readonly view = new THREE.Frustum();
   // Room for tall accessories, jumps and shadows at the edge of the camera view.
+  /** Some on-screen remote avatar moved during the last updateRemotes (keeps the game off its idle frame rate). */
+  remotesMoving = false;
   private readonly avatarBounds = new THREE.Sphere(new THREE.Vector3(), 3.75);
 
   /** Our avatar or a remote one. */
@@ -255,6 +257,7 @@ export class AvatarManager {
   updateRemotes(dt: number, t: number, camera: THREE.PerspectiveCamera, detailDistance: number): void {
     const now = performance.now();
     camera.updateMatrixWorld();
+    this.remotesMoving = false;
     this.view.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const [id, r] of this.remotes) {
       r.prev.copy(r.avatar.position);
@@ -272,6 +275,7 @@ export class AvatarManager {
         continue;
       }
       this.showHp(id, r.avatar);
+      if (pos.distanceToSquared(r.prev) > 1e-8) this.remotesMoving = true;
       r.avatar.setViewDistance(pos.distanceToSquared(camera.position), detailDistance);
       const vx = (r.avatar.position.x - r.prev.x) / Math.max(dt, 1e-3);
       const vz = (r.avatar.position.z - r.prev.z) / Math.max(dt, 1e-3);
