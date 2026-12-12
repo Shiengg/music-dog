@@ -7,6 +7,13 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.9.1] - 2026-12-12
+
+### Changed
+
+- The card table panel now shows a small felt table with your seat at the bottom, bets and shown hands in front of each player, and results on the seats.
+- Your hand is a fan of full-size cards that fits all 13 Tiến Lên cards on a phone. Pink highlights appear only on your own turn, and the raise button shows the amount it commits.
+
 ## [1.9.0] - 2026-12-12
 
 ### Added
