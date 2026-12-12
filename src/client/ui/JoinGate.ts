@@ -249,6 +249,13 @@ export class JoinGate {
     this.avatar?.dispose();
     this.avatar = null;
     this.renderer?.dispose();
+    if (this.renderer) {
+      // dispose() keeps the WebGL context alive; release it so the room has the GPU to itself.
+      this.renderer.forceContextLoss();
+      // A lost context stays on its canvas, so the next preview needs a fresh element.
+      const canvas = this.renderer.domElement;
+      canvas.replaceWith(canvas.cloneNode());
+    }
     this.renderer = null;
   }
 }

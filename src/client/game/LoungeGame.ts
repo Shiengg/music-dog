@@ -158,7 +158,7 @@ export class LoungeGame {
   private key!: THREE.DirectionalLight;
   private rim!: THREE.DirectionalLight;
   private environment: THREE.WebGLRenderTarget | null = null;
-  private quality: GraphicsQuality = 'high';
+  private quality: GraphicsQuality = 'medium';
   private hemi!: THREE.HemisphereLight;
   private readonly keyBasis = new THREE.Matrix4();
   private readonly keyBasisInv = new THREE.Matrix4();

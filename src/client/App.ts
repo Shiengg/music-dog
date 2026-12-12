@@ -1429,7 +1429,8 @@ function savedFrameRate(value: string | null): FrameRate | undefined {
   return fps > 90 ? 90 : FRAME_RATES.find((rate) => rate === fps);
 }
 
+/** Medium unless the user picked another preset: high keeps laptop GPUs near full load. */
 function savedGraphics(value: string | null): GraphicsQuality {
-  return value === 'low' || value === 'medium' ? value : 'high';
+  return value === 'low' || value === 'high' ? value : 'medium';
 }
 

@@ -125,7 +125,7 @@ test('graphics settings apply in the room and keep the selected preset', async (
   await page.click('#graphics-open');
   const settings = page.getByRole('dialog', { name: 'Cài đặt đồ họa' });
   await expect(settings).toBeVisible();
-  await expect(settings.getByRole('radio', { name: 'Cao', exact: true })).toBeChecked();
+  await expect(settings.getByRole('radio', { name: 'Trung bình', exact: true })).toBeChecked();
   const fps = settings.getByRole('slider', { name: 'Giới hạn FPS' });
   await expect(fps).toHaveAttribute('aria-valuetext', '60 FPS');
   await fps.press('Home');
