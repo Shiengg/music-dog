@@ -145,7 +145,7 @@ io.on('connection', (socket) => {
     (socket.data as { knocking?: string }).knocking = undefined;
     socket.data.roomId = roomId;
     void socket.join(roomId);
-    r.join(socket.id, req.name, req.look, req.watch === true);
+    r.join(socket.id, req.name, req.look, req.watch === true, gate.resumedToken);
     ack({ ok: true, data: { ...r.snapshot(socket.id), iceServers } });
   });
 
@@ -248,6 +248,14 @@ io.on('connection', (socket) => {
   socket.on('dj:leave', () => limits.action.take() && room()?.leaveDj(socket.id));
   socket.on('dj:fx', (fx) => limits.fx.take() && room()?.djFx(socket.id, fx));
   socket.on('queue:promote', (req) => limits.action.take() && mediaRoom(req?.sofa)?.promote(socket.id, String(req?.itemId ?? '')));
+  socket.on('cards:act', (action, ack) => {
+    if (typeof ack !== 'function') return;
+    const r = room();
+    const member = r?.members.get(socket.id);
+    if (!r || !member) return ack({ ok: false, error: 'Bạn chưa vào phòng' });
+    if (!limits.action.take()) return ack({ ok: false, error: 'Chậm lại chút nhé' });
+    ack(r.cards.act(member, action));
+  });
   socket.on('pool:act', (action, ack) => {
     if (typeof ack !== 'function') return;
     const r = room();

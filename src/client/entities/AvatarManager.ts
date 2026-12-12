@@ -114,6 +114,8 @@ export class AvatarManager {
     this.byId(djId)?.setBadges({ dj: true });
   }
 
+  cardSeats: Seat[] = [];
+
   nearestSeat(x: number, z: number, maxDist: number, available = false): Seat | null {
     let best: Seat | null = null;
     let bd = maxDist;
@@ -143,7 +145,7 @@ export class AvatarManager {
   private place(a: Avatar): void {
     const p = a.position;
     if (a.emote === 'sit') {
-      const seat = this.nearestSeat(p.x, p.z, 2.2);
+      const seat = this.cardSeats.find((s) => Math.hypot(s.x - p.x, s.z - p.z) < 0.35) ?? this.nearestSeat(p.x, p.z, 2.2);
       if (seat) {
         p.y = seat.y;
         a.faceHint = seat.facing;

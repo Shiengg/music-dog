@@ -7,6 +7,17 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.9.0] - 2026-12-12
+
+### Added
+
+- A shared card table opposite the bar for no-limit Texas Hold’em (2–10), Tiến Lên Miền Nam (2–4), and Xì Dách (2–7 including the dealer).
+- Adaptive seating, spectator views, private hands, round results, and seat recovery after a brief disconnect.
+
+### Changed
+
+- Two sofa bays and one floor lamp moved along the west wall to make room for the table and its walking paths.
+
 ## [1.8.0] - 2026-12-12
 
 ### Added

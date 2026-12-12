@@ -1,3 +1,4 @@
+import type { CardTableView, TableAction } from './cardTable';
 import type { PoolAction, PoolState } from './pool';
 
 // Shared wire protocol between the lounge client and server.
@@ -152,7 +153,7 @@ export function onStage(x: number, z: number): boolean {
 /** Boxing ring (square, raised). Punches inside it deal damage; outside they only shove. */
 export const RING = { x: -18, z: 3, half: 3.6, height: 0.5 } as const;
 /** The bar along the right wall: stand (or sit on a stool) in front of the counter to order. */
-export const BAR = { counterX: ROOM.maxX - 3.1, reach: 6.2, minZ: -8.6, maxZ: 0.3 } as const;
+export const BAR = { counterX: ROOM.maxX - 3.1, centerZ: -4.1, reach: 6.2, minZ: -8.6, maxZ: 0.3 } as const;
 export function atBar(x: number, z: number): boolean {
   return x > BAR.counterX - BAR.reach && z > BAR.minZ && z < BAR.maxZ;
 }
@@ -336,6 +337,7 @@ export type RoomSnapshot = {
   /** Present the host's pending "may I come in" requests. */
   requests: AccessRequest[];
   rejoinToken: string;
+  cards?: CardTableView;
   iceServers?: IceServer[];
 };
 
@@ -364,6 +366,7 @@ export type SearchHit = { mediaId: string; title: string; author: string; durati
 export type PlaylistAdded = { added: number; title: string; cut: 'playlist' | 'yours' | 'full' | null };
 
 export interface ClientToServerEvents {
+  'cards:act': (action: TableAction, ack: (res: Ack) => void) => void;
   'pool:act': (action: PoolAction, ack: (res: Ack) => void) => void;
   'room:join': (req: JoinRequest, ack: (res: Ack<RoomSnapshot>) => void) => void;
   /** Is this room open right now? Lets an old link show "closed" before picking a character. */
@@ -413,6 +416,7 @@ export interface ClientToServerEvents {
 }
 
 export interface ServerToClientEvents {
+  'cards:state': (state: CardTableView) => void;
   'pool:state': (state: PoolState) => void;
   'watch:media': (media: WatchMedia) => void;
   'watch:status': (status: WatchStatus) => void;

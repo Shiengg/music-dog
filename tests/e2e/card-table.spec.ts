@@ -1,0 +1,210 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { io } from 'socket.io-client';
+import { CARD_TABLE } from '../../src/shared/cardLayout';
+import type { CardTableView, TableAction } from '../../src/shared/cardTable';
+import { BAR } from '../../src/shared/protocol';
+
+type Pose = { x: number; z: number; yaw: number; pitch: number; dist: number };
+async function pose(page: Page, { x, z, yaw, pitch, dist }: Pose) {
+  await page.evaluate(({ x, z, yaw, pitch, dist }) => {
+    type Debug = { __lounge: { game: {
+      avatars: { local: { position: { x: number; z: number } } };
+      yaw: number; pitch: number; dist: number;
+      flushPosition(): void;
+    } } };
+    const { game } = (window as unknown as Debug).__lounge;
+    Object.assign(game.avatars.local.position, { x, z });
+    Object.assign(game, { yaw, pitch, dist });
+    game.flushPosition();
+  }, { x, z, yaw, pitch, dist });
+}
+
+test('the west table can be approached, played and left through the room UI', async ({ browser, baseURL }) => {
+  test.setTimeout(220_000);
+  const roomId = 'cards' + Date.now().toString(36);
+  const context = await browser.newContext({ viewport: { width: 1152, height: 760 } });
+  await context.addInitScript((id) => {
+    if (!location.pathname.startsWith('/r/')) return;
+    sessionStorage.setItem('lounge.created', id);
+    localStorage.setItem('lounge.graphics', 'low');
+    localStorage.setItem('lounge.fps', '30');
+  }, roomId);
+  await context.route('https://www.youtube.com/iframe_api', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const guest = io(baseURL!, { transports: ['websocket'], reconnection: false });
+  const artifacts = process.env.CARD_TABLE_SCREENSHOTS;
+  if (artifacts) await mkdir(artifacts, { recursive: true });
+  const capture = async (name: string) => {
+    if (artifacts) await page.screenshot({ path: artifacts + '/' + name + '.png' });
+  };
+  try {
+    await page.goto('/r/' + roomId + '?debug', { waitUntil: 'domcontentloaded' });
+    await page.locator('#join-name').fill('An');
+    await page.locator('#join-submit').click();
+    await expect(page.locator('#hud')).toBeVisible();
+    const join = await guest.timeout(4000).emitWithAck('room:join', { roomId, name: 'Bình' });
+    expect(join.ok).toBe(true);
+    expect(join.data.cards.hand).toEqual([]);
+    let guestView = join.data.cards as CardTableView;
+    guest.on('cards:state', (state: CardTableView) => { guestView = state; });
+
+    // The wide angle uses the normal follow camera and wall/ceiling clipping.
+    if (artifacts) {
+      await pose(page, { x: 0, z: -4, yaw: 0, pitch: 0.65, dist: 38 });
+      await page.waitForTimeout(1800);
+      await page.evaluate(() => {
+        type Debug = { __lounge: { game: { camera: { fov: number; updateProjectionMatrix(): void } } } };
+        const { camera } = (window as unknown as Debug).__lounge.game;
+        camera.fov = 84;
+        camera.updateProjectionMatrix();
+      });
+      const clean = await page.addStyleTag({ content: '#hud, #debug { visibility: hidden !important; }' });
+      await capture('01-room-balance');
+      await clean.evaluate((node) => { node.parentNode?.removeChild(node); });
+      await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+    }
+    await pose(page, { x: CARD_TABLE.x + 4.45, z: CARD_TABLE.z + 0.9, yaw: Math.PI / 2, pitch: 0.68, dist: 6.8 });
+    await expect(page.locator('#interact-label')).not.toContainText('Bàn bài');
+    await page.keyboard.down('KeyW');
+    try {
+      await expect(page.locator('#interact-label')).toHaveText('Bàn bài ♠');
+    } finally {
+      await page.keyboard.up('KeyW');
+    }
+    await page.keyboard.press('KeyE');
+    const panel = page.locator('#card-table-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText('Đang xem');
+    await expect(panel.getByRole('button', { name: 'Chia bài' })).toHaveCount(0);
+    await panel.getByLabel('Số ghế').selectOption('10');
+    await panel.getByRole('button', { name: 'Đổi bàn' }).click();
+    await expect(panel.getByRole('button', { name: 'Ghế 10 · Ngồi' })).toBeVisible();
+    if (artifacts) {
+      await page.keyboard.press('Escape');
+      await pose(page, { x: CARD_TABLE.x + 3.2, z: CARD_TABLE.z + 1.4, yaw: 0.9, pitch: 0.82, dist: 6.7 });
+      await page.waitForTimeout(1200);
+      await capture('02-table-ten-seats');
+      await page.locator('#interact').click();
+    }
+    await panel.getByLabel('Số ghế').selectOption('2');
+    await panel.getByRole('button', { name: 'Đổi bàn' }).click();
+    await panel.getByRole('button', { name: 'Ghế 1 · Ngồi' }).click();
+    await expect(panel).toContainText('Ghế 1 · Bạn');
+    guest.emit('move', { x: CARD_TABLE.x + 3, z: CARD_TABLE.z });
+    expect((await guest.timeout(4000).emitWithAck('cards:act', { type: 'sit', seat: 1 })).ok).toBe(true);
+    expect((await guest.timeout(4000).emitWithAck('cards:act', { type: 'ready' })).ok).toBe(true);
+    await expect(panel.getByRole('button', { name: 'Chia bài' })).toBeDisabled();
+    await panel.getByRole('button', { name: 'Sẵn sàng', exact: true }).click();
+    await panel.getByRole('button', { name: 'Chia bài' }).click();
+    await expect(panel).toContainText('Pre-flop · Lượt của bạn');
+    await expect(panel.locator('.table-cards > span')).toHaveCount(2);
+    await expect.poll(() => guestView.hand.length).toBe(2);
+    expect(guestView.seats.every((seat) => seat.revealed === undefined)).toBe(true);
+    if (artifacts) {
+      await page.waitForTimeout(950);
+      await capture('03-holdem-hand');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(550);
+      await capture('04-holdem-portrait');
+      await page.setViewportSize({ width: 1152, height: 760 });
+    }
+    await panel.getByRole('button', { name: 'Bỏ bài', exact: true }).click();
+    await expect(panel).toContainText('Kết quả');
+    await panel.getByLabel('Trò chơi').selectOption('xiDach');
+    await panel.getByRole('button', { name: 'Đổi bàn' }).click();
+    await expect(panel).toContainText('Xì Dách · 2/2 ghế');
+    await expect(panel.locator('.table-cards')).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Rời ghế' }).click();
+    await expect(panel).toContainText('Đang xem');
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await pose(page, { x: BAR.counterX - 3.4, z: BAR.centerZ, yaw: -Math.PI / 2, pitch: 0.58, dist: 5.5 });
+    await expect(page.locator('#interact-label')).toContainText('Gọi đồ uống');
+    await page.keyboard.press('KeyE');
+    await expect(page.locator('#drink-menu')).toBeVisible();
+    await capture('05-bar-interaction');
+    expect(errors).toEqual([]);
+  } finally {
+    guest.disconnect();
+    await context.close();
+  }
+});
+
+test('ten players and a spectator receive the correct socket-scoped Hold’em views', async ({ baseURL, browser }) => {
+  test.setTimeout(140_000);
+  const roomId = 'ring' + Date.now().toString(36);
+  const clients = Array.from({ length: 11 }, () => io(baseURL!, { transports: ['websocket'], reconnection: false }));
+  const views = new Map<number, CardTableView>();
+  const tokens: string[] = [];
+  const artifacts = process.env.CARD_TABLE_SCREENSHOTS;
+  const context = artifacts ? await browser.newContext({ viewport: { width: 1152, height: 760 } }) : null;
+  const act = (i: number, action: TableAction) => clients[i].timeout(4000).emitWithAck('cards:act', action);
+  try {
+    for (const [i, socket] of clients.entries()) {
+      const entered = await socket.timeout(4000).emitWithAck('room:join', { roomId, name: 'Seat ' + i, create: i === 0 });
+      expect(entered.ok).toBe(true);
+      tokens.push(entered.data.rejoinToken);
+      socket.on('cards:state', (view: CardTableView) => views.set(i, view));
+      socket.emit('move', { x: CARD_TABLE.x + 3, z: CARD_TABLE.z });
+    }
+    expect((await act(0, { type: 'configure', mode: 'poker', capacity: 10 })).ok).toBe(true);
+    for (let i = 0; i < 10; i++) {
+      expect((await act(i, { type: 'sit', seat: i })).ok).toBe(true);
+      expect((await act(i, { type: 'ready' })).ok).toBe(true);
+    }
+    let observer: Page | undefined;
+    if (context) {
+      await context.addInitScript(() => {
+        if (!location.pathname.startsWith('/r/')) return;
+        localStorage.setItem('lounge.graphics', 'low');
+        localStorage.setItem('lounge.fps', '30');
+      });
+      await context.route('https://www.youtube.com/iframe_api', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
+      observer = await context.newPage();
+      await observer.goto('/r/' + roomId + '?debug', { waitUntil: 'domcontentloaded' });
+      await observer.locator('#join-name').fill('Khán giả');
+      await observer.locator('#join-submit').click();
+      await expect(observer.locator('#hud')).toBeVisible();
+      await pose(observer, { x: CARD_TABLE.x + 3.3, z: CARD_TABLE.z + 1.15, yaw: 1.12, pitch: 0.82, dist: 7.6 });
+      await expect(observer.locator('#interact-label')).toHaveText('Bàn bài ♠');
+    }
+    expect((await act(0, { type: 'start' })).ok).toBe(true);
+    await expect.poll(() => [...views.values()].filter((state) => state.active).length).toBe(11);
+    const hands = [...views.values()].flatMap((state) => state.hand);
+    expect(hands).toHaveLength(20);
+    expect(new Set(hands).size).toBe(20);
+    expect(views.get(10)?.ownSeat).toBeNull();
+    expect((await act(10, { type: 'move', revision: views.get(10)!.revision, move: { type: 'fold' } })).ok).toBe(false);
+    for (const [i, state] of views) {
+      expect(state.seats.every((seat) => seat.revealed === undefined)).toBe(true);
+      expect(state.hand.length).toBe(i === 10 ? 0 : 2);
+    }
+    const previous = views.get(9)!;
+    clients[9].disconnect();
+    await expect.poll(() => views.get(10)?.seats[9].id).toBeNull();
+    clients[9] = io(baseURL!, { transports: ['websocket'], reconnection: false });
+    const resumed = await clients[9].timeout(4000).emitWithAck('room:join', { roomId, name: 'Seat 9', token: tokens[9] });
+    expect(resumed.ok).toBe(true);
+    expect(resumed.data.cards.hand).toEqual(previous.hand);
+    expect(resumed.data.cards.ownSeat).toBe(9);
+    if (observer && artifacts) {
+      await observer.waitForTimeout(950);
+      const metrics = await observer.evaluate(() => {
+        type Debug = { __lounge: { snapshot(): { render: { avatars: number } } } };
+        return (window as unknown as Debug).__lounge.snapshot().render;
+      });
+      expect(metrics.avatars).toBeGreaterThanOrEqual(10);
+      await mkdir(artifacts, { recursive: true });
+      await writeFile(artifacts + '/max-table-render.json', JSON.stringify(metrics, null, 2));
+      const clean = await observer.addStyleTag({ content: '#hud, #debug { visibility: hidden !important; }' });
+      await observer.screenshot({ path: artifacts + '/06-full-ring-live.png' });
+      await clean.evaluate((node) => { node.parentNode?.removeChild(node); });
+    }
+  } finally {
+    clients.forEach((socket) => socket.disconnect());
+    await context?.close();
+  }
+});

@@ -1,3 +1,5 @@
+import { CardTable } from './cards/CardTable';
+import type { CardTableView } from '../shared/cardTable';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { nanoid } from 'nanoid';
 import { PoolMatch } from './PoolMatch';
@@ -62,6 +64,7 @@ export type RoomHooks = {
   send?(socketId: string, event: 'access:requests' | 'access:result', payload: unknown): void;
   /** Is this YouTube stream still on air? Null when YouTube could not be asked. */
   isLive?(videoId: string): Promise<boolean | null>;
+  cardState?(memberId: string, view: CardTableView): void;
   watchMedia?(memberId: string, media: WatchMedia): void;
 };
 
@@ -118,6 +121,8 @@ export class Room {
   private readonly koTimers = new Set<ReturnType<typeof setTimeout>>();
 
   readonly pool: PoolMatch;
+  readonly cards: CardTable;
+  private cardPlacements = new Map<string, ReturnType<CardTable['placements']>[number][1]>();
 
   constructor(
     readonly id: string,
@@ -127,11 +132,12 @@ export class Room {
   ) {
     this.emptySince = now();
     this.pool = new PoolMatch((state) => this.emit('pool:state', state));
+    this.cards = new CardTable(() => this.updateCardTable());
   }
 
   // ---------- membership ----------
 
-  join(id: string, rawName: string, rawLook: unknown, watchEnabled = false): Member {
+  join(id: string, rawName: string, rawLook: unknown, watchEnabled = false, resumeCards?: string): Member {
     const name = sanitizeName(rawName);
     const look = sanitizeLook(rawLook);
     const member: Member = {
@@ -157,6 +163,7 @@ export class Room {
       this.hostId = id;
       this.sendRequests();
     }
+    if (resumeCards) this.cards.rejoin(member, resumeCards);
     this.emitMembers();
     this.system(`${name} đã vào phòng`);
     this.emitVotes();
@@ -172,7 +179,9 @@ export class Room {
     this.members.delete(id);
     const token = this.memberToken.get(id);
     this.memberToken.delete(id);
-    if (token && this.tokens.has(token)) this.tokens.set(token, this.now() + REJOIN_TTL_MS);
+    const canRejoin = token && this.tokens.has(token);
+    if (canRejoin) this.tokens.set(token, this.now() + REJOIN_TTL_MS);
+    this.cards.depart(id, canRejoin ? token : undefined);
     this.voters.delete(id);
     this.failed.delete(id);
     this.dirtyPositions.delete(id);
@@ -205,6 +214,7 @@ export class Room {
     return {
       roomId: this.id,
       pool: this.pool.snapshot(),
+      cards: this.cards.snapshot(selfId),
       selfId,
       hostId: this.hostId,
       members: [...this.members.values()],
@@ -223,11 +233,33 @@ export class Room {
     };
   }
 
+  private updateCardTable(): void {
+    const next = new Map(this.cards.placements());
+    for (const member of this.members.values()) {
+      const before = this.cardPlacements.get(member.id);
+      const seat = next.get(member.id);
+      if (seat && (seat.x !== before?.x || seat.z !== before?.z)) {
+        member.x = seat.x;
+        member.z = seat.z;
+        this.pool.leave(member.id);
+        this.setEmote(member, { id: 'sit', at: this.now() });
+        this.dirtyPositions.set(member.id, this.now());
+      } else if (before && !seat) {
+        member.x = before.exitX;
+        member.z = before.exitZ;
+        this.setEmote(member, null);
+        this.dirtyPositions.set(member.id, this.now());
+      }
+      this.hooks.cardState?.(member.id, this.cards.snapshot(member.id));
+    }
+    this.cardPlacements = next;
+  }
+
   // ---------- movement ----------
 
   move(id: string, x: number, z: number, t?: number): void {
     const member = this.members.get(id);
-    if (!member || !Number.isFinite(x) || !Number.isFinite(z)) return;
+    if (!member || this.cardPlacements.has(id) || !Number.isFinite(x) || !Number.isFinite(z)) return;
     const nx = clamp(x, ROOM_BOUNDS.minX, ROOM_BOUNDS.maxX);
     const nz = clamp(z, ROOM_BOUNDS.minZ, ROOM_BOUNDS.maxZ);
     // Walking cancels other emotes. Jumping can continue while the avatar moves.
@@ -439,7 +471,7 @@ export class Room {
 
   emote(id: string, emote: unknown): void {
     const member = this.members.get(id);
-    if (!member) return;
+    if (!member || this.cardPlacements.has(id)) return;
     if (emote === null) {
       if (member.emote) this.setEmote(member, null);
       return;
@@ -831,12 +863,12 @@ export class Room {
    * Gate for `room:join`. An empty room lets anyone in (they become host); a member back from a
    * dropped connection uses their rejoin token.
    */
-  admit(socketId: string, req: Partial<JoinRequest>): { ok: true } | { ok: false; code: string; error: string } {
+  admit(socketId: string, req: Partial<JoinRequest>): { ok: true; resumedToken?: string } | { ok: false; code: string; error: string } {
     this.pruneTokens();
     const token = typeof req.token === 'string' ? req.token : '';
-    if (token && this.tokens.has(token)) {
+    if (token && typeof this.tokens.get(token) === 'number') {
       this.tokens.delete(token);
-      return { ok: true };
+      return { ok: true, resumedToken: token };
     }
     if (this.members.size === 0 || this.access === 'open') return { ok: true };
     if (this.approved.delete(socketId)) return { ok: true };
@@ -1011,6 +1043,7 @@ export class Room {
 
   dispose(): void {
     this.pool.dispose();
+    this.cards.dispose();
     for (const sofa of this.sofas.values()) sofa.dispose();
     this.sofas.clear();
     this.pendingSofaUpdates.clear();

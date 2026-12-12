@@ -387,7 +387,7 @@ export function buildLounge(): LoungeBuild {
   };
   const colors = ['#6b2d5c', '#2d4a6b', '#5c2d6b', '#2d6b5a', '#7a3b2e', '#3b2d6b'];
   // left lounge: four sofas along the wall facing into the room
-  [-9, 0, 18].forEach((z, i) => sofa(ROOM.minX + 1.1, z, Math.PI / 2, 4.2, colors[i % colors.length], [ROOM.minX + 3.7, z]));
+  [-12.5, 4.1, 18].forEach((z, i) => sofa(ROOM.minX + 1.1, z, Math.PI / 2, 4.2, colors[i % colors.length], [ROOM.minX + 3.7, z]));
   // Each stage-side sofa faces its own TV, with a clear aisle between them.
   sofa(WATCH_SOFAS.left.x, WATCH_SOFAS.left.z, Math.PI, 4.2, colors[3]);
   sofa(WATCH_SOFAS.right.x, WATCH_SOFAS.right.z, Math.PI, 4.2, colors[4]);
@@ -435,7 +435,7 @@ export function buildLounge(): LoungeBuild {
 
   // The bar faces the room, with its backbar fitted against the right wall.
   const barX = BAR.counterX;
-  const barZ = -4.1;
+  const barZ = BAR.centerZ;
   const bar = buildBar(darkMetal, warmGlow);
   bar.position.set(barX, 0, barZ);
   bar.rotation.y = -Math.PI / 2;
@@ -582,7 +582,7 @@ export function buildLounge(): LoungeBuild {
   const floorPoolMat = poolMat(LAMP_POOL.floorOpacity);
   const wallPoolMat = poolMat(LAMP_POOL.wallOpacity);
   for (const [x, z] of [
-    [ROOM.minX + 1, -4.5],
+    [ROOM.minX + 1, -9.8],
     [ROOM.minX + 1, 13.5],
     [-17, ROOM.maxZ - 1],
     [17, ROOM.maxZ - 1],

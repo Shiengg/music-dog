@@ -1,3 +1,6 @@
+import { CARD_TABLE, cardSeats, nearCardTable } from '../../shared/cardLayout';
+import { CARD_GAMES, type CardTableView } from '../../shared/cardTable';
+import { CARD_TABLE_COLLIDERS, CardTableModel } from '../world/CardTableModel';
 import * as THREE from 'three';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -89,6 +92,7 @@ export type GameCallbacks = {
   onDjLeave(): void;
   /** E at the bar: show the drinks menu. */
   onBarMenu(): void;
+  onCardMenu(): void;
   onPoolMenu(): void;
   onPoolPoint(x: number, z: number, action: PoolPointAction): void;
   /** C with a drink in hand: "1, 2, 3, dô!". */
@@ -104,6 +108,7 @@ const SHADOW_HALF = 26;
 type Interaction =
   | { kind: 'stand'; label: string }
   | { kind: 'bar'; label: string }
+  | { kind: 'cards'; label: string }
   | { kind: 'pool'; label: string }
   | { kind: 'sit'; label: string; seat: Seat }
   | { kind: 'stageUp'; label: string }
@@ -178,6 +183,11 @@ export class LoungeGame {
   inputEnabled = true;
   /** The seat we last sat on (cinema mode needs to know which). */
   private sitSeat: Seat | null = null;
+  private readonly cardModel = new CardTableModel();
+  private cardSeat: ReturnType<typeof cardSeats>[number] | null = null;
+  private cardChairs: Box[] = [];
+  private cardLayout = '';
+  private beforeCardCamera: { yaw: number; pitch: number; dist: number } | null = null;
   /** 0 = follow camera … 1 = cinema framing. */
   private cine = 0;
   private cineActive = false;
@@ -227,8 +237,9 @@ export class LoungeGame {
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
 
     this.lounge = lounge;
-    this.scene.add(this.lounge.root, this.pool.root);
-    this.lounge.colliders.push(POOL_COLLIDER);
+    this.scene.add(this.lounge.root, this.pool.root, this.cardModel.root);
+    this.lounge.colliders.push(POOL_COLLIDER, ...CARD_TABLE_COLLIDERS);
+    this.setCardTable(null);
     this.lounge.root.traverse((object) => {
       if (object instanceof THREE.PointLight || object instanceof THREE.SpotLight) this.practicalLights.push(object);
     });
@@ -363,6 +374,10 @@ export class LoungeGame {
   }
 
   setSelf(member: Member): void {
+    if (this.selfId !== member.id) {
+      this.cardSeat = null;
+      this.beforeCardCamera = null;
+    }
     this.selfId = member.id;
     this.avatars.setSelf(member);
     if (member.hp === 0) this.avatars.local?.playHit(FIGHT.koMs / 1000);
@@ -375,6 +390,55 @@ export class LoungeGame {
     this.pitch = CAM.pitch;
     this.camTarget.set(member.x, CAM.targetY, member.z);
     this.camDist = this.dist;
+  }
+
+  setCardTable(view: CardTableView | null): void {
+    this.cardModel.sync(view);
+    const mode = view?.mode ?? 'poker';
+    const count = view?.capacity ?? CARD_GAMES.poker.min;
+    const layoutKey = mode + count;
+    const layout = cardSeats(mode, count);
+    if (this.cardLayout !== layoutKey) {
+      this.cardLayout = layoutKey;
+      for (const chair of this.cardChairs) {
+        const index = this.lounge.colliders.indexOf(chair);
+        if (index >= 0) this.lounge.colliders.splice(index, 1);
+      }
+      this.cardChairs = [...this.cardModel.chairColliders];
+      this.lounge.colliders.push(...this.cardChairs);
+    }
+    this.avatars.cardSeats = layout;
+    const local = this.avatars.local;
+    const seat = view?.ownSeat == null ? null : layout[view.ownSeat];
+    const before = this.cardSeat;
+    this.cardSeat = seat;
+    if (!local) return;
+    if (seat && (local.emote !== 'sit' || seat.x !== before?.x || seat.z !== before?.z)) {
+      this.moveTarget = null;
+      this.hop = null;
+      this.knock.set(0, 0);
+      this.sitSeat = seat;
+      local.position.set(seat.x, seat.y, seat.z);
+      local.setEmote('sit');
+      this.beforeCardCamera ??= { yaw: this.yaw, pitch: this.pitch, dist: this.dist };
+      this.yaw = Math.atan2(seat.x - CARD_TABLE.x, seat.z - CARD_TABLE.z);
+      this.pitch = 0.69;
+      this.dist = 7.3;
+      this.interaction = { kind: 'cards', label: 'Bàn bài ♠' };
+      this.promptLabel = this.interaction.label;
+      this.promptPunch = this.promptJump = false;
+      this.cb.onPrompt(this.promptLabel, false, false);
+    } else if (!seat && before) {
+      this.sitSeat = null;
+      local.position.set(before.exitX, 0, before.exitZ);
+      local.setEmote(null);
+      if (this.beforeCardCamera) {
+        this.yaw = this.beforeCardCamera.yaw;
+        this.pitch = this.beforeCardCamera.pitch;
+        this.dist = this.beforeCardCamera.dist;
+        this.beforeCardCamera = null;
+      }
+    }
   }
 
   setItem(item: QueueItem | null): void {
@@ -418,6 +482,7 @@ export class LoungeGame {
     const local = this.avatars.local;
     if (!local || this.hop) return;
     if (id === 'jump' && (local.knockedOut || local.emote === 'jump')) return;
+    if (this.cardSeat) return;
     if (id !== 'jump') this.moveTarget = null;
     if (local.emote === 'sit' && id !== 'sit') {
       this.standUp(); // animate next to the sofa
@@ -435,6 +500,11 @@ export class LoungeGame {
     this.moveTarget = null;
     const p = local.position;
     switch (it.kind) {
+      case 'cards':
+        this.flushPosition();
+        this.clearKeys();
+        this.cb.onCardMenu();
+        return;
       case 'pool':
         this.flushPosition();
         this.clearKeys();
@@ -739,6 +809,7 @@ export class LoungeGame {
     const p = local.position;
     const order = { kind: 'bar', label: 'Gọi đồ uống 🍹' } as const;
     // On a bar stool, E orders (walk off to stand up); at the counter too.
+    if (this.cardSeat) return { kind: 'cards', label: 'Bàn bài ♠' };
     if (local.emote === 'sit') return atBar(p.x, p.z) ? order : { kind: 'stand', label: 'Đứng dậy' };
     if (atBar(p.x, p.z) && p.x > BAR.counterX - 3.7) return order;
     if (this.isDj()) return { kind: 'djLeave', label: 'Rời bàn DJ' };
@@ -750,6 +821,7 @@ export class LoungeGame {
     if (p.z < STAGE.maxZ + 2.6 && p.x > STAGE.minX - 0.5 && p.x < STAGE.maxX + 0.5) return { kind: 'stageUp', label: 'Lên sân khấu quẩy' };
     if (Math.abs(p.x - RING.x) < RING.half + 1.9 && Math.abs(p.z - RING.z) < RING.half + 1.9)
       return { kind: 'ringIn', label: 'Vào võ đài 🥊' };
+    if (nearCardTable(p.x, p.z)) return { kind: 'cards', label: 'Bàn bài ♠' };
     if (nearPool(p.x, p.z)) return { kind: 'pool', label: 'Bi-a 8 bóng' };
     const seat = this.avatars.nearestSeat(p.x, p.z, 4, true); // coffee tables sit in front of most sofas
     if (seat) {
@@ -775,7 +847,7 @@ export class LoungeGame {
     this.raycaster.setFromCamera(this.ndc, this.camera);
     const hitPoint = new THREE.Vector3();
     const local = this.avatars.local;
-    if (!local || this.hop) return;
+    if (!local || this.hop || this.cardSeat) return;
     const up = onStage(local.position.x, local.position.z);
     const inRing = onRing(local.position.x, local.position.z);
     const h = up ? STAGE.height : inRing ? RING.height : 0;
@@ -843,9 +915,11 @@ export class LoungeGame {
     const local = this.avatars.local;
     if (local) {
       const k = 1 - Math.exp(-dt * 10);
-      this.camTarget.x += (local.position.x - this.camTarget.x) * k;
-      this.camTarget.z += (local.position.z - this.camTarget.z) * k;
-      this.camTarget.y += (CAM.targetY + local.position.y - this.camTarget.y) * k;
+      const ahead = this.cardSeat ? 1.35 : 0;
+      const facing = this.cardSeat?.facing ?? 0;
+      this.camTarget.x += (local.position.x + Math.sin(facing) * ahead - this.camTarget.x) * k;
+      this.camTarget.z += (local.position.z + Math.cos(facing) * ahead - this.camTarget.z) * k;
+      this.camTarget.y += ((this.cardSeat ? CARD_TABLE.height : CAM.targetY + local.position.y) - this.camTarget.y) * k;
     }
     const cp = Math.cos(this.pitch);
     const back = new THREE.Vector3(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
@@ -868,7 +942,7 @@ export class LoungeGame {
       this.key.position.copy(anchor).add(KEY_OFFSET);
     }
     this.camera.lookAt(this.camTarget);
-    this.camera.rotateX(this.camera.aspect < 1 ? CAM.lookUpPortrait : CAM.lookUp);
+    if (!this.cardSeat) this.camera.rotateX(this.camera.aspect < 1 ? CAM.lookUpPortrait : CAM.lookUp);
     // When pressed against a wall the camera ends up inside our own head: hide it.
     if (local) local.root.visible = this.camDist > 1.3;
   }
@@ -957,6 +1031,7 @@ export class LoungeGame {
   private update(dt: number, t: number): void {
     const start = performance.now();
     this.pool.update(start);
+    this.cardModel.update(start);
     this.elapsed = t;
     this.updateLocal(dt);
     this.avatars.updateLocal(dt, t);
@@ -1030,6 +1105,12 @@ export class LoungeGame {
 
     let dx = 0;
     let dz = 0;
+    if (this.cardSeat) {
+      this.moveTarget = null;
+      if (this.inputEnabled && this.keys.has('ArrowLeft')) this.yaw += dt * 2.2;
+      if (this.inputEnabled && this.keys.has('ArrowRight')) this.yaw -= dt * 2.2;
+      return;
+    }
     if (this.inputEnabled && !this.hop && !ko) {
       // Camera-relative WASD: W walks where the camera looks; ←/→ turn the camera.
       if (!this.cineActive) {
@@ -1365,6 +1446,7 @@ export class LoungeGame {
 
   dispose(): void {
     this.pool.dispose();
+    this.cardModel.dispose();
     this.loop.stop();
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);

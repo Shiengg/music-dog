@@ -1,3 +1,5 @@
+import type { CardTableView } from '../shared/cardTable';
+import { CardTablePanel } from './ui/CardTablePanel';
 import {
   ACCESS_MODES,
   LIMITS,
@@ -67,6 +69,12 @@ const CREATED_KEY = 'lounge.created';
 
 export class App {
   private readonly socket = connectSocket();
+  private cardState: CardTableView | null = null;
+  private readonly cardPanel = new CardTablePanel((action, done) => {
+    this.socket.timeout(4000).emit('cards:act', action, (error, result) => {
+      done(error ? { ok: false, error: 'Mất kết nối với bàn bài' } : result);
+    });
+  });
   private poolState: PoolState | null = null;
   private readonly poolPanel = new PoolPanel((action, done) => {
     this.socket.timeout(4000).emit('pool:act', action, (error, result) => {
@@ -221,7 +229,14 @@ export class App {
       onDjClaim: () => this.socket.emit('dj:claim'),
       onDjLeave: () => this.socket.emit('dj:leave'),
       onBarMenu: () => this.openDrinkMenu(),
+      onCardMenu: () => {
+        this.wheel.close();
+        this.poolPanel.close();
+        $('#drink-menu').hidden = true;
+        this.cardPanel.open();
+      },
       onPoolMenu: () => {
+        this.cardPanel.close();
         this.wheel.close();
         $('#drink-menu').hidden = true;
         this.poolPanel.open();
@@ -271,6 +286,7 @@ export class App {
         if (self) this.lounge.setSelf(self);
         this.lounge.avatars.sync(s.members, s.hostId);
         this.lounge.setDj(s.djId);
+        this.lounge.setCardTable(this.cardState);
       }
       this.refreshWatchScreens();
       this.lounge.setItem(this.stageItem);
@@ -337,6 +353,8 @@ export class App {
     this.state = null;
     this.poolPanel.close();
     this.updatePool(null);
+    this.cardPanel.close();
+    this.updateCards(null);
     this.watchingSofa = null;
     this.sofaController = null;
     this.refreshWatchScreens();
@@ -411,6 +429,12 @@ export class App {
     this.poolPanel.sync(state, this.state?.selfId ?? null);
   }
 
+  private updateCards(view: CardTableView | null): void {
+    this.cardState = view;
+    this.cardPanel.sync(view);
+    this.lounge?.setCardTable(view);
+  }
+
   private enterRoom(snap: RoomSnapshot): void {
     this.poolPanel.close();
     this.watchingSofa = null;
@@ -440,6 +464,7 @@ export class App {
 
     const self = snap.members.find((m) => m.id === snap.selfId);
     if (self) this.game?.setSelf(self);
+    this.updateCards(snap.cards ?? null);
     this.voice.setSelf(snap.selfId, snap.iceServers);
     this.onMembers(snap.members, snap.hostId);
     this.onDj(snap.djId);
@@ -485,6 +510,7 @@ export class App {
       this.disconnectedAt = Date.now();
       if (this.state && !this.kickedOut) toast('Mất kết nối, đang nối lại…', 'error');
     });
+    s.on('cards:state', (view) => { if (this.state) this.updateCards(view); });
     s.on('pool:state', (state) => { if (this.state) this.updatePool(state); });
     s.on('mic', ({ memberId, on }) => {
       const m = this.state?.members.find((x) => x.id === memberId);

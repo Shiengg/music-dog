@@ -44,6 +44,7 @@ export class RoomManager {
             // Give the 'kicked' message a moment to arrive before hanging up.
             setTimeout(() => socket.disconnect(true), 300);
           },
+          cardState: (socketId, view) => this.io.sockets.sockets.get(socketId)?.emit('cards:state', view),
           send: (socketId, event, payload) => {
             this.io.to(socketId).emit(event, payload as never);
           },
