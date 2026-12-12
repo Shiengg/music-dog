@@ -2509,6 +2509,8 @@ body.pool-view .layer-webgl { cursor: crosshair; }
   gap: 12px;
 }
 
+.pool-header > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.pool-header-actions { display: flex; flex: none; gap: 6px; }
 .pool-header h2 { margin: 0; font-size: 1.05rem; }
 .pool-score, .pool-controls, .pool-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .pool-score:not(:empty) { margin-top: 5px; }
@@ -2632,6 +2634,7 @@ body.pool-view .layer-webgl { cursor: crosshair; }
 #pool-status, #pool-error { margin: 0; font-size: .85rem; }
 #pool-error { margin-top: 4px; color: #ffadba; }
 .pool-controls:not([hidden]), .pool-actions:has(button:not([hidden])) { margin-top: 7px; }
+#pool-shoot { width: 100%; }
 
 @media (max-height: 460px) and (orientation: landscape) {
   .pool-header { margin-inline: 0 auto; width: min(260px, 40vw); }

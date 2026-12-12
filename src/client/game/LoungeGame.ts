@@ -124,6 +124,8 @@ export class LoungeGame {
   private watchingSofa = false;
   private cinemaSurface = SCREEN;
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly poolScene = new THREE.Scene();
+  private poolBackdrop: THREE.WebGLRenderTarget | null = null;
   private readonly labelRenderer = new CSS2DRenderer();
   private readonly lounge: LoungeBuild;
   private readonly loop: Loop;
@@ -189,6 +191,8 @@ export class LoungeGame {
   /** Smoothed interval between rendered frames (ms): the real frame rate, GPU included. */
   frameIntervalMs = 16;
   private resolution = new AdaptiveResolution(window.devicePixelRatio || 1);
+  // Keep the table at least as sharp as the CSS viewport, even under sustained load.
+  private readonly poolResolution = new AdaptiveResolution(window.devicePixelRatio || 1, QUALITY.high.scale, 500);
   private lastFrameAt = 0;
   private poolFocused = false;
   private poolPress: { id: number; x: number; y: number } | null = null;
@@ -214,7 +218,6 @@ export class LoungeGame {
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene.environmentIntensity = 0.28;
 
@@ -271,6 +274,7 @@ export class LoungeGame {
     canvas.addEventListener('pointerup', this.onPointerUp);
     canvas.addEventListener('pointercancel', this.onPointerUp);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('webglcontextrestored', this.clearPoolBackdrop);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -285,8 +289,24 @@ export class LoungeGame {
 
   setQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    const { shadowSize, scale } = QUALITY[quality];
-    this.resolution = new AdaptiveResolution(window.devicePixelRatio || 1, scale);
+    this.resolution = new AdaptiveResolution(window.devicePixelRatio || 1, QUALITY[quality].scale);
+    this.applyQuality();
+    this.onResize();
+  }
+
+  private get activeQuality(): GraphicsQuality {
+    return this.poolFocused ? 'low' : this.quality;
+  }
+
+  private get activeResolution(): AdaptiveResolution {
+    return this.poolFocused ? this.poolResolution : this.resolution;
+  }
+
+  private applyQuality(): void {
+    const quality = this.activeQuality;
+    const { shadowSize } = QUALITY[quality];
+    // The lower-cost lighting omits the environment map and fill lights.
+    this.renderer.toneMappingExposure = this.poolFocused ? 1.6 : 1.15;
     this.renderer.shadowMap.enabled = shadowSize > 0;
     if (shadowSize > 0 && this.key.shadow.mapSize.x !== shadowSize) {
       this.key.shadow.map?.dispose();
@@ -309,7 +329,6 @@ export class LoungeGame {
     if (low) this.bursts.mesh.visible = false;
     this.lounge.bakedShading.visible = low;
     for (const light of this.practicalLights) light.visible = !low;
-    this.onResize();
   }
 
   start(): void {
@@ -561,7 +580,7 @@ export class LoungeGame {
         .map((id) => this.avatars.byId(id)?.drink)
         .filter((x): x is DrinkId => !!x)
         .map((x) => DRINK_COLOR[x]);
-      if (this.quality !== 'low') {
+      if (this.activeQuality !== 'low') {
         this.bursts.burst(new THREE.Vector3(c.x, 2.3, c.z), [...colors, '#fffaf0', '#fffaf0'], 26 + participants * 8);
       }
     }, 320);
@@ -572,7 +591,7 @@ export class LoungeGame {
     const a = this.avatars.byId(memberId);
     if (!a) return;
     const color = DRINK_COLOR[drink ?? 'beer'];
-    if (this.quality !== 'low') {
+    if (this.activeQuality !== 'low') {
       this.bursts.burst(new THREE.Vector3(a.position.x, a.position.y + 1.1, a.position.z), [color, color, '#ffffff'], 30, false);
     }
     const local = this.avatars.local;
@@ -661,7 +680,7 @@ export class LoungeGame {
       sfx.airhorn(0.9);
       return;
     }
-    if (this.quality !== 'low') this.fx.trigger(fx, this.elapsed);
+    if (this.activeQuality !== 'low') this.fx.trigger(fx, this.elapsed);
   }
 
   private startHop(toX: number, toZ: number, then?: () => void): void {
@@ -787,6 +806,9 @@ export class LoungeGame {
     key.shadow.normalBias = 0.03;
     key.shadow.radius = 4;
     this.scene.add(key);
+    const poolKey = new THREE.DirectionalLight(key.color, key.intensity);
+    poolKey.position.copy(KEY_OFFSET);
+    this.poolScene.add(hemi.clone(), poolKey);
     const rim = new THREE.DirectionalLight('#7b6cff', 0.6);
     rim.position.set(-10, 8, -12);
     this.rim = rim;
@@ -929,8 +951,7 @@ export class LoungeGame {
     this.elapsed = t;
     this.updateLocal(dt);
     this.avatars.updateLocal(dt, t);
-    if (this.poolFocused) this.updatePoolCamera();
-    else {
+    if (!this.poolFocused) {
       this.updateCamera(dt);
       this.updateCinema(dt);
     }
@@ -940,7 +961,7 @@ export class LoungeGame {
       this.bartender.update(dt, t, this.camera, detailDistance);
     }
     this.lounge.update(t);
-    if (this.quality !== 'low') {
+    if (this.activeQuality !== 'low') {
       this.fx.update(dt, t);
       this.bursts.update(dt);
     }
@@ -970,7 +991,7 @@ export class LoungeGame {
     wash.color.copy(this.accent);
     wash.intensity = 60 + pulse * 30;
     // DJ strobe: hard white flashes at ~10 Hz
-    const strobing = this.quality !== 'low' && t < this.fx.strobeUntil;
+    const strobing = this.activeQuality !== 'low' && t < this.fx.strobeUntil;
     this.strobe.intensity = strobing && Math.floor(t * 20) % 2 === 0 ? 3.2 : 0;
 
     this.screen.update(performance.now(), t);
@@ -1105,6 +1126,7 @@ export class LoungeGame {
   }
 
   setPoolFocused(focused: boolean): void {
+    if (this.poolFocused === focused) return;
     this.poolFocused = focused;
     this.poolPress = null;
     this.lastFrameAt = 0;
@@ -1114,10 +1136,10 @@ export class LoungeGame {
     this.touches.clear();
     this.pinchDist = 0;
     this.avatars.group.visible = !focused;
-    this.renderer.shadowMap.needsUpdate = this.renderer.shadowMap.enabled;
-    this.updateViewFov();
-    if (focused) this.updatePoolCamera();
-    else this.updateCamera(0);
+    (focused ? this.poolScene : this.scene).add(this.pool.root);
+    this.applyQuality();
+    this.onResize();
+    if (!focused) this.updateCamera(0);
   }
 
   private updatePoolCamera(): void {
@@ -1138,7 +1160,8 @@ export class LoungeGame {
     if (this.lastFrameAt) {
       const interval = now - this.lastFrameAt;
       if (interval < 250) this.frameIntervalMs = this.frameIntervalMs * 0.95 + interval * 0.05;
-      if (this.resolution.sample(interval, 1000 / this.maxFps(), now)) this.onResize();
+      const sample = this.poolFocused ? Math.min(interval, 250) : interval;
+      if (!document.hidden && this.activeResolution.sample(sample, 1000 / this.maxFps(), now)) this.onResize();
     }
     this.lastFrameAt = now;
     const shadows = this.renderer.shadowMap;
@@ -1147,13 +1170,37 @@ export class LoungeGame {
       shadows.needsUpdate = true;
       this.nextShadowAt = Math.max(now, this.nextShadowAt + MEDIUM_SHADOW_INTERVAL_MS);
     }
-    this.renderer.render(this.scene, this.camera);
+    if (this.poolFocused) this.renderPool();
+    else this.renderer.render(this.scene, this.camera);
     this.video.render(this.camera);
     if (!this.poolFocused) this.labelRenderer.render(this.scene, this.camera);
   }
 
+  private renderPool(): void {
+    // The camera is fixed in pool view. Capture the room once and redraw the table at full resolution.
+    if (!this.poolBackdrop) {
+      const { width, height } = this.renderer.domElement;
+      this.poolBackdrop = new THREE.WebGLRenderTarget(width, height, {
+        colorSpace: THREE.LinearSRGBColorSpace,
+        type: this.renderer.extensions.has('EXT_color_buffer_float') ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      });
+      this.renderer.setRenderTarget(this.poolBackdrop);
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.setRenderTarget(null);
+      this.poolScene.background = this.poolBackdrop.texture;
+    }
+    this.renderer.render(this.poolScene, this.camera);
+  }
+
+  private readonly clearPoolBackdrop = () => {
+    this.poolScene.background = null;
+    this.poolBackdrop?.dispose();
+    this.poolBackdrop = null;
+  };
+
   private readonly onResize = () => {
     if (this.host.hidden) return;
+    this.clearPoolBackdrop();
     const w = this.host.clientWidth || window.innerWidth;
     const h = this.host.clientHeight || window.innerHeight;
     const aspect = w / h;
@@ -1164,7 +1211,7 @@ export class LoungeGame {
     this.baseFov = Math.min(100, Math.max(58, vfov));
     this.updateViewFov();
     if (this.poolFocused) this.updatePoolCamera();
-    this.renderer.setPixelRatio(this.resolution.pixelRatio);
+    this.renderer.setPixelRatio(this.activeResolution.pixelRatio);
     this.renderer.setSize(w, h, false);
     this.video.resize(w, h);
     this.labelRenderer.setSize(w, h);
@@ -1298,7 +1345,7 @@ export class LoungeGame {
       frameMs: Math.round(this.frameMs * 100) / 100,
       fps: Math.round(1000 / this.frameIntervalMs),
       fpsCap: this.maxFps(),
-      pixelRatio: this.resolution.pixelRatio,
+      pixelRatio: this.activeResolution.pixelRatio,
       quality: this.quality,
       shadows: this.renderer.shadowMap.enabled,
       shadowSize: this.renderer.shadowMap.enabled ? this.key.shadow.mapSize.x : 0,
@@ -1314,8 +1361,10 @@ export class LoungeGame {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.clearPoolBackdrop);
     this.avatars.dispose();
     this.bartender.dispose();
+    this.clearPoolBackdrop();
     this.environment?.dispose();
     this.renderer.dispose();
   }

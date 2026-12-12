@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { POOL, POOL_COLORS, POOL_POCKETS, rackPool, type PoolState } from '../../shared/pool';
+import { POOL, POOL_COLORS, POOL_POCKETS, POOL_SNAPSHOT_MS, rackPool, type PoolBall, type PoolState } from '../../shared/pool';
 import { PoolGuide, type PoolPreview } from './PoolGuide';
 import type { Box } from './colliders';
 
 const width = (POOL.halfX + POOL.rail) * 2 * POOL.scale;
 const depth = (POOL.halfZ + POOL.rail) * 2 * POOL.scale;
 const radius = POOL.radius * POOL.scale;
-const SNAPSHOT_MS = 50;
+const PLAYBACK_DELAY_MS = POOL_SNAPSHOT_MS * 1.5;
+type BallFrame = { at: number; balls: PoolBall[] };
 
 export const POOL_COLLIDER: Box = {
   minX: POOL.x - width / 2, maxX: POOL.x + width / 2,
@@ -35,10 +36,8 @@ export class PoolTable {
     new THREE.MeshStandardMaterial({ roughness: 0.36 }), 7,
   );
   private readonly transform = new THREE.Matrix4();
-  private readonly poses = rackPool().sort((a, b) => a.id - b.id);
-  private targets = this.poses.map((ball) => ({ ...ball }));
-  private sources = this.poses.map((ball) => ({ ...ball }));
-  private blendStart: number | null = null;
+  private targets = rackPool().sort((a, b) => a.id - b.id);
+  private readonly frames: BallFrame[] = [];
   private rolling = false;
 
   constructor() {
@@ -81,20 +80,25 @@ export class PoolTable {
     this.balls.frustumCulled = this.stripes.frustumCulled = false;
     this.balls.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.stripes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.drawBalls(1);
+    this.drawBalls(this.targets, this.targets, 1);
   }
 
   setState(state: PoolState | null): void {
-    const rolling = this.rolling || state?.phase === 'rolling';
+    const wasRolling = this.rolling;
     this.rolling = state?.phase === 'rolling';
     this.targets = [...(state?.balls ?? rackPool())].sort((a, b) => a.id - b.id);
-    this.sources = this.poses.map((ball) => ({ ...ball }));
-    if (state && rolling && (state.phase === 'rolling' || state.phase === 'aim' || state.phase === 'finished')) {
-      this.blendStart = performance.now();
-    } else {
-      this.blendStart = null;
-      this.drawBalls(1);
+    const now = performance.now();
+    if (wasRolling && (this.rolling || state?.phase === 'aim' || state?.phase === 'finished')) {
+      const last = this.frames[this.frames.length - 1];
+      // Play samples at the simulation cadence. After a gap, resume from the last known pose.
+      last.at = Math.max(last.at, now);
+      this.frames.push({ at: last.at + POOL_SNAPSHOT_MS, balls: this.targets });
+      return;
     }
+
+    this.frames.length = 0;
+    if (this.rolling) this.frames.push({ at: now + PLAYBACK_DELAY_MS, balls: this.targets });
+    this.drawBalls(this.targets, this.targets, 1);
   }
 
   setPreview(preview: PoolPreview): void {
@@ -106,23 +110,26 @@ export class PoolTable {
   }
 
   update(now: number): void {
-    if (this.blendStart === null) return;
-    const blend = Math.min(1, Math.max(0, (now - this.blendStart) / SNAPSHOT_MS));
-    this.drawBalls(blend);
-    if (blend === 1) this.blendStart = null;
+    while (this.frames.length > 2 && this.frames[1].at <= now) this.frames.shift();
+    const [from, to] = this.frames;
+    if (!to || now < from.at) return;
+    const blend = Math.min(1, (now - from.at) / (to.at - from.at));
+    this.drawBalls(from.balls, to.balls, blend);
+    if (blend === 1) this.frames.shift();
   }
 
-  private drawBalls(blend: number): void {
-    for (const pose of this.poses) {
-      const target = this.targets[pose.id];
-      const source = this.sources[pose.id];
-      pose.x = source.x + (target.x - source.x) * blend;
-      pose.z = source.z + (target.z - source.z) * blend;
-      pose.y = (source.y ?? 0) + ((target.y ?? 0) - (source.y ?? 0)) * blend;
-      pose.pocketed = target.pocketed && (source.pocketed || blend === 1);
-      this.transform.makeTranslation(pose.x * POOL.scale, pose.pocketed ? -2 : POOL.height + radius + pose.y * POOL.scale, pose.z * POOL.scale);
-      this.balls.setMatrixAt(pose.id, this.transform);
-      if (pose.id > 8) this.stripes.setMatrixAt(pose.id - 9, this.transform);
+  private drawBalls(from: PoolBall[], to: PoolBall[], blend: number): void {
+    for (const target of to) {
+      const { id } = target;
+      const source = from[id];
+      const x = source.x + (target.x - source.x) * blend;
+      const z = source.z + (target.z - source.z) * blend;
+      const y = (source.y ?? 0) + ((target.y ?? 0) - (source.y ?? 0)) * blend;
+      const pocketed = blend === 1 ? target.pocketed : source.pocketed;
+      if (pocketed) this.transform.makeScale(0, 0, 0);
+      else this.transform.makeTranslation(x * POOL.scale, POOL.height + radius + y * POOL.scale, z * POOL.scale);
+      this.balls.setMatrixAt(id, this.transform);
+      if (id > 8) this.stripes.setMatrixAt(id - 9, this.transform);
     }
     this.balls.instanceMatrix.needsUpdate = this.stripes.instanceMatrix.needsUpdate = true;
   }

@@ -49,7 +49,7 @@ export class AdaptiveResolution {
 
     if (avg > targetMs * 1.2) {
       this.goodWindows = 0;
-      // Two slow windows in a row (~4 s) before giving up resolution: one hitch is not a trend.
+      // Wait for two slow windows so a single hitch cannot lower the resolution.
       if (++this.slowWindows >= 2 && this.index < this.levels.length - 1) {
         this.slowWindows = 0;
         this.index++;

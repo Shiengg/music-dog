@@ -20,6 +20,7 @@ export function nearPool(x: number, z: number): boolean {
 }
 
 export const POOL_CUE_SPEED = 4.2;
+export const POOL_SNAPSHOT_MS = 50;
 export const POOL_GRAVITY = 9.81;
 export const POOL_CONTACT_RADIUS = 0.82;
 export const POOL_MAX_ELEVATION = 65;
