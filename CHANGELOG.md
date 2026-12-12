@@ -7,6 +7,18 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.10.1] - 2026-12-12
+
+### Fixed
+
+- AutoMix no longer overlaps two songs for 10 seconds when their beats can't be matched, and no longer fades a song out mid-chorus. The analysis now stores a loudness curve. If the outgoing song fades out on its own, the next song comes in over that fade. If it ends loud, there is a 2-second quick blend right where its music stops. On 10 reference songs the outgoing track is now 11–21 dB quieter when the next one enters, instead of 0–5 dB (`src/server/beatMix.ts`, `src/server/audio/analyze.ts`).
+- Key detection uses spectral-peak chroma with KeyFinder profiles: 9 of 9 reference songs get a mix-compatible key, up from 3. Tracks analyzed by 1.10.0 are re-analyzed the next time they are queued.
+- During a beat match each browser keeps both decks within about 15 ms using small pitch-preserving speed changes instead of jumps, and the outgoing deck is corrected too (it used to drift by 60–120 ms) (`src/client/media/SyncEngine.ts`).
+
+### Changed
+
+- Playwright runs Chromium on the GPU. Software WebGL made the 3D room take about 3.5 s per frame, so the WebGL e2e tests timed out.
+
 ## [1.10.0] - 2026-12-12
 
 ### Added
