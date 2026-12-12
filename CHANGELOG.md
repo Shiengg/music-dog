@@ -7,6 +7,13 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.9.2] - 2026-12-12
+
+### Changed
+
+- The 3D card table now matches the card panel. It has green baize with a brass betting line, a padded rail, the same card faces and backs, and a brass dealer puck.
+- Chip stacks show live bets and the pot on the table. A ring on the felt marks the current turn and turns pink on your own turn.
+
 ## [1.9.1] - 2026-12-12
 
 ### Changed
