@@ -49,11 +49,13 @@ import type { StageVideo } from '../world/StageVideo';
 const SPEED = 6;
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 export type FrameRate = 30 | 60 | 90;
+/** `minScale`: how far AdaptiveResolution may soften the picture before the preset counts as too heavy. */
 const QUALITY = {
-  low: { scale: 0.7, shadowSize: 0, avatarDetailDistance: 24 },
-  medium: { scale: 1, shadowSize: 1024, avatarDetailDistance: 36 },
+  low: { scale: 0.7, minScale: undefined, shadowSize: 0, avatarDetailDistance: 24 },
+  // Slow GPUs keep the full lighting and shadows at a softer resolution before dropping to low.
+  medium: { scale: 1, minScale: 0.75, shadowSize: 1024, avatarDetailDistance: 36 },
   // 1.25x, not the full Retina 2x: the room is fragment-bound, and with MSAA on the difference is hard to see.
-  high: { scale: 1.25, shadowSize: 2048, avatarDetailDistance: Infinity },
+  high: { scale: 1.25, minScale: undefined, shadowSize: 2048, avatarDetailDistance: Infinity },
 } as const;
 /** Pool view draws a cheap scene, so its table may stay sharper than the room. */
 const POOL_MAX_SCALE = 1.5;
@@ -110,6 +112,8 @@ export type GameCallbacks = {
   onCheers(): void;
   /** Cinema mode started (sat in a cinema seat) or ended. */
   onCinema?(on: boolean): void;
+  /** Frames stay too slow even at the preset's lowest resolution (reported once per preset). */
+  onStruggling?(): void;
 };
 
 /** Key-light offset from the followed point; the shadow frustum travels with the player. */
@@ -227,6 +231,12 @@ export class LoungeGame {
   private readonly lastCamQuat = new THREE.Quaternion();
   private readonly lastLocalPos = new THREE.Vector3();
   private lastFpsLimit = 0;
+  private struggleReported = false;
+  /** Scratch vectors for the per-frame camera and walking maths. */
+  private readonly camBack = new THREE.Vector3();
+  private readonly shadowAnchor = new THREE.Vector3();
+  private readonly walkFwd = new THREE.Vector3();
+  private readonly walkRight = new THREE.Vector3();
 
   constructor(
     private readonly host: HTMLElement,
@@ -320,7 +330,9 @@ export class LoungeGame {
 
   setQuality(quality: GraphicsQuality): void {
     this.quality = quality;
-    this.resolution = new AdaptiveResolution(window.devicePixelRatio || 1, QUALITY[quality].scale);
+    const { scale, minScale } = QUALITY[quality];
+    this.resolution = new AdaptiveResolution(window.devicePixelRatio || 1, scale, 2000, minScale);
+    this.struggleReported = false;
     this.applyQuality();
     this.onResize();
   }
@@ -938,7 +950,7 @@ export class LoungeGame {
       this.camTarget.y += ((this.cardSeat ? CARD_TABLE.height : CAM.targetY + local.position.y) - this.camTarget.y) * k;
     }
     const cp = Math.cos(this.pitch);
-    const back = new THREE.Vector3(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
+    const back = this.camBack.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);
     // Don't let the camera leave the room: pull it in along the view ray instead.
     const allowed = Math.min(this.dist, this.roomExit(this.camTarget, back));
     // Pull in fast, ease back out slowly (avoids popping when brushing past a wall).
@@ -948,7 +960,7 @@ export class LoungeGame {
     this.camera.position.copy(this.camTarget).addScaledVector(back, this.camDist);
     // Shadows follow the player: centre the key light's frustum a little ahead of the camera target.
     if (this.renderer.shadowMap.enabled) {
-      const anchor = new THREE.Vector3(this.camTarget.x - back.x * 6, 0, this.camTarget.z - back.z * 6);
+      const anchor = this.shadowAnchor.set(this.camTarget.x - back.x * 6, 0, this.camTarget.z - back.z * 6);
       anchor.applyMatrix4(this.keyBasisInv);
       const texel = (2 * SHADOW_HALF) / this.key.shadow.mapSize.x;
       anchor.x = Math.round(anchor.x / texel) * texel;
@@ -1133,8 +1145,8 @@ export class LoungeGame {
         if (this.keys.has('ArrowLeft')) this.yaw += dt * 2.2;
         if (this.keys.has('ArrowRight')) this.yaw -= dt * 2.2;
       }
-      const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-      const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      const fwd = this.walkFwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+      const right = this.walkRight.set(-fwd.z, 0, fwd.x);
       let f = 0;
       let r = 0;
       if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) f += 1;
@@ -1306,10 +1318,16 @@ export class LoungeGame {
       if (interval < 250) this.frameIntervalMs = this.frameIntervalMs * 0.95 + interval * 0.05;
       const sample = this.poolFocused ? Math.min(interval, 250) : interval;
       const limit = this.maxFps();
+      // The budget is the cap, or the display's refresh interval when the cap is faster than the display.
+      const budget = Math.max(1000 / limit, this.loop.refreshMs);
       // A window that mixes two caps (e.g. idle 30 fps, then 60) would read as slow frames: start a new one.
       if (limit !== this.lastFpsLimit) this.activeResolution.reset();
-      else if (!document.hidden && this.activeResolution.sample(sample, 1000 / limit, now)) this.onResize();
+      else if (!document.hidden && this.activeResolution.sample(sample, budget, now)) this.onResize();
       this.lastFpsLimit = limit;
+      if (!this.poolFocused && !this.struggleReported && this.resolution.struggling) {
+        this.struggleReported = true;
+        this.cb.onStruggling?.();
+      }
     }
     this.lastFrameAt = now;
     const shadows = this.renderer.shadowMap;
@@ -1323,7 +1341,12 @@ export class LoungeGame {
     if (this.poolFocused) this.renderPool();
     else this.renderer.render(this.scene, this.camera);
     this.video.render(this.camera);
-    if (!this.poolFocused) this.labelRenderer.render(this.scene, this.camera);
+    if (!this.poolFocused) {
+      // The WebGL render just updated every world matrix: don't let the label pass walk the scene to redo it.
+      this.scene.matrixWorldAutoUpdate = false;
+      this.labelRenderer.render(this.scene, this.camera);
+      this.scene.matrixWorldAutoUpdate = true;
+    }
   }
 
   private renderPool(): void {
@@ -1497,6 +1520,7 @@ export class LoungeGame {
       fpsCap: this.baseFps(),
       fpsLimit: this.maxFps(),
       pixelRatio: this.activeResolution.pixelRatio,
+      refreshHz: this.loop.refreshMs ? Math.round(1000 / this.loop.refreshMs) : 0,
       quality: this.quality,
       shadows: this.renderer.shadowMap.enabled,
       shadowSize: this.renderer.shadowMap.enabled ? this.key.shadow.mapSize.x : 0,

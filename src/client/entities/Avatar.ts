@@ -2,6 +2,7 @@ import type { PoolGroup } from '../../shared/pool';
 import { setPoolBadge } from '../ui/poolBadge';
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ALL_EMOTES, AVATAR_COLORS, readableColor, type AvatarLook, type DrinkId, type EmoteId } from '../../shared/protocol';
 import { buildDrink } from './drinks';
 import { HopArc } from './HopArc';
@@ -10,10 +11,8 @@ import { radialTexture } from '../world/textures';
 import { buildBack, buildBalloon, buildFace, buildHat, buildNeck, disposeObject, type Accessory } from './accessories';
 
 const shared = {
-  eye: new THREE.MeshStandardMaterial({ color: '#15101c', roughness: 0.15 }),
   eyeShine: new THREE.MeshBasicMaterial({ color: '#ffffff' }),
   blush: new THREE.MeshBasicMaterial({ color: '#ff8fb1', transparent: true, opacity: 0.6, depthWrite: false }),
-  shoe: new THREE.MeshStandardMaterial({ color: '#f4f1f8', roughness: 0.5 }),
   shadow: new THREE.MeshBasicMaterial({
     map: radialTexture('rgba(0,0,0,0.5)', 'rgba(0,0,0,0)'),
     transparent: true,
@@ -81,6 +80,135 @@ const distantGeometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>([
   [geo.shine, new THREE.SphereGeometry(0.025, 6, 4)],
 ]);
 
+/**
+ * The plush body is drawn one mesh per joint, not one per primitive: a joint's primitives are merged
+ * into one geometry whose vertices carry a material slot, and the avatar's material looks the slot's
+ * colour and roughness up in the shader. That keeps every part's look while an avatar costs ~9 draw
+ * calls instead of ~24 (and 6 shadow casters instead of 23), which is what limits busy rooms on
+ * slower CPUs.
+ */
+const SLOT = { body: 0, dark: 1, light: 2, shoe: 3, eye: 4 } as const;
+/** Roughness of each slot, from the per-part materials this replaced. */
+const SLOT_ROUGHNESS = new Float32Array([0.75, 0.8, 0.9, 0.5, 0.15]);
+const SHOE_COLOR = new THREE.Color('#f4f1f8');
+const EYE_COLOR = new THREE.Color('#15101c');
+const CREAM = new THREE.Color('#fff8f0');
+
+type V3 = [number, number, number];
+type PartSpec = { geo: THREE.BufferGeometry; slot?: number; pos?: V3; rot?: V3; scale?: V3 };
+type BakedPart = {
+  near: THREE.BufferGeometry;
+  far: THREE.BufferGeometry;
+  /** Each primitive's bounds in the joint frame (the floor clamp of floor moves). */
+  boxes: THREE.Box3[];
+};
+
+function bakePart(specs: PartSpec[]): BakedPart {
+  const matrix = new THREE.Matrix4();
+  const boxes: THREE.Box3[] = [];
+  const build = (far: boolean) => {
+    const geometries = specs.map(({ geo: source, slot, pos = [0, 0, 0], rot = [0, 0, 0], scale = [1, 1, 1] }) => {
+      const g = ((far && distantGeometries.get(source)) || source).clone();
+      g.deleteAttribute('uv');
+      matrix.compose(
+        new THREE.Vector3(...pos),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)),
+        new THREE.Vector3(...scale),
+      );
+      g.applyMatrix4(matrix);
+      if (slot !== undefined) {
+        g.setAttribute('partSlot', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(slot), 1));
+      }
+      if (!far) {
+        g.computeBoundingBox();
+        boxes.push(g.boundingBox!.clone());
+      }
+      return g;
+    });
+    const merged = mergeGeometries(geometries);
+    if (!merged) throw new Error('Avatar parts could not be merged');
+    for (const g of geometries) g.dispose();
+    return merged;
+  };
+  const near = build(false);
+  return { near, far: specs.some((s) => distantGeometries.has(s.geo)) ? build(true) : near, boxes };
+}
+
+type PartKey = 'leg' | 'arm' | 'torso' | 'head' | 'shine' | 'blush';
+let baked: Record<PartKey, BakedPart> | null = null;
+
+/** Joint geometries, shared by every avatar (both legs, and both arms, are the same shape). */
+function bakedParts(): Record<PartKey, BakedPart> {
+  if (baked) return baked;
+  const head: PartSpec[] = [{ geo: geo.head, slot: SLOT.body, pos: [0, 0.36, 0], scale: [1.05, 0.95, 1] }];
+  const shine: PartSpec[] = [];
+  const blush: PartSpec[] = [];
+  for (const sx of [-1, 1]) {
+    head.push(
+      { geo: geo.ear, slot: SLOT.body, pos: [sx * 0.32, 0.76, -0.04], scale: [1, 1.15, 0.7] },
+      { geo: geo.ear, slot: SLOT.light, pos: [sx * 0.32, 0.75, 0.04], scale: [0.55, 0.7, 0.3] },
+      { geo: geo.eye, slot: SLOT.eye, pos: [sx * 0.16, 0.4, 0.41], scale: [0.85, 1.15, 0.6] },
+    );
+    shine.push({ geo: geo.shine, pos: [sx * 0.16 + 0.025, 0.44, 0.46] });
+    blush.push({ geo: geo.blush, pos: [sx * 0.27, 0.27, 0.4], rot: [0, sx * 0.55, 0] });
+  }
+  head.push(
+    { geo: geo.ear, slot: SLOT.light, pos: [0, 0.24, 0.43], scale: [0.9, 0.6, 0.5] }, // snout
+    { geo: geo.shine, slot: SLOT.eye, pos: [0, 0.29, 0.5], scale: [1.6, 1.1, 1] }, // nose
+  );
+  baked = {
+    leg: bakePart([
+      { geo: geo.leg, slot: SLOT.dark, pos: [0, -0.17, 0] },
+      { geo: geo.shoe, slot: SLOT.shoe, pos: [0, -0.34, 0.05], scale: [1, 0.6, 1.35] },
+    ]),
+    arm: bakePart([
+      { geo: geo.arm, slot: SLOT.body, pos: [0, -0.2, 0] },
+      { geo: geo.shoe, slot: SLOT.light, pos: [0, -0.42, 0], scale: [0.62, 0.62, 0.62] }, // hand
+    ]),
+    torso: bakePart([
+      { geo: geo.body, slot: SLOT.body, pos: [0, 0.78, 0], scale: [1, 1, 0.88] },
+      { geo: geo.belly, slot: SLOT.light, pos: [0, 0.74, 0.17], scale: [0.9, 1.05, 0.5] },
+    ]),
+    head: bakePart(head),
+    shine: bakePart(shine),
+    blush: bakePart(blush),
+  };
+  return baked;
+}
+
+/** One avatar's body material: `colors` (one per SLOT) are read per vertex through `partSlot`. */
+function plushMaterial(colors: THREE.Color[]): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial();
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.partColors = { value: colors };
+    shader.uniforms.partRoughness = { value: SLOT_ROUGHNESS };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <color_pars_vertex>',
+        `#include <color_pars_vertex>
+attribute float partSlot;
+uniform vec3 partColors[ ${colors.length} ];
+uniform float partRoughness[ ${colors.length} ];
+varying vec3 vPartColor;
+varying float vPartRoughness;`,
+      )
+      .replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+int partIndex = int( partSlot + 0.5 );
+vPartColor = partColors[ partIndex ];
+vPartRoughness = partRoughness[ partIndex ];`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <color_pars_fragment>', '#include <color_pars_fragment>\nvarying vec3 vPartColor;\nvarying float vPartRoughness;')
+      .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( diffuse * vPartColor, opacity );')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPartRoughness;');
+  };
+  // Every avatar shares one program; only the colour uniforms differ.
+  material.customProgramCacheKey = () => 'plush-parts';
+  return material;
+}
+
 /** A plush mascot built from authored primitives with named joints for procedural animation. */
 export class Avatar {
   readonly root = new THREE.Group();
@@ -100,9 +228,9 @@ export class Avatar {
   private accessoryUpdates: NonNullable<Accessory['update']>[] = [];
   private distantDetail = false;
   private readonly bodyParts: { mesh: THREE.Mesh; near: THREE.BufferGeometry; far: THREE.BufferGeometry }[] = [];
-  private readonly bodyMat: THREE.MeshStandardMaterial;
-  private readonly darkMat: THREE.MeshStandardMaterial;
-  private readonly lightMat: THREE.MeshStandardMaterial;
+  /** Body, dark (legs), light (belly, hands, snout), shoe and eye colours: see SLOT. */
+  private readonly partColors = [new THREE.Color(), new THREE.Color(), new THREE.Color(), SHOE_COLOR.clone(), EYE_COLOR.clone()];
+  private readonly plush = plushMaterial(this.partColors);
   private readonly label: HTMLDivElement;
   private readonly nameEl: HTMLSpanElement;
   private readonly badgesEl: HTMLSpanElement;
@@ -155,9 +283,6 @@ export class Avatar {
     outfit?: { head: THREE.Group; body: THREE.Group },
   ) {
     this.root.name = 'avatar';
-    this.bodyMat = new THREE.MeshStandardMaterial({ roughness: 0.75 });
-    this.darkMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
-    this.lightMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
 
     const shadow = (this.shadow = new THREE.Mesh(geo.shadow, shared.shadow));
     shadow.rotation.x = -Math.PI / 2;
@@ -178,29 +303,28 @@ export class Avatar {
     this.root.add(this.rig);
     this.rig.rotation.order = 'YXZ'; // yaw first so spins work while tilted (breakdance)
 
+    const parts = bakedParts();
+    const part = (parent: THREE.Object3D, key: PartKey, material: THREE.Material, castShadow = true) => {
+      const { near, far, boxes } = parts[key];
+      const mesh = new THREE.Mesh(near, material);
+      mesh.castShadow = castShadow;
+      mesh.userData.partBoxes = boxes;
+      parent.add(mesh);
+      if (!isLocal && far !== near) this.bodyParts.push({ mesh, near, far });
+    };
+
     // legs
     for (const [pivot, x] of [
       [this.legL, -0.15],
       [this.legR, 0.15],
     ] as const) {
       pivot.position.set(x, 0.42, 0);
-      const leg = new THREE.Mesh(geo.leg, this.darkMat);
-      leg.position.y = -0.17;
-      const shoe = new THREE.Mesh(geo.shoe, shared.shoe);
-      shoe.scale.set(1, 0.6, 1.35);
-      shoe.position.set(0, -0.34, 0.05);
-      pivot.add(leg, shoe);
+      part(pivot, 'leg', this.plush);
       this.rig.add(pivot);
     }
 
     // body
-    const body = new THREE.Mesh(geo.body, this.bodyMat);
-    body.position.y = 0.78;
-    body.scale.set(1, 1, 0.88);
-    const belly = new THREE.Mesh(geo.belly, this.lightMat);
-    belly.scale.set(0.9, 1.05, 0.5);
-    belly.position.set(0, 0.74, 0.17);
-    this.rig.add(body, belly);
+    part(this.rig, 'torso', this.plush);
 
     // arms
     for (const [pivot, x, side] of [
@@ -209,12 +333,7 @@ export class Avatar {
     ] as const) {
       pivot.position.set(x, 1.0, 0);
       pivot.rotation.z = side * 0.35;
-      const arm = new THREE.Mesh(geo.arm, this.bodyMat);
-      arm.position.y = -0.2;
-      const hand = new THREE.Mesh(geo.shoe, this.lightMat);
-      hand.scale.setScalar(0.62);
-      hand.position.y = -0.42;
-      pivot.add(arm, hand);
+      part(pivot, 'arm', this.plush);
       if (side > 0) {
         this.handProp.position.set(0.02, -0.47, 0.11);
         this.handProp.scale.setScalar(1.6); // chibi proportions: big head, big cup
@@ -223,50 +342,15 @@ export class Avatar {
       this.rig.add(pivot);
     }
 
-    // head
+    // head: ears, eyes, snout and nose are in the head mesh; the eye shine and blush are unlit / see-through
     this.headPivot.position.y = 1.18;
-    const head = new THREE.Mesh(geo.head, this.bodyMat);
-    head.position.y = 0.36;
-    head.scale.set(1.05, 0.95, 1);
-    this.headPivot.add(head);
-    for (const sx of [-1, 1]) {
-      const ear = new THREE.Mesh(geo.ear, this.bodyMat);
-      ear.position.set(sx * 0.32, 0.76, -0.04);
-      ear.scale.set(1, 1.15, 0.7);
-      const inner = new THREE.Mesh(geo.ear, this.lightMat);
-      inner.scale.set(0.55, 0.7, 0.3);
-      inner.position.set(sx * 0.32, 0.75, 0.04);
-      this.headPivot.add(ear, inner);
-
-      const eye = new THREE.Mesh(geo.eye, shared.eye);
-      eye.position.set(sx * 0.16, 0.4, 0.41);
-      eye.scale.set(0.85, 1.15, 0.6);
-      const shine = new THREE.Mesh(geo.shine, shared.eyeShine);
-      shine.position.set(sx * 0.16 + 0.025, 0.44, 0.46);
-      const blush = new THREE.Mesh(geo.blush, shared.blush);
-      blush.position.set(sx * 0.27, 0.27, 0.4);
-      blush.rotation.y = sx * 0.55;
-      this.headPivot.add(eye, shine, blush);
-    }
-    const snout = new THREE.Mesh(geo.ear, this.lightMat);
-    snout.scale.set(0.9, 0.6, 0.5);
-    snout.position.set(0, 0.24, 0.43);
-    this.headPivot.add(snout);
-    const nose = new THREE.Mesh(geo.shine, shared.eye);
-    nose.scale.set(1.6, 1.1, 1);
-    nose.position.set(0, 0.29, 0.5);
-    this.headPivot.add(nose);
+    part(this.headPivot, 'head', this.plush);
+    part(this.headPivot, 'shine', shared.eyeShine, false);
+    part(this.headPivot, 'blush', shared.blush, false);
     this.hatSlot.position.y = 0.36;
     this.headPivot.add(this.hatSlot);
     this.rig.add(this.headPivot, this.bodySlot);
     this.root.add(this.floatSlot);
-
-    this.rig.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
-      o.castShadow = true;
-      const far = distantGeometries.get(o.geometry);
-      if (far && !isLocal) this.bodyParts.push({ mesh: o, near: o.geometry, far });
-    });
 
     // DOM label: chat bubble above the name tag
     this.label = document.createElement('div');
@@ -551,9 +635,10 @@ export class Avatar {
 
   setLook(look: AvatarLook): void {
     const base = new THREE.Color(AVATAR_COLORS[look.color] ?? AVATAR_COLORS[0]);
-    this.bodyMat.color.copy(base);
-    this.darkMat.color.copy(base).multiplyScalar(0.62);
-    this.lightMat.color.copy(base).lerp(new THREE.Color('#fff8f0'), 0.65);
+    const [body, dark, light] = this.partColors;
+    body.copy(base);
+    dark.copy(base).multiplyScalar(0.62);
+    light.copy(base).lerp(CREAM, 0.65);
     const ui = readableColor(`#${base.getHexString()}`);
     this.nameEl.style.setProperty('--tag', ui);
     if (this.ring) (this.ring.material as THREE.MeshBasicMaterial).color.set(ui);
@@ -572,18 +657,20 @@ export class Avatar {
       base,
       accent: new THREE.Color().setHSL((base.getHSL({ h: 0, s: 0, l: 0 }).h + 0.5) % 1, 0.7, 0.55),
     };
-    const mount = (slot: THREE.Group, acc: Accessory | null) => {
+    const mount = (slot: THREE.Group, acc: Accessory | null, castShadow = true) => {
       if (!acc) return;
       acc.object.traverse((o) => {
         if (o.parent && o.parent.userData.noGround) o.userData.noGround = true;
-        o.castShadow = !o.userData.noGround && (o as THREE.Mesh).isMesh;
+        o.castShadow = castShadow && !o.userData.noGround && (o as THREE.Mesh).isMesh;
       });
       slot.add(acc.object);
       if (acc.update) this.accessoryUpdates.push(acc.update);
     };
     mount(this.hatSlot, buildHat(look.hat, palette));
-    mount(this.hatSlot, buildFace(look.face, palette));
-    mount(this.bodySlot, buildNeck(look.neck, palette));
+    // Avatars receive no shadows, and face and neck items sit inside the body's own shadow on the floor:
+    // casting them only adds shadow-pass draw calls. The scarf's tail swings clear of the chest, so it casts.
+    mount(this.hatSlot, buildFace(look.face, palette), false);
+    mount(this.bodySlot, buildNeck(look.neck, palette), look.neck === 'scarf');
     mount(this.bodySlot, buildBack(look.back, palette));
     if (look.back === 'balloon') mount(this.floatSlot, buildBalloon(palette));
   }
@@ -741,6 +828,11 @@ export class Avatar {
       this.rig.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh || m.userData.noGround) return; // halos, flames...
+        const boxes = m.userData.partBoxes as THREE.Box3[] | undefined;
+        if (boxes) {
+          for (const box of boxes) BOX.union(PART.copy(box).applyMatrix4(m.matrixWorld));
+          return;
+        }
         if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
         BOX.union(PART.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld));
       });
@@ -754,8 +846,6 @@ export class Avatar {
     this.label.remove();
     this.root.removeFromParent();
     for (const slot of [this.hatSlot, this.bodySlot, this.floatSlot]) slot.children.forEach(disposeObject);
-    this.bodyMat.dispose();
-    this.darkMat.dispose();
-    this.lightMat.dispose();
+    this.plush.dispose();
   }
 }

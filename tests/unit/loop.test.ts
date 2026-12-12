@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Loop } from '../../src/core/Loop';
 
-/** Drive the loop with a display refreshing at `hz` for one second; returns frames rendered. */
-function rendersPerSecond(hz: number, maxFps: number): number {
+/** Drive the loop with a display refreshing at `hz` for three seconds; returns frames rendered per second. */
+function rendersPerSecond(hz: number, maxFps: number, onLoop?: (loop: Loop) => void): number {
   let cb: FrameRequestCallback | null = null;
   vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => ((cb = f), 1));
   vi.stubGlobal('cancelAnimationFrame', () => {});
@@ -13,6 +13,7 @@ function rendersPerSecond(hz: number, maxFps: number): number {
   // A little rAF jitter, like a real display.
   for (let i = 1; i <= hz * 3; i++) cb!(1000 + i * vsync + Math.sin(i) * 0.3);
   loop.stop();
+  onLoop?.(loop);
   return renders / 3;
 }
 
@@ -42,5 +43,15 @@ describe('Loop frame cap', () => {
   it('drops to the backdrop cap', () => {
     expect(rendersPerSecond(60, 30)).toBeCloseTo(30, 0);
     expect(rendersPerSecond(120, 30)).toBeCloseTo(30, 0);
+  });
+
+  it('measures the display refresh interval, even under a lower cap', () => {
+    for (const [hz, cap] of [[60, 90], [120, 60], [144, 30]] as const) {
+      let loop: Loop | undefined;
+      rendersPerSecond(hz, cap, (l) => (loop = l));
+      // The fake display jitters by ±0.3 ms; the frame budget tolerates 20%.
+      expect(1000 / loop!.refreshMs).toBeGreaterThan(hz * 0.97);
+      expect(1000 / loop!.refreshMs).toBeLessThan(hz * 1.1);
+    }
   });
 });

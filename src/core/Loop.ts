@@ -10,6 +10,13 @@ export class Loop {
   private lastTime = 0;
   private nextAt = 0;
   private running = false;
+  private lastTick = 0;
+  /**
+   * Shortest gap seen between two display refreshes (ms), 0 until measured. rAF timestamps are
+   * vsync-aligned, and skipped (capped) ticks cost nothing, so this settles on the display's refresh
+   * interval even when rendering is slow. A 90 fps cap on a 60 Hz screen can only ever get 60.
+   */
+  refreshMs = 0;
 
   constructor(
     private readonly update: (deltaSeconds: number, elapsedSeconds: number) => void,
@@ -21,6 +28,7 @@ export class Loop {
     if (this.running) return;
     this.running = true;
     this.lastTime = performance.now();
+    this.lastTick = 0;
     this.nextAt = 0;
     this.frameId = requestAnimationFrame(this.tick);
   }
@@ -33,6 +41,10 @@ export class Loop {
   private readonly tick = (time: number) => {
     if (!this.running) return;
     this.frameId = requestAnimationFrame(this.tick);
+    const gap = time - this.lastTick;
+    // Ignore the first tick after start() and anything faster than a 300 Hz display.
+    if (this.lastTick && gap > 3.3) this.refreshMs = this.refreshMs ? Math.min(this.refreshMs, gap) : gap;
+    this.lastTick = time;
     const interval = 1000 / this.maxFps();
     // 2 ms of slack: a 60 Hz display (16.6 ms) must not skip frames under a 60 fps cap (16.67 ms).
     if (time < this.nextAt - 2) return;

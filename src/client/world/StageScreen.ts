@@ -32,6 +32,15 @@ export class StageScreen {
   private lastDraw = 0;
   private previewTitle = '';
   private previewCaption = '';
+  /**
+   * The parts of the idle / art picture that do not move (background, blurred cover, titles), drawn
+   * once: the 8 Hz redraw then only paints the equaliser and progress on top. The cover blur alone
+   * cost several ms per redraw.
+   */
+  private layer: HTMLCanvasElement | null = null;
+  private layerKey = '';
+  /** Bumped when web fonts finish loading, so cached text is redrawn in the right face. */
+  private fontsVersion = 0;
 
   constructor(surface = SCREEN) {
     this.canvas.width = CW;
@@ -47,6 +56,10 @@ export class StageScreen {
     this.group.add(this.display);
     this.group.position.set(surface.x, surface.y, surface.z);
 
+    document.fonts?.addEventListener('loadingdone', () => {
+      this.fontsVersion++;
+      this.draw(performance.now(), true);
+    });
     this.draw(0);
   }
 
@@ -134,12 +147,23 @@ export class StageScreen {
     g.fillText(this.previewCaption, CW / 2, 464);
   }
 
+  /** The cached static picture for `key`, painted by `paint` when the key changes. */
+  private staticLayer(key: string, paint: (g: CanvasRenderingContext2D) => void): HTMLCanvasElement {
+    key = `${key}|${this.fontsVersion}`;
+    if (this.layer && this.layerKey === key) return this.layer;
+    const layer = this.layer ?? document.createElement('canvas');
+    layer.width = CW; // also clears it
+    layer.height = CH;
+    const g = layer.getContext('2d')!;
+    paint(g);
+    this.layer = layer;
+    this.layerKey = key;
+    return layer;
+  }
+
   private drawIdle(g: CanvasRenderingContext2D, t: number): void {
-    const bg = g.createLinearGradient(0, 0, CW, CH);
-    bg.addColorStop(0, '#1a0f2b');
-    bg.addColorStop(1, '#3a1435');
-    g.fillStyle = bg;
-    g.fillRect(0, 0, CW, CH);
+    // The texts sit above the tallest bar, so painting them first gives the same picture.
+    g.drawImage(this.staticLayer('idle', (s) => this.paintIdleStatic(s)), 0, 0);
     // equalizer bars
     const bars = 32;
     const bw = 22;
@@ -154,6 +178,14 @@ export class StageScreen {
       g.fillRect(startX + i * (bw + 10), 470 - h, bw, h);
     }
     g.globalAlpha = 1;
+  }
+
+  private paintIdleStatic(g: CanvasRenderingContext2D): void {
+    const bg = g.createLinearGradient(0, 0, CW, CH);
+    bg.addColorStop(0, '#1a0f2b');
+    bg.addColorStop(1, '#3a1435');
+    g.fillStyle = bg;
+    g.fillRect(0, 0, CW, CH);
     g.fillStyle = '#fff4fa';
     g.textAlign = 'center';
     g.font = '700 64px "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif';
@@ -165,6 +197,40 @@ export class StageScreen {
 
   private drawArt(g: CanvasRenderingContext2D, t: number): void {
     const item = this.item!;
+    g.drawImage(this.staticLayer(`art|${item.id}|${this.art ? 1 : 0}`, (s) => this.paintArtStatic(s, item)), 0, 0);
+    const size = 420;
+    const ax = 110;
+    const ay = 130;
+    const tx = ax + size + 70;
+    const maxW = CW - tx - 80;
+
+    // progress
+    const py = ay + size - 20;
+    const { pos, dur } = this.progress;
+    g.fillStyle = 'rgba(255,255,255,0.18)';
+    roundRect(g, tx, py, maxW, 10, 5);
+    g.fill();
+    if (dur > 0) {
+      g.fillStyle = '#ff7a1a';
+      roundRect(g, tx, py, Math.max(10, (maxW * Math.min(pos, dur)) / dur), 10, 5);
+      g.fill();
+    }
+    g.fillStyle = 'rgba(255,255,255,0.8)';
+    g.font = '600 26px "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif';
+    g.textAlign = 'left';
+    g.fillText(fmt(pos), tx, py + 50);
+    g.textAlign = 'right';
+    g.fillText(dur > 0 ? fmt(dur) : '--:--', tx + maxW, py + 50);
+
+    // tiny live equaliser
+    for (let i = 0; i < 5; i++) {
+      const h = 10 + (Math.sin(t * 6 + i * 1.3) * 0.5 + 0.5) * 26;
+      g.fillStyle = '#ff7a1a';
+      g.fillRect(tx + 250 + i * 12, ay + 40 - h, 7, h);
+    }
+  }
+
+  private paintArtStatic(g: CanvasRenderingContext2D, item: QueueItem): void {
     g.fillStyle = '#120a1c';
     g.fillRect(0, 0, CW, CH);
     if (this.art) {
@@ -210,30 +276,6 @@ export class StageScreen {
     g.fillStyle = 'rgba(255,255,255,0.72)';
     g.font = '500 34px "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif';
     g.fillText(ellipsis(g, item.author, maxW), tx, ay + 140 + lines.length * 68);
-
-    // progress
-    const py = ay + size - 20;
-    const { pos, dur } = this.progress;
-    g.fillStyle = 'rgba(255,255,255,0.18)';
-    roundRect(g, tx, py, maxW, 10, 5);
-    g.fill();
-    if (dur > 0) {
-      g.fillStyle = '#ff7a1a';
-      roundRect(g, tx, py, Math.max(10, (maxW * Math.min(pos, dur)) / dur), 10, 5);
-      g.fill();
-    }
-    g.fillStyle = 'rgba(255,255,255,0.8)';
-    g.font = '600 26px "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif';
-    g.fillText(fmt(pos), tx, py + 50);
-    g.textAlign = 'right';
-    g.fillText(dur > 0 ? fmt(dur) : '--:--', tx + maxW, py + 50);
-
-    // tiny live equaliser
-    for (let i = 0; i < 5; i++) {
-      const h = 10 + (Math.sin(t * 6 + i * 1.3) * 0.5 + 0.5) * 26;
-      g.fillStyle = '#ff7a1a';
-      g.fillRect(tx + 250 + i * 12, ay + 40 - h, 7, h);
-    }
   }
 }
 
