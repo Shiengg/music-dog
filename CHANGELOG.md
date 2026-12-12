@@ -7,6 +7,20 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.10.0] - 2026-12-12
+
+### Added
+
+- AutoMix for pasted links, in the style of Apple Music AutoMix. While a YouTube or SoundCloud link waits in the queue, the server downloads its audio with yt-dlp and analyzes it: edge silence, a beat grid with downbeats, BPM and key. It does this for the playing track and the next two. For each pair of tracks it then picks a **beat match** (time-stretched to aligned downbeats, ≤4% tempo change, shorter overlap when keys clash), a **silence trim** blend, or the plain crossfade. Chat announces beat matches, and prepared tracks show an "AutoMix" chip in the queue (`src/server/LinkAudio.ts`, `src/server/audio/analyze.ts`, `src/server/beatMix.ts`, `src/server/Room.ts`).
+- Prepared tracks play from a same-origin server stream through the Web Audio deck, while the YouTube video keeps playing muted on the stage screen. If the stream fails, the room drops back to the embed at the same position (`src/client/media/SyncEngine.ts`, `src/client/media/UploadAdapter.ts`).
+- Audio files exist only while a track is queued or playing. Analysis (~4 KB per track) is kept per link in `data/audio-analysis.json` (`DATA_DIR`). A repeated link skips the analysis, and if its download fails it still trims silence from the cached analysis.
+- An experimental beat-mix path for uploaded audio files, off unless `BEAT_MIX_PYTHON` and `BEAT_MIX_MODEL` are set (`src/server/AudioUploads.ts`).
+
+### Changed
+
+- Graphics default to the medium preset, and the avatar preview frees its GPU context once you join (`src/client/ui/JoinGate.ts`, `src/client/game/LoungeGame.ts`).
+- The Docker image installs ffmpeg and yt-dlp. Set `LINK_AUDIO=off` to disable link AutoMix; the Playwright web server does, because the e2e tests drive a fake YouTube player.
+
 ## [1.9.4] - 2026-12-12
 
 ### Changed
