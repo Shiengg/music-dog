@@ -7,12 +7,15 @@ export class UploadAdapter implements PlayerAdapter {
   private readonly audio = new Audio();
   private gain: GainNode | undefined;
   private bass: BiquadFilterNode | undefined;
+  private waiting = false;
   private pendingSeek: number | undefined;
 
   constructor(container: HTMLElement) {
     this.audio.preload = 'auto';
     this.audio.preservesPitch = true;
     container.append(this.audio);
+    this.audio.addEventListener('waiting', () => { this.waiting = true; });
+    this.audio.addEventListener('playing', () => { this.waiting = false; });
     this.audio.addEventListener('loadedmetadata', () => {
       if (this.pendingSeek !== undefined) this.seek(this.pendingSeek);
     });
@@ -40,6 +43,7 @@ export class UploadAdapter implements PlayerAdapter {
 
   load(item: QueueItem, startSec: number, play: boolean): void {
     this.audio.pause();
+    this.waiting = false;
     this.audio.src = item.audio ?? item.url;
     this.seek(startSec);
     if (play) this.play();
@@ -70,7 +74,7 @@ export class UploadAdapter implements PlayerAdapter {
     if (!this.audio.hasAttribute('src')) return 'idle';
     if (this.audio.error) return 'error';
     if (this.audio.ended) return 'ended';
-    if (this.audio.readyState < 2 || this.audio.seeking) return this.audio.paused ? 'loading' : 'buffering';
+    if (this.waiting || this.audio.readyState < 2 || this.audio.seeking) return this.audio.paused ? 'loading' : 'buffering';
     return this.audio.paused ? 'paused' : 'playing';
   }
 

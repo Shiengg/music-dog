@@ -8,6 +8,7 @@ import {
   atBar,
   DRINKS,
   REACTIONS,
+  type JoinRequest,
   type AccessMode,
   type AccessRequest,
   type Ack,
@@ -73,6 +74,7 @@ const FPS_KEY = 'lounge.fps';
 const FRAME_RATES = [30, 60, 90] as const satisfies readonly FrameRate[];
 /** sessionStorage: the room this tab created with "Tạo phòng mới" and may open. */
 const CREATED_KEY = 'lounge.created';
+const seatKey = (roomId: string) => 'lounge.seat.' + roomId;
 
 export class App {
   private readonly socket = connectSocket();
@@ -383,6 +385,7 @@ export class App {
 
   /** Leave the room UI for good (kicked, or the room is gone); no more automatic rejoins. */
   private exitRoom(): void {
+    if (this.state) this.rememberSeat(this.state, false);
     this.kickedOut = true;
     this.state = null;
     this.poolPanel.close();
@@ -422,10 +425,43 @@ export class App {
     else this.socket.once('connect', () => this.sendJoin(roomId, profile));
   }
 
+  // Keep the server-issued identity only while seated. A name is never proof of ownership.
+  private rememberSeat(room: RoomState | RoomSnapshot, seated: boolean): void {
+    const key = seatKey(room.roomId);
+    const saved = localStorage.getItem(key);
+    if (seated && room.rejoinToken && saved !== room.rejoinToken) {
+      localStorage.setItem(key, room.rejoinToken);
+    } else if (!seated && saved === room.rejoinToken) {
+      localStorage.removeItem(key);
+    }
+  }
+
+  private requestJoin(req: JoinRequest, done: (reply: Ack<RoomSnapshot>) => void, attempt = 0): void {
+    const socketId = this.socket.id;
+    this.socket.emit('room:join', req, (reply) => {
+      if (!reply.ok && reply.code === 'seat-active' && attempt < 10) {
+        if (!this.state) this.gate.setBusy(true, 'Đang kết nối lại ghế…');
+        setTimeout(() => {
+          if (this.socket.id === socketId && !this.kickedOut) this.requestJoin(req, done, attempt + 1);
+        }, attempt === 0 ? 800 : 5000);
+        return;
+      }
+      if (reply.ok && reply.data) {
+        // Save the rotated token before waiting for clock sync or loading the room.
+        if (reply.data.cards?.ownSeat != null) this.rememberSeat(reply.data, true);
+        else if (req.token && localStorage.getItem(seatKey(req.roomId)) === req.token) {
+          localStorage.removeItem(seatKey(req.roomId));
+        }
+      }
+      done(reply);
+    });
+  }
+
   private sendJoin(roomId: string, profile: Profile): void {
     const create = this.isCreating(roomId);
-    const req = { roomId, name: profile.name, look: profile.look, password: this.password || undefined, create, watch: true };
-    this.socket.emit('room:join', req, async (res) => {
+    const token = localStorage.getItem(seatKey(roomId)) ?? undefined;
+    const req = { roomId, name: profile.name, look: profile.look, token, password: this.password || undefined, create, watch: true };
+    this.requestJoin(req, async (res) => {
       if (!res.ok || !res.data) {
         const code = res.ok ? undefined : res.code;
         const msg = res.ok ? 'Không vào được phòng' : res.error;
@@ -464,6 +500,7 @@ export class App {
   }
 
   private updateCards(view: CardTableView | null): void {
+    if (view && this.state) this.rememberSeat(this.state, view.ownSeat !== null);
     this.cardState = view;
     this.cardPanel.sync(view);
     this.lounge?.setCardTable(view);
@@ -499,6 +536,7 @@ export class App {
     const self = snap.members.find((m) => m.id === snap.selfId);
     if (self) this.game?.setSelf(self);
     this.updateCards(snap.cards ?? null);
+    if (snap.cards?.ownSeat != null) this.cardPanel.open();
     this.voice.setSelf(snap.selfId, snap.iceServers);
     this.onMembers(snap.members, snap.hostId);
     this.onDj(snap.djId);
@@ -528,7 +566,7 @@ export class App {
         // but only within the time an empty room is kept anyway.
         const create = Date.now() - this.disconnectedAt < LIMITS.emptyRoomTtlMs;
         const req = { roomId, name: this.profile.name, look: this.profile.look, token: rejoinToken, password: this.password || undefined, create, watch: true };
-        s.emit('room:join', req, (res) => {
+        this.requestJoin(req, (res) => {
           if (res.ok && res.data) {
             this.enterRoom(res.data);
             toast('Đã kết nối lại', 'ok', 2000);
@@ -541,6 +579,8 @@ export class App {
       }
     });
     s.on('disconnect', () => {
+      if (!this.state && !this.waiting) this.gate.setBusy(false);
+      this.updateCards(null);
       this.disconnectedAt = Date.now();
       if (this.state && !this.kickedOut) toast('Mất kết nối, đang nối lại…', 'error');
     });
@@ -1240,6 +1280,20 @@ export class App {
   // ---------- sync / HUD ----------
 
   private wireSync(): void {
+    const session = crypto.getRandomValues(new Uint32Array(1))[0];
+    const started = performance.now();
+    let reconnects = 0;
+    this.socket.on('connect', () => {
+      if (this.state) reconnects++;
+    });
+    this.sync.onMetrics = (counters, windowMs) => {
+      if (!this.state || !this.socket.connected) return;
+      this.socket.volatile.emit('player:metrics', {
+        ...counters, windowMs, session, reconnects,
+        ageSec: Math.round((performance.now() - started) / 1000),
+        rttMs: Math.max(0, Math.round(this.clock.latestRtt)),
+      });
+    };
     this.sync.onReportDuration = (itemId, duration) => this.socket.emit('player:report', { itemId, duration, sofa: this.watchTarget });
     this.sync.onReportError = (itemId, error) => {
       this.socket.emit('player:report', { itemId, error, sofa: this.watchTarget });

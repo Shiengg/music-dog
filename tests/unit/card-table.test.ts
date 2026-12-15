@@ -134,7 +134,9 @@ it('recovers a private hand using the room rejoin token, keeps the active seat l
   const before = room.snapshot('a');
   room.move('a', 0, 0);
   expect(a.x).toBe(cardSeats('poker', 2)[0].x);
+  expect(room.admit('a2', { token: before.rejoinToken })).toMatchObject({ ok: false, code: 'seat-active' });
   room.leave('a');
+  expect(room.snapshot('b').cards!.seats[0]).toMatchObject({ name: '', id: null, occupied: true, reserved: true });
   expect(room.cards.act(c, { type: 'sit', seat: 0 }).ok).toBe(false);
   room.join('imposter', 'An', null);
   expect(room.snapshot('imposter').cards!.hand).toEqual([]);
@@ -148,6 +150,7 @@ it('recovers a private hand using the room rejoin token, keeps the active seat l
   expect(room.cards.act(a2, { type: 'move', revision: view.revision - 1, move: { type: 'fold' } }).ok).toBe(false);
   expect(room.cards.act(a2, { type: 'move', revision: view.revision, move: { type: 'fold' } }).ok).toBe(true);
   room.cards.act(a2, { type: 'leave' });
+  expect(room.snapshot('b').cards!.seats[0]).toEqual({ seat: 0, name: '', id: null, occupied: false, ready: false, count: 0 });
   room.cards.act(b, { type: 'leave' });
   expect(room.cards.act(c, { type: 'configure', mode: 'xiDach', capacity: 7 }).ok).toBe(true);
   expect(room.snapshot('c').cards!.round).toBeNull();

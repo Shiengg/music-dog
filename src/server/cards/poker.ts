@@ -77,8 +77,9 @@ export class Poker extends CardRound {
 
   options(seat: number): CardOptions {
     const player = this.players.get(seat);
-    if (seat !== this.turn || !player) return { actions: [] };
+    if (!player || player.folded || !player.chips || this.turn === null) return { actions: [] };
     const call = this.target - player.street;
+    if (seat !== this.turn) return { actions: [], call: Math.min(player.chips, call) };
     const maxRaise = player.street + player.chips;
     const minRaise = this.target + this.raiseBy;
     const actions: CardOptions['actions'] = ['fold', call ? 'call' : 'check'];
