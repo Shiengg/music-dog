@@ -24,9 +24,9 @@ async function person(
   room: string,
   name: string,
   create = false,
-  options: { graphics?: 'low'; videoDuration?: number; viewport?: { width: number; height: number } } = {},
+  options: { hasTouch?: boolean; graphics?: 'low'; videoDuration?: number; viewport?: { width: number; height: number } } = {},
 ): Promise<Page> {
-  const ctx = await browser.newContext({ viewport: options.viewport ?? { width: 1440, height: 900 } });
+  const ctx = await browser.newContext({ hasTouch: options.hasTouch, viewport: options.viewport ?? { width: 1440, height: 900 } });
   if (create) await ctx.addInitScript((id) => sessionStorage.setItem('lounge.created', id), room);
   if (options.graphics) {
     await ctx.addInitScript((quality) => localStorage.setItem('lounge.graphics', quality), options.graphics);
@@ -520,8 +520,7 @@ test('an old link to a room that is gone shows "closed" and leads back home to c
 test('two players join the pool table and share an authoritative shot', async ({ browser }) => {
   const room = `pool${Date.now().toString(36)}`;
   const a = await person(browser, room, 'An', true);
-  const b = await person(browser, room, 'Binh');
-  await b.setViewportSize({ width: 390, height: 844 });
+  const b = await person(browser, room, 'Binh', false, { hasTouch: true, viewport: { width: 390, height: 844 } });
   type PoolWindow = { __lounge: { game: {
     avatars: { local: { position: { x: number; z: number } } };
   } } };
@@ -558,7 +557,7 @@ test('two players join the pool table and share an authoritative shot', async ({
     const { socket } = observed.__lounge;
     const observe: Listener = (event, action) => {
       if (event !== 'pool:act' || action.kind !== 'shoot') return;
-      const displayed = Number(document.querySelector('#pool-power')?.getAttribute('aria-valuenow'));
+      const displayed = document.querySelector<HTMLInputElement>('#pool-power')!.valueAsNumber;
       observed.poolShot = { ...action, displayed };
       socket.offAnyOutgoing(observe);
     };
@@ -569,24 +568,26 @@ test('two players join the pool table and share an authoritative shot', async ({
 
   await a.bringToFront();
   const backward = await tablePoint(a, -1.1, 0);
-  await a.mouse.move(backward.x, backward.y);
-  const power = a.getByRole('meter', { name: 'Lực đánh' });
-  const indicatorHeight = () => power.evaluate((meter) => {
-    const track = meter.getBoundingClientRect();
-    const indicator = meter.querySelector('.pool-power-indicator')!.getBoundingClientRect();
-    return (indicator.top + indicator.height / 2 - track.top) / track.height;
-  });
-  await expect.poll(indicatorHeight).toBeLessThan(0.25);
-  await expect.poll(indicatorHeight).toBeGreaterThan(0.6);
+  await a.mouse.click(backward.x, backward.y);
+  const power = a.getByRole('slider', { name: 'Lực đánh' });
+  await expect(power).toHaveValue('75');
+  await power.fill('25');
+  await expect(a.locator('#pool-force-value')).toHaveText('25%');
+  await a.locator('#pool-left').click();
+  await a.keyboard.press('ArrowUp');
+  await expect(power).toHaveValue('30');
+  await a.keyboard.press('ArrowDown');
+  await expect(power).toHaveValue('25');
   await observeNextShot(a);
   await a.keyboard.press('Space');
   const breakShot = await readShot(a);
+  expect(breakShot.power).toBe(0.25);
   expect(breakShot.power).toBe(breakShot.displayed / 100);
-  expect(Math.abs(breakShot.angle)).toBeCloseTo(Math.PI, 1);
+  expect(Math.cos(breakShot.angle)).toBeCloseTo(-1, 4);
   await expect(b.locator('#pool-status')).toHaveText('Bi đang lăn…');
   await expect(b.locator('#pool-status')).toContainText('Chạm mặt bàn');
   const placement = await tablePoint(b, -0.65, 0);
-  await b.mouse.click(placement.x, placement.y);
+  await b.touchscreen.tap(placement.x, placement.y);
   await expect(b.locator('#pool-shoot')).toBeVisible();
   expect(await b.locator('.layer-webgl').boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
   const tip = (await b.locator('#pool-tip').boundingBox())!;
@@ -595,7 +596,9 @@ test('two players join the pool table and share an authoritative shot', async ({
   await expect(b.locator('#pool-elevation-value')).toHaveText('48°');
   const target = await tablePoint(b, 0.5, 0.3);
   await observeNextShot(b);
-  await b.mouse.click(target.x, target.y);
+  await b.touchscreen.tap(target.x, target.y);
+  await expect(b.locator('#pool-shoot')).toBeVisible();
+  await b.locator('#pool-shoot').tap();
   const nextShot = await readShot(b);
   expect(nextShot.power).toBe(nextShot.displayed / 100);
   expect(nextShot.angle * 180 / Math.PI).toBeCloseTo(14.6, 0);

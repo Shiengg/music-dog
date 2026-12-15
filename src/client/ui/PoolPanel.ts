@@ -5,9 +5,8 @@ import { setPoolBadge } from './poolBadge';
 import type { PoolPreview } from '../world/PoolGuide';
 import type { PoolPointAction, TablePoint } from '../world/poolAim';
 
-const MIN_POWER = 5;
 const MAX_POWER = 100;
-const POWER_SWEEP_MS = 1350;
+const AIM_STEP = Math.PI / 900; // 0.2° per step
 
 const SIDES = [0, 1] as const;
 const TEAM_LABEL = ['Đội 1', 'Đội 2'];
@@ -15,7 +14,7 @@ const TEAM_LABEL = ['Đội 1', 'Đội 2'];
 export class PoolPanel {
   private readonly panel = $('#pool-table');
   private readonly closeButton = $<HTMLButtonElement>('#pool-close');
-  private readonly meter = $('#pool-power');
+  private readonly power = $<HTMLInputElement>('#pool-power');
   private readonly tip = $<HTMLButtonElement>('#pool-tip');
   private readonly elevation = $<HTMLInputElement>('#pool-elevation');
   private readonly powerLabel = $('#pool-force-value');
@@ -29,9 +28,6 @@ export class PoolPanel {
   private angle = 0;
   private contact: PoolContact = { x: 0, y: 0 };
   private placement: TablePoint | null = null;
-  private strength = MIN_POWER;
-  private sweepStart = 0;
-  private sweepFrame: number | null = null;
 
   constructor(
     private readonly send: (action: PoolAction, done: (ack: Ack) => void) => void,
@@ -41,6 +37,19 @@ export class PoolPanel {
   ) {
     window.addEventListener('keydown', (event) => {
       if (this.panel.hidden) return;
+      if (this.canAim && !this.pending && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey
+          && event.target !== this.tip && event.target !== this.elevation && event.target !== this.power
+          && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          this.nudge((event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 5 : 1));
+        } else {
+          this.power.valueAsNumber += event.key === 'ArrowUp' ? 5 : -5;
+          this.updatePower();
+        }
+        return;
+      }
       const shoot = event.code === 'Space' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
       if (!shoot && event.key !== 'Escape' && event.code !== 'F7') return;
       event.preventDefault();
@@ -53,6 +62,9 @@ export class PoolPanel {
     for (const kind of ['join', 'practice', 'team', 'start', 'rematch', 'leave'] as const) {
       $(`#pool-${kind}`).onclick = () => this.act({ kind });
     }
+    this.power.oninput = () => this.updatePower();
+    $('#pool-left').onclick = () => this.nudge(-1);
+    $('#pool-right').onclick = () => this.nudge(1);
     $('#pool-shoot').onclick = () => this.shoot();
     this.tip.onpointerdown = (event) => {
       if (!event.isPrimary || event.button !== 0) return;
@@ -91,7 +103,6 @@ export class PoolPanel {
     $('#app').scrollTo(0, 0);
     $('#hud').inert = false;
     this.onOpenChange(false);
-    this.stopSweep();
     this.preview(null);
     this.placement = null;
     this.pending = false;
@@ -113,12 +124,19 @@ export class PoolPanel {
       if (action !== 'preview') this.act({ kind: 'place', x, z });
       else this.updatePreview();
     } else if (this.canAim) {
-      const cue = this.state!.balls[0];
+      const balls = this.state!.balls;
+      const cue = balls[0];
+      // Direct taps center the shot. Dragging keeps full control for cut shots.
+      const target = action !== 'preview' && balls.find(ball =>
+        ball.id !== 0 && !ball.pocketed && Math.hypot(x - ball.x, z - ball.z) <= POOL.radius);
+      if (target) {
+        x = target.x;
+        z = target.z;
+      }
       if (Math.hypot(x - cue.x, z - cue.z) >= POOL.radius) {
         this.angle = Math.atan2(z - cue.z, x - cue.x);
       }
-      if (action === 'click') this.shoot();
-      else this.updatePreview();
+      this.updatePreview();
     }
   }
 
@@ -141,46 +159,25 @@ export class PoolPanel {
     this.tip.style.setProperty('--tip-x', `${50 + x * 50}%`);
     this.tip.style.setProperty('--tip-y', `${50 - y * 50}%`);
     $('#pool-elevation-value').textContent = `${elevation}°`;
-    this.preview(this.canAim ? { kind: 'aim', angle: this.angle, power: this.strength / MAX_POWER, contact: this.contact, elevation }
+    this.preview(this.canAim ? { kind: 'aim', angle: this.angle, power: this.power.valueAsNumber / MAX_POWER, contact: this.contact, elevation }
       : this.canPlace && this.placement ? { kind: 'place', ...this.placement } : null);
   }
 
-  private updateSweep(): void {
-    if (!this.canAim || this.pending) {
-      this.stopSweep();
-    } else if (this.sweepFrame === null) {
-      this.sweepStart = performance.now();
-      this.showStrength(MIN_POWER);
-      this.sweepFrame = requestAnimationFrame(this.sweep);
-    }
+  private nudge(steps: number): void {
+    if (!this.canAim || this.pending) return;
+    this.angle += steps * AIM_STEP;
+    this.updatePreview();
   }
 
-  private stopSweep(): void {
-    if (this.sweepFrame !== null) cancelAnimationFrame(this.sweepFrame);
-    this.sweepFrame = null;
-  }
-
-  private readonly sweep = (time: number): void => {
-    const cycle = Math.max(0, time - this.sweepStart) / POWER_SWEEP_MS % 2;
-    const position = 1 - Math.abs(1 - cycle);
-    this.showStrength(Math.round(MIN_POWER + position * (MAX_POWER - MIN_POWER)));
-    this.sweepFrame = requestAnimationFrame(this.sweep);
-  };
-
-  private showStrength(strength: number): void {
-    if (this.strength === strength) return;
-    this.strength = strength;
-    const position = (strength - MIN_POWER) / (MAX_POWER - MIN_POWER);
-    this.meter.style.setProperty('--pool-force-position', `${position * 100}%`);
-    this.meter.setAttribute('aria-valuenow', String(strength));
-    this.powerLabel.textContent = `${strength}%`;
-    this.moveCue(strength / MAX_POWER);
+  private updatePower(): void {
+    this.powerLabel.textContent = this.power.value + '%';
+    this.moveCue(this.power.valueAsNumber / MAX_POWER);
   }
 
   private shoot(): void {
     if (!this.canAim) return;
     this.act({
-      kind: 'shoot', angle: this.angle, power: this.strength / MAX_POWER,
+      kind: 'shoot', angle: this.angle, power: this.power.valueAsNumber / MAX_POWER,
       contact: this.contact, elevation: this.elevation.valueAsNumber,
     });
   }
@@ -260,7 +257,7 @@ export class PoolPanel {
     }
     if (s?.phase === 'rolling') status = 'Bi đang lăn…';
     if (s?.phase === 'aim') status = this.canPlace ? 'Phạm lỗi · Chạm mặt bàn để đặt bi cái'
-      : this.canAim ? 'Lượt của bạn · Canh lực, bấm bàn hoặc Space để đánh' : `Đến lượt ${current?.name ?? ''}`;
+      : this.canAim ? 'Chạm hoặc kéo để ngắm · ↶ ↷ chỉnh góc' : `Đến lượt ${current?.name ?? ''}`;
     if (s?.phase === 'finished') {
       const winner = s.players.find(({ id }) => id === s.winner);
       status = s.winnerSide !== undefined ? `${TEAM_LABEL[s.winnerSide]} thắng!`
@@ -269,7 +266,6 @@ export class PoolPanel {
     const statusEl = $('#pool-status');
     if (statusEl.textContent !== status) statusEl.textContent = status;
     $('#pool-aim').hidden = !this.canAim;
-    $('#pool-force').hidden = !this.canAim;
     $('#pool-strike').hidden = !this.canAim || !s?.cueContact;
     this.tip.disabled = this.pending;
     this.elevation.disabled = this.pending;
@@ -285,11 +281,13 @@ export class PoolPanel {
       button.hidden = !visible;
       button.disabled = this.pending || (id === 'start' && !ready);
     }
-    $<HTMLButtonElement>('#pool-shoot').disabled = this.pending;
+    this.power.disabled = this.pending;
+    for (const id of ['left', 'right', 'shoot']) {
+      $<HTMLButtonElement>('#pool-' + id).disabled = this.pending;
+    }
     if (focused instanceof HTMLElement && this.panel.contains(focused) && focused.closest('[hidden]')) {
       this.closeButton.focus({ preventScroll: true });
     }
-    this.updateSweep();
     this.updatePreview();
   }
 }

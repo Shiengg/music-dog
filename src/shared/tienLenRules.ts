@@ -31,3 +31,33 @@ export function beatsTien(next: Combo, previous: Combo): boolean {
   if (previous.kind === 'pairs' && previous.size === 6) return fourPairs || next.kind === 'four';
   return previous.kind === 'four' && fourPairs;
 }
+
+export function legalTienCombo(cards: Card[], previous: Combo | null, required: Card | undefined, inTurn: boolean) {
+  if (required !== undefined && !cards.includes(required)) return null;
+  const combo = tienCombo(cards);
+  if (!combo || (!inTurn && !(combo.kind === 'pairs' && combo.size === 8))) return null;
+  return previous && !beatsTien(combo, previous) ? null : combo;
+}
+
+// A 13-card hand has at most 8191 subsets. Search only on request, preferring
+// plays that complete the selection and save higher cards for later.
+export function suggestTien(hand: Card[], selected: Set<Card>, previous: Combo | null, required: Card | undefined, inTurn: boolean) {
+  const rest = hand.filter(card => !selected.has(card));
+  let best: Card[] = [];
+  let lowest = Infinity;
+  for (let mask = 0; mask < 1 << rest.length; mask++) {
+    const cards = [...selected];
+    for (let i = 0; i < rest.length; i++) {
+      if (mask & (1 << i)) cards.push(rest[i]);
+    }
+    const combo = legalTienCombo(cards, previous, required, inTurn);
+    if (!combo) continue;
+    if (cards.length === hand.length) return cards;
+    const score = cards.length * 64 + strength(combo.high);
+    if (score < lowest) {
+      best = cards;
+      lowest = score;
+    }
+  }
+  return best;
+}

@@ -2,6 +2,7 @@ import type { CardTableView } from '../shared/cardTable';
 import { CardTablePanel } from './ui/CardTablePanel';
 import {
   ACCESS_MODES,
+  FIGHT,
   LIMITS,
   MAX_AUDIO_UPLOAD_BYTES,
   atBar,
@@ -232,7 +233,10 @@ export class App {
         $('#punch-btn').hidden = !canPunch;
         $('#jump-btn').hidden = !canJump;
       },
-      onPunch: (dir) => this.socket.emit('punch', { dir }),
+      onPunch: (dir) => {
+        this.socket.emit('punch', { dir });
+        $('#punch-btn').animate([{ opacity: 0.4 }, { opacity: 1 }], FIGHT.cooldownMs);
+      },
       onJump: () => this.socket.emit('jump'),
       onDjClaim: () => this.socket.emit('dj:claim'),
       onDjLeave: () => this.socket.emit('dj:leave'),

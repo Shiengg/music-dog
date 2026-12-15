@@ -100,6 +100,9 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.getByRole('button', { name: 'Sẵn sàng', exact: true }).click();
     await panel.getByRole('button', { name: 'Chia bài' }).click();
     await expect(panel).toContainText('Pre-flop · Lượt của bạn');
+    await panel.getByRole('button', { name: 'Pot', exact: true }).click();
+    await expect(panel.locator('.ct-raise-input')).toHaveValue('6');
+    await expect(panel.locator('.ct-raise-slider')).toHaveValue('6');
     await expect(panel.locator('.table-cards > span')).toHaveCount(2);
     await expect.poll(() => guestView.hand.length).toBe(2);
     expect(guestView.seats.every((seat) => seat.revealed === undefined)).toBe(true);

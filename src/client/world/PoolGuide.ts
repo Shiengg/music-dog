@@ -107,8 +107,7 @@ export class PoolGuide {
 
     this.contact.position.set(point.x * POOL.scale, surface + 0.005, point.z * POOL.scale);
     const aim = Math.atan2(hit.z - point.z, hit.x - point.x);
-    const { distance: travel } = tracePoolAim(hit, aim, balls.filter(({ id }) => id !== cue.id), hit.id);
-    const length = Math.min(0.42, travel);
+    const { distance: length } = tracePoolAim(hit, aim, balls.filter(({ id }) => id !== cue.id), hit.id);
     const blocked = length <= POOL.radius + 0.028;
     const tip = pointAlong(hit, aim, blocked ? POOL.radius * 0.75 : length);
     const arm = blocked ? POOL.radius * 0.7 : Math.min(0.055, (length - POOL.radius) * 0.7);

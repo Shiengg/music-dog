@@ -12,7 +12,7 @@ import { Room } from '../../src/server/Room';
 import { CARD_TABLE, cardSeats } from '../../src/shared/cardLayout';
 import { CARD_GAMES, type CardMode } from '../../src/shared/cardTable';
 import { BAR, ROOM, ROOM_BOUNDS, type Member } from '../../src/shared/protocol';
-import { beatsTien, tienCombo } from '../../src/shared/tienLenRules';
+import { beatsTien, suggestTien, tienCombo } from '../../src/shared/tienLenRules';
 
 const card = (rank: number, suit = 0) => (rank - 2) * 4 + suit;
 function stacked(draws: number[]): Deck {
@@ -325,4 +325,12 @@ describe('Xì Dách', () => {
     }
     expect(dealers).toEqual(['p0', 'p1', 'p2', 'p3', 'p0']);
   });
+});
+
+it('suggests legal Tiến Lên plays for an opener, a partial pair and an out-of-turn chop', () => {
+  const hand = [4, 5, 8, 9, 12, 13, 16, 17, 22];
+  expect(suggestTien(hand, new Set(), null, 8, true)).toEqual([8]);
+  expect(suggestTien(hand, new Set([12]), tienCombo([8, 9]), undefined, true)).toEqual([12, 13]);
+  expect(suggestTien(hand, new Set(), tienCombo([0]), undefined, false)).toEqual(hand.slice(0, 8));
+  expect(suggestTien(hand, new Set([22]), tienCombo([8, 9]), undefined, true)).toEqual([]);
 });

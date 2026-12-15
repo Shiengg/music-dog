@@ -1,6 +1,6 @@
 import { CARD_GAMES, cardLabel, rank, suit, type Card, type CardMode, type CardMove, type CardSeatView, type CardTableView, type TableAction } from '../../shared/cardTable';
 import type { Ack } from '../../shared/protocol';
-import { beatsTien, tienCombo } from '../../shared/tienLenRules';
+import { legalTienCombo, suggestTien, tienCombo } from '../../shared/tienLenRules';
 
 const MOVE_TEXT: Record<CardMove['type'], string> = {
   fold: 'Bỏ bài', check: 'Xem', call: 'Theo', raise: 'Tố', allIn: 'Tất tay',
@@ -404,10 +404,18 @@ export class CardTablePanel {
     if (options.handName) label.append(el('span', 'ct-tag ct-tag-brass', options.handName + (options.total === undefined ? '' : ' · ' + options.total)));
     if (options.requiredCard !== undefined) label.append(el('span', 'ct-tag', 'Mở bài với ' + cardLabel(options.requiredCard)));
     if (choose && this.selected.size) {
-      const chosen = tienCombo([...this.selected]);
+      const cards = [...this.selected];
       const previous = tienCombo(round?.center ?? []);
-      const text = !chosen ? 'Bộ này không hợp lệ' : previous && !beatsTien(chosen, previous) ? 'Chưa chặn được' : COMBO_TEXT[chosen.kind] + (chosen.kind === 'pairs' ? ' ' + chosen.size / 2 : '');
-      label.append(el('span', 'ct-tag' + (chosen && (!previous || beatsTien(chosen, previous)) ? ' ct-tag-ok' : ' ct-tag-warn'), text));
+      const chosen = legalTienCombo(cards, previous, options.requiredCard, view.ownSeat === round?.turn);
+      const text = chosen ? COMBO_TEXT[chosen.kind] + (chosen.kind === 'pairs' ? ' ' + chosen.size / 2 : '')
+        : options.requiredCard !== undefined && !cards.includes(options.requiredCard) ? 'Thiếu ' + cardLabel(options.requiredCard)
+        : view.ownSeat !== round?.turn ? 'Cần bốn đôi thông'
+        : tienCombo(cards) ? 'Chưa chặn được' : 'Bộ này không hợp lệ';
+      label.append(el('span', 'ct-tag ' + (chosen ? 'ct-tag-ok' : 'ct-tag-warn'), text));
+    }
+    if (mode === 'xiDach' && options.actions.includes('hit')) {
+      const canStand = options.actions.includes('stand');
+      label.append(el('span', 'ct-tag', canStand ? 'Có thể dằn · Quá 21 sẽ quắc' : 'Cần 16 điểm để dằn'));
     }
     const fresh = view.hand.filter((card) => !this.seenHand.has(card));
     const row = this.cards(view.hand, 'ct-hand-cards', choose, fresh);
@@ -429,6 +437,7 @@ export class CardTablePanel {
     for (const card of cards) {
       const label = cardLabel(card);
       const node = choose ? this.button('', () => {
+        this.alert.textContent = '';
         if (!this.selected.delete(card)) this.selected.add(card);
         this.render();
       }) : el('span');
@@ -465,11 +474,28 @@ export class CardTablePanel {
     }
     const wrap = el('div', 'card-table-actions ct-actions');
     const cards = [...this.selected];
-    const chosen = tienCombo(cards);
     const previous = tienCombo(round?.center ?? []);
-    const valid = chosen && (!previous || beatsTien(chosen, previous)) &&
-      (view.ownSeat === round?.turn || chosen.kind === 'pairs' && chosen.size === 8) &&
-      (options.requiredCard === undefined || cards.includes(options.requiredCard));
+    const inTurn = view.ownSeat === round?.turn;
+    const valid = legalTienCombo(cards, previous, options.requiredCard, inTurn);
+    if (options.actions.includes('play')) {
+      const hint = this.button('Gợi ý', () => {
+        const suggestion = suggestTien(view.hand, this.selected, previous, options.requiredCard, inTurn);
+        if (!suggestion.length) {
+          this.alert.textContent = this.selected.size ? 'Không ghép được · Bỏ chọn rồi thử lại' : 'Không có bộ nào chặn được';
+          return;
+        }
+        this.alert.textContent = '';
+        for (const card of suggestion) this.selected.add(card);
+        this.render();
+      }, !!valid, 'ct-btn');
+      hint.dataset.focus = 'hint';
+      wrap.append(hint);
+      if (cards.length) wrap.append(this.button('Bỏ chọn', () => {
+        this.selected.clear();
+        this.alert.textContent = '';
+        this.render();
+      }, false, 'ct-btn'));
+    }
 
     const raise = el('input', 'ct-raise-input');
     raise.type = 'number';
@@ -487,8 +513,20 @@ export class CardTablePanel {
       slider.setAttribute('aria-label', 'Kéo để chọn mức tố');
       slider.addEventListener('input', () => { raise.value = slider.value; raise.dispatchEvent(new Event('change')); });
       raise.addEventListener('input', () => { slider.value = raise.value; });
-      const group = el('label', 'ct-raise');
+      const group = el('div', 'ct-raise');
+      raise.required = true;
       group.append(el('span', 'ct-raise-label', 'Tổng tố'), slider, raise);
+      const chips = view.seats[view.ownSeat!].chips!;
+      const target = options.maxRaise! - chips + (options.call ?? 0);
+      const potAfterCall = (round?.pot ?? 0) + (options.call ?? 0);
+      for (const fraction of [0.5, 1]) {
+        const amount = target + Math.round(potAfterCall * fraction);
+        if (amount < options.minRaise! || amount > options.maxRaise!) continue;
+        group.append(this.button(fraction === 1 ? 'Pot' : '½ pot', () => {
+          raise.valueAsNumber = amount;
+          raise.dispatchEvent(new Event('input'));
+        }, false, 'ct-btn'));
+      }
       wrap.append(group);
     }
     let raiseButton: HTMLButtonElement | null = null;

@@ -2,7 +2,7 @@ import { rank, type Card, type CardMove, type CardOptions } from '../../shared/c
 import { Deck } from './deck';
 import { CardRound } from './round';
 
-import { beatsTien, groups, strength, tienCombo } from '../../shared/tienLenRules';
+import { legalTienCombo, groups, strength, tienCombo } from '../../shared/tienLenRules';
 
 type Combo = NonNullable<ReturnType<typeof tienCombo>>;
 function pairRun(counts: number[], n: number, low?: number): boolean {
@@ -77,10 +77,8 @@ export class TienLen extends CardRound {
     else if (move.type === 'play') {
       const hand = this.hands.get(seat)!;
       if (!Array.isArray(move.cards) || move.cards.length > hand.length || !move.cards.every((card) => hand.includes(card))) return false;
-      if (this.required !== undefined && !move.cards.includes(this.required)) return false;
-      const combo = tienCombo(move.cards);
-      if (!combo || (this.combo && !beatsTien(combo, this.combo))) return false;
-      if (seat !== this.turn && (combo.kind !== 'pairs' || combo.size !== 8)) return false;
+      const combo = legalTienCombo(move.cards, this.combo, this.required, seat === this.turn);
+      if (!combo) return false;
       this.required = undefined;
       this.center = [...move.cards].sort((a, b) => strength(a) - strength(b));
       this.combo = combo;
