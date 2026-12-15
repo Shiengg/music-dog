@@ -7,6 +7,18 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.13.0] - 2026-12-16
+
+### Changed
+
+- In 8-ball, tap a ball to aim at its center or drag for a cut shot. Use the curved arrows to fine-tune the angle, set a steady power level, then press **Đánh** or Space. The overhead view shows the stripes and extends the target ball's guide to the next obstacle.
+- Boxing prompts now check facing and reach. The punch button fades during recovery.
+
+### Added
+
+- Tiến Lên can suggest a legal play using your selected cards. Use **Bỏ chọn** to clear the selection.
+- Hold’em offers half-pot and pot-sized raises when legal. Xì Dách explains when you can stand.
+
 ## [1.12.0] - 2026-12-12
 
 ### Changed
