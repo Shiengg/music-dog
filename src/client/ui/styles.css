@@ -3376,7 +3376,7 @@ body.pool-view .layer-webgl { cursor: crosshair; }
   color: #fff;
 }
 /* Keep the room chat mounted across both sizes. In PiP the table leaves this document. */
-body:has(> #card-table-panel[data-mode="poker"]:not([hidden])) {
+body:has(> #card-table-panel[data-mode="poker"]:not(.ct-floating, [hidden])) {
   --poker-width: min(60vw, 760px, 100vw - 500px, (100dvh - 48px) * 1672 / 941);
   --rail-width: calc((100vw - var(--poker-width)) / 2 - var(--safe-l) - 10px);
   #chat-panel { z-index: 11; width: min(340px, var(--rail-width)); }
@@ -3416,7 +3416,7 @@ body:has(> #card-table-panel[data-mode="poker"]:not([hidden])) {
     .room-chip, .side-col, .mobile-tabs, .react-bar, .world-actions { visibility: hidden; }
   }
 }
-body:has(> #card-table-panel.ct-poker:not(.ct-expanded, [hidden])) {
+body:has(> #card-table-panel.ct-poker:not(.ct-floating, .ct-expanded, [hidden])) {
   @media (max-width: 999px) and (max-height: 540px) {
     --chat-height: 76px;
     #chat-panel { flex-direction: row; align-items: center; }
@@ -3425,7 +3425,7 @@ body:has(> #card-table-panel.ct-poker:not(.ct-expanded, [hidden])) {
     #chat-form { width: 42%; border: 0; }
   }
 }
-body:has(> #card-table-panel.ct-expanded:not([hidden])) {
+body:has(> #card-table-panel.ct-expanded:not(.ct-floating, [hidden])) {
   --chat-width: clamp(185px, 23vw, 340px);
   --table-space: calc(100vw - var(--safe-l) - var(--chat-width) - 10px - var(--safe-r));
   #card-table-panel {
@@ -3450,11 +3450,12 @@ body:has(> #card-table-panel.ct-expanded:not([hidden])) {
   }
 }
 @media (min-width: 761px) {
-  body:has(> #card-table-panel[data-mode="poker"]:not([hidden])) #chat-panel.collapsed {
+  body:has(> #card-table-panel[data-mode="poker"]:not(.ct-floating, [hidden])) #chat-panel.collapsed {
     height: fit-content !important;
     .panel-head { display: flex; }
   }
 }
+.ct-loading { display: grid; place-items: center; height: 100%; color: var(--muted); }
 #card-table-panel.ct-poker .ct-head { display: none; }
 #card-table-panel.ct-poker .ct-body { position: absolute; inset: 0; }
 #card-table-panel.ct-poker .card-table-error {
@@ -3472,6 +3473,7 @@ body:has(> #card-table-panel.ct-expanded:not([hidden])) {
   font-size: 14px;
 }
 .pk-root { position: absolute; inset: 0; overflow: hidden; user-select: none; }
+.pk-stage :is(button, input) { font-family: inherit; }
 .pk-stage { position: absolute; left: 0; top: 0; width: 1672px; height: 941px; overflow: hidden; background: #140d12; transform-origin: 0 0; }
 .pk-scene { pointer-events: none; position: absolute; inset: 0; width: 1672px; height: 941px; }
 .pk-defs { position: absolute; width: 0; height: 0; }

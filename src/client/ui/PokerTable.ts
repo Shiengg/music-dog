@@ -23,7 +23,6 @@ export type PokerHooks = {
   act(action: TableAction): void;
   close(): void;
   expand(): void;
-  expanded(): boolean;
   chat(text: string): void;
   /** The game/seat-count picker, or null when the table cannot be reconfigured right now. */
   configure(view: CardTableView): HTMLElement | null;
@@ -198,7 +197,7 @@ function sceneMarkup(): string {
     <rect x="100" y="200" width="1472" height="520" fill="url(#pk-weave)"/>
     <path d="${felt}" fill="url(#pk-spot)"/>
     <path d="${feltLine}" fill="none" stroke="#f4ddab" stroke-opacity=".36" stroke-width="2"/>
-    <g class="pk-watermark" fill="#fff0c5" opacity=".34" text-anchor="middle" font-family="Georgia,serif">
+    <g class="pk-watermark" fill="#fff0c5" opacity=".34" text-anchor="middle" font-weight="600">
       <text x="836" y="453" font-size="54" letter-spacing="15">LOUNGE</text>
       <text x="405" y="454" font-size="64">♠</text><text x="1267" y="454" font-size="64">♠</text>
     </g>
@@ -339,6 +338,7 @@ export class PokerTable {
   private slots: Point[] = [];
   private handKey = '';
   private readonly layer = el('div', 'pk-layer');
+  private readonly expandButton: HTMLButtonElement;
   private readonly log = el('div', 'pk-log');
   private readonly emojiBar = el('div', 'pk-emoji-bar');
   private view: CardTableView | null = null;
@@ -367,6 +367,10 @@ export class PokerTable {
     }
     const exit = this.tool('pk-btn pk-exit', ICON.exit, 'Rời bàn', () => this.hooks.close());
 
+    this.expandButton = this.tool('pk-btn pk-expand',
+      '<svg viewBox="0 0 24 24" style="fill:none;stroke:currentColor;stroke-width:2"><path/></svg>',
+      'Phóng to bàn', hooks.expand);
+    this.setExpanded(false);
     this.stage.innerHTML = DEFS;
     this.stage.prepend(scene);
     this.play.addEventListener('animationend', (event) => {
@@ -375,7 +379,7 @@ export class PokerTable {
       }
     });
     this.play.append(this.board);
-    this.stage.append(this.play, this.layer, this.log, emojiTool, this.emojiBar, exit);
+    this.stage.append(this.play, this.layer, this.log, emojiTool, this.emojiBar, this.expandButton, exit);
     this.root.append(this.stage);
   }
 
@@ -384,6 +388,18 @@ export class PokerTable {
     if (!this.emojiBar.hidden) { this.emojiBar.hidden = true; return true; }
     if (this.menuOpen) { this.menuOpen = false; if (this.view) this.render(this.view); return true; }
     return false;
+  }
+
+  /** Size changes must not rebuild the action bar or interrupt a bet in progress. */
+  setExpanded(expanded: boolean): void {
+    const label = expanded ? 'Thu nhỏ bàn' : 'Phóng to bàn';
+    this.expandButton.title = label;
+    this.expandButton.setAttribute('aria-label', label);
+    this.expandButton.querySelector('path')!.setAttribute('d', expanded
+      ? 'M9 3v6H3m12-6v6h6M3 15h6v6m6 0v-6h6'
+      : 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6');
+    // Apply the new scale in the same event as the panel resize.
+    this.fit();
   }
 
   /** Scale the design stage to fit the panel, letterboxed. */
@@ -518,15 +534,7 @@ export class PokerTable {
       if (this.menuOpen) this.layer.append(menuBody);
     } else this.menuOpen = false;
 
-    if (!this.hooks.pip.isOpen()) {
-      const large = this.hooks.expanded();
-      const path = large ? 'M9 3v6H3m12-6v6h6M3 15h6v6m6 0v-6h6' : 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6';
-      const expand = this.tool('pk-btn pk-expand',
-        `<svg viewBox="0 0 24 24" style="fill:none;stroke:currentColor;stroke-width:2"><path d="${path}"/></svg>`,
-        large ? 'Thu nhỏ bàn' : 'Phóng to bàn', this.hooks.expand);
-      expand.dataset.focus = 'expand';
-      this.layer.append(expand);
-    }
+    this.expandButton.hidden = this.hooks.pip.isOpen();
     if (this.hooks.pip.supported) {
       const floating = this.hooks.pip.isOpen();
       const label = floating ? 'Đưa bàn về trang' : 'Cửa sổ nổi: vừa chơi vừa làm việc khác';

@@ -30,8 +30,8 @@ test('the west table can be approached, played and left through the room UI', as
     localStorage.setItem('lounge.graphics', 'low');
     localStorage.setItem('lounge.fps', '30');
   }, roomId);
-  await context.route('https://www.youtube.com/iframe_api', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
   const page = await context.newPage();
+  await page.route('https://www.youtube.com/iframe_api', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const guest = io(baseURL!, { transports: ['websocket'], reconnection: false });
@@ -75,9 +75,17 @@ test('the west table can be approached, played and left through the room UI', as
     } finally {
       await page.keyboard.up('KeyW');
     }
+    // Hold the optional artwork request so the first layout is observable even on localhost.
+    let resume!: () => void;
+    const pending = new Promise<void>(resolve => { resume = resolve; });
+    await page.route('**/PokerTable.ts*', async route => { await pending; await route.continue(); });
     await page.keyboard.press('KeyE');
     const panel = page.locator('#card-table-panel');
     await expect(panel).toBeVisible();
+    const initial = await panel.boundingBox();
+    resume();
+    await expect(panel.locator('.pk-root')).toBeVisible();
+    expect(await panel.boundingBox()).toEqual(initial);
     await expect(panel).toContainText('Đang xem');
     await expect(panel.getByRole('button', { name: 'Chia bài' })).toHaveCount(0);
     // Hold'em's table options (game, seat count, leave) live behind the top-left menu.
@@ -145,6 +153,8 @@ test('the west table can be approached, played and left through the room UI', as
       expect(chat.x + chat.width <= small.x || small.y + small.height <= chat.y).toBe(true);
       await chatInput.click();
       await capture('compact-' + viewport.width);
+      const toggle = await panel.locator('.pk-expand').elementHandle();
+      const amount = await panel.locator('input.pk-amount').elementHandle();
       await panel.locator('.pk-expand').click();
       const large = (await panel.boundingBox())!;
       expect(large.width).toBeGreaterThan(small.width);
@@ -153,6 +163,9 @@ test('the west table can be approached, played and left through the room UI', as
       await chatInput.click();
       await capture('expanded-' + viewport.width);
       await panel.locator('.pk-expand').click();
+      expect(await toggle!.evaluate(el => el.isConnected)).toBe(true);
+      expect(await amount!.evaluate(el => el.isConnected)).toBe(true);
+      expect(await panel.boundingBox()).toEqual(small);
     }
     await page.setViewportSize({ width: 1152, height: 760 });
     await expect(panel.locator('.pk-sliderbox')).toBeVisible();
@@ -185,12 +198,32 @@ test('the west table can be approached, played and left through the room UI', as
     await expect(panel.locator('input.pk-amount')).toHaveValue('6');
     await expect(panel.locator('.pk-slider')).toHaveValue('6');
     if (await panel.locator('.pk-pip').count()) {
+      // Let the PiP document reuse the main window's cached font files.
+      await page.unrouteAll();
       await panel.locator('.pk-pip').click();
       const floating = () => page.evaluate(() => {
         const win = window.documentPictureInPicture?.window;
         return win?.document.querySelectorAll('.pk-hole .pk-card').length ?? 0;
       });
       await expect.poll(floating).toBe(2);
+      await expect.poll(() => page.evaluate(() => {
+        const win = window.documentPictureInPicture!.window!;
+        const label = win.document.querySelector('.pk-info-title')!;
+        return win.getComputedStyle(label).fontFamily.includes('Be Vietnam Pro') &&
+          Array.from(win.document.fonts).some(face => face.family.includes('Be Vietnam Pro') && face.status === 'loaded');
+      })).toBe(true);
+      const pipBounds = await page.evaluate(() => {
+        const win = window.documentPictureInPicture!.window!;
+        const table = win.document.querySelector('.pk-root')!.getBoundingClientRect();
+        const stage = win.document.querySelector('.pk-stage')!.getBoundingClientRect();
+        return {
+          window: [win.innerWidth, win.innerHeight],
+          table: [table.width, table.height],
+          stage: [stage.width, stage.height],
+        };
+      });
+      expect(pipBounds.table).toEqual(pipBounds.window);
+      expect(pipBounds.stage[0]).toBeCloseTo(Math.min(pipBounds.window[0], pipBounds.window[1] * 1672 / 941), 0);
       await page.evaluate(() => window.documentPictureInPicture?.window?.close());
       await expect(panel.locator('.pk-hole .pk-card')).toHaveCount(2);
     }

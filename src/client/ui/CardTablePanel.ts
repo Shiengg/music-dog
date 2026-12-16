@@ -57,7 +57,7 @@ export class CardTablePanel {
   private pending = false;
   private readonly compact = window.matchMedia('(max-width: 700px) and (orientation: portrait)');
   private poker?: PokerTable;
-  private pokerRequested = false;
+  private pokerLoad: 'idle' | 'loading' | 'ready' | 'failed' = 'idle';
   /** Document Picture-in-Picture window the panel currently lives in, if any. */
   private pipWindow: Window | null = null;
   private readonly onKey = (event: KeyboardEvent) => {
@@ -71,7 +71,6 @@ export class CardTablePanel {
     if (this.view?.mode === 'poker' && this.poker?.dismiss()) return;
     if (this.root.classList.contains('ct-expanded')) {
       this.setExpanded(false);
-      this.render();
       return;
     }
     // In the floating window Esc only closes popovers; leaving it is the window's own close button.
@@ -109,6 +108,7 @@ export class CardTablePanel {
   private setExpanded(expanded: boolean): void {
     if (this.root.classList.contains('ct-expanded') === expanded) return;
     this.root.classList.toggle('ct-expanded', expanded);
+    this.poker?.setExpanded(expanded);
     this.onExpand(expanded);
   }
 
@@ -182,22 +182,27 @@ export class CardTablePanel {
     }
     copyStyles(win.document);
     win.document.title = 'Bàn bài · Lounge';
+    this.setExpanded(false);
     this.pipWindow = win;
     this.root.classList.add('ct-floating');
     win.document.body.append(this.root);
+    this.poker?.fit();
     win.addEventListener('keydown', this.onKey, true);
     win.addEventListener('resize', () => this.poker?.fit());
     win.addEventListener('pagehide', () => this.leavePip(win), { once: true });
     this.render();
   }
 
-  /** The floating window closed: put the table back in its corner of the page. */
+  /** The floating window closed: return the table to the room. */
   private leavePip(win: Window): void {
     if (win !== this.pipWindow) return;
     this.pipWindow = null;
     this.root.classList.remove('ct-floating');
     document.body.append(this.root);
-    if (!this.root.hidden) this.render();
+    if (!this.root.hidden) {
+      this.render();
+      this.poker?.fit();
+    }
   }
 
   private button(label: string, run: () => void, disabled = false, className = ''): HTMLButtonElement {
@@ -230,18 +235,14 @@ export class CardTablePanel {
   }
 
   private async loadPoker(): Promise<void> {
-    this.pokerRequested = true;
+    this.pokerLoad = 'loading';
     try {
       const { PokerTable } = await import('./PokerTable');
       this.poker = new PokerTable({
         act: (action) => this.act(action),
         close: () => this.close(),
         chat: this.sendChat,
-        expanded: () => this.root.classList.contains('ct-expanded'),
-        expand: () => {
-          this.setExpanded(!this.root.classList.contains('ct-expanded'));
-          this.render();
-        },
+        expand: () => this.setExpanded(!this.root.classList.contains('ct-expanded')),
         autoAction: (call, chips) => this.autoAction(call, chips),
         configure: (view) => this.configurable(view) ? this.configure(view) : null,
         pip: {
@@ -250,10 +251,12 @@ export class CardTablePanel {
           toggle: () => void this.togglePip(),
         },
       });
+      this.pokerLoad = 'ready';
     } catch {
-      // The compact table supports the same moves if the optional artwork fails to load.
-      this.alert.textContent = 'Không tải được giao diện Poker. Đang dùng bàn gọn.';
-      return;
+      this.pokerLoad = 'failed';
+      if (this.view?.mode === 'poker' && !this.compact.matches) {
+        this.alert.textContent = 'Không tải được giao diện Poker. Đang dùng bàn gọn.';
+      }
     }
     if (!this.root.hidden) this.render();
   }
@@ -267,12 +270,24 @@ export class CardTablePanel {
     if (view) this.root.dataset.mode = view.mode;
     else delete this.root.dataset.mode;
     this.root.classList.toggle('ct-your-turn', !!view?.active && view.round?.turn === view.ownSeat && view.options.actions.length > 0);
-    if (poker && !this.poker && !this.pokerRequested) void this.loadPoker();
-    this.root.classList.toggle('ct-poker', poker && !!this.poker);
+    if (poker && this.pokerLoad === 'idle') void this.loadPoker();
+    // Reserve the final dimensions while loading. Only use the compact fallback on failure.
+    this.root.classList.toggle('ct-poker', poker && this.pokerLoad !== 'failed');
+    if (poker && this.pokerLoad === 'loading') {
+      if (!this.body.querySelector('.ct-loading')) {
+        this.heading.replaceChildren();
+        const loading = el('div', 'ct-loading', 'Đang tải bàn bài…');
+        loading.setAttribute('role', 'status');
+        this.body.replaceChildren(loading);
+      }
+      return;
+    }
     if (view && poker && this.poker) {
-      // Hold'em gets the full-screen table; it owns its own header, seats and controls.
-      this.heading.replaceChildren();
-      if (this.body.firstChild !== this.poker.root) this.body.replaceChildren(this.poker.root);
+      if (this.body.firstChild !== this.poker.root) {
+        this.heading.replaceChildren();
+        this.body.replaceChildren(this.poker.root);
+        this.poker.fit();
+      }
       this.poker.render(view);
       if (focus) [...this.body.querySelectorAll<HTMLElement>('[data-focus]')]
         .find((item) => item.dataset.focus === focus)?.focus({ preventScroll: true });

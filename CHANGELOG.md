@@ -9,6 +9,14 @@ for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
 ## [Unreleased]
 
+## [1.16.2] - 2026-12-17
+
+### Texas Hold’em
+
+- Opening the table reserves its final size while artwork loads. Minimizing and expanding now resize the table immediately and keep betting controls in place.
+- The picture-in-picture table uses the full window without reserving space for room chat.
+- The app now ships Be Vietnam Pro with the game so the room and floating table use the same font.
+
 ## [1.16.1] - 2026-12-17
 
 ### Texas Hold’em
