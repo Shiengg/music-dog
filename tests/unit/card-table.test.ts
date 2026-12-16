@@ -119,7 +119,7 @@ describe.each(layouts)('%s at %i seats', (mode, capacity) => {
   });
 });
 
-it('recovers a private hand using the room rejoin token, keeps the active seat locked, and permits idle mode change', () => {
+it('drops a disconnected player from the table: the hand folds, the seat frees, and rejoining starts as a spectator', () => {
   const room = new Room('cards', () => {});
   disposables.push(room);
   const a = room.join('a', 'An', null);
@@ -134,26 +134,37 @@ it('recovers a private hand using the room rejoin token, keeps the active seat l
   const before = room.snapshot('a');
   room.move('a', 0, 0);
   expect(a.x).toBe(cardSeats('poker', 2)[0].x);
-  expect(room.admit('a2', { token: before.rejoinToken })).toMatchObject({ ok: false, code: 'seat-active' });
   room.leave('a');
-  expect(room.snapshot('b').cards!.seats[0]).toMatchObject({ name: '', id: null, occupied: true, reserved: true });
-  expect(room.cards.act(c, { type: 'sit', seat: 0 }).ok).toBe(false);
-  room.join('imposter', 'An', null);
-  expect(room.snapshot('imposter').cards!.hand).toEqual([]);
+  // Heads-up: An's hand folds, Bình takes the blinds, and seat 0 is free again straight away.
+  const after = room.snapshot('b').cards!;
+  expect(after.active).toBe(false);
+  expect(after.seats[0].occupied).toBe(false);
+  expect(after.round?.result).toEqual([{ seat: 1, text: '+2' }]);
   const gate = room.admit('a2', { token: before.rejoinToken });
   if (!gate.ok) throw new Error(gate.error);
-  const a2 = room.join('a2', 'An', null, false, gate.resumedToken);
-  expect(room.snapshot('a2').cards!.hand).toEqual(before.cards!.hand);
-  expect(room.snapshot('a2').cards!.ownSeat).toBe(0);
-  expect(a2.emote?.id).toBe('sit');
-  const view = room.snapshot('a2').cards!;
-  expect(room.cards.act(a2, { type: 'move', revision: view.revision - 1, move: { type: 'fold' } }).ok).toBe(false);
-  expect(room.cards.act(a2, { type: 'move', revision: view.revision, move: { type: 'fold' } }).ok).toBe(true);
+  const a2 = room.join('a2', 'An', null);
+  room.move(a2.id, CARD_TABLE.x + 3, CARD_TABLE.z);
+  expect(room.snapshot('a2').cards!).toMatchObject({ ownSeat: null, hand: [] });
+  expect(room.cards.act(a2, { type: 'sit', seat: 0 }).ok).toBe(true);
   room.cards.act(a2, { type: 'leave' });
   expect(room.snapshot('b').cards!.seats[0]).toEqual({ seat: 0, name: '', id: null, occupied: false, ready: false, count: 0 });
   room.cards.act(b, { type: 'leave' });
   expect(room.cards.act(c, { type: 'configure', mode: 'xiDach', capacity: 7 }).ok).toBe(true);
   expect(room.snapshot('c').cards!.round).toBeNull();
+});
+
+it('drops the stale connection when the same tab reconnects first, so its seat never hangs', () => {
+  const room = new Room('cards', () => {});
+  disposables.push(room);
+  const a = room.join('a', 'An', null);
+  const b = room.join('b', 'Bình', null);
+  for (const m of [a, b]) room.move(m.id, CARD_TABLE.x + 3, CARD_TABLE.z);
+  expect(room.cards.act(a, { type: 'sit', seat: 0 }).ok).toBe(true);
+  // The old transport has not timed out yet when the tab's new socket presents its token.
+  const gate = room.admit('a2', { token: room.snapshot('a').rejoinToken });
+  expect(gate).toMatchObject({ ok: true, replaced: 'a' });
+  expect(room.members.has('a')).toBe(false);
+  expect(room.snapshot('b').cards!.seats[0].occupied).toBe(false);
 });
 
 it('switches idle modes with seated players and remaps only seats outside the new capacity', () => {
@@ -169,15 +180,11 @@ it('switches idle modes with seated players and remaps only seats outside the ne
   expect(game.snapshot('').seats.every((seat) => !seat.ready)).toBe(true);
 });
 
-it('expires disconnected reservations and retires a departed hand without revealing it to a replacement', () => {
-  vi.useFakeTimers();
+it('frees a departed seat at once and retires a departed hand without revealing it to a replacement', () => {
   const game = table();
   for (const i of [0, 1]) game.act(member(i), { type: 'sit', seat: i });
-  game.depart('p0', 'old');
-  vi.advanceTimersByTime(90_001);
+  game.depart('p0');
   expect(game.snapshot('').seats[0].occupied).toBe(false);
-  game.rejoin(member(2), 'old');
-  expect(game.snapshot('p2').ownSeat).toBeNull();
   game.act(member(2), { type: 'sit', seat: 0 });
   for (const i of [2, 1]) game.act(member(i), { type: 'ready' });
   game.act(member(2), { type: 'start' });

@@ -3237,13 +3237,16 @@ body.pool-view .layer-webgl { cursor: crosshair; }
 
 /* ---------- Texas Hold'em: the 1672×941 design stage, scaled into the centered panel ---------- */
 #card-table-panel.ct-poker {
-  width: min(1240px, calc(100vw - 20px), calc((100dvh - 24px) * 1672 / 941));
-  height: auto;
-  bottom: auto;
-  top: 50%;
-  translate: 0 -50%;
+  /* Leave room for the queue/player column on the right; never narrower than the old 548px panel unless the screen is. */
+  width: min(760px, max(calc(100vw - 380px), min(548px, calc(100vw - 28px))), calc((100dvh - 110px) * 1672 / 941));
   aspect-ratio: 1672 / 941;
+  /* Anchored bottom-left beside the room, unlike the centred dialog of the other games, and without its dimmer. */
+  inset: auto auto max(84px, calc(env(safe-area-inset-bottom) + 72px)) max(14px, env(safe-area-inset-left));
+  translate: none;
+  margin: 0;
+  height: auto;
   max-height: none;
+  box-shadow: 0 18px 40px rgba(8, 4, 12, 0.55), inset 0 1px 0 rgba(255, 236, 210, 0.07);
   padding: 0;
   overflow: hidden;
   background: #050407;
@@ -3379,8 +3382,8 @@ body.pool-view .layer-webgl { cursor: crosshair; }
 .pk-turn .pk-av { animation: pk-turn 1.3s ease-in-out infinite; }
 .pk-turn:not(.pk-me) .pk-av { background: linear-gradient(160deg, #fff3c4, #ffcf2e 50%, #b8860b); }
 .pk-won .pk-av { box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6), 0 0 22px 6px rgba(255, 207, 46, 0.7); }
-.pk-folded .pk-av, .pk-away .pk-av { filter: grayscale(0.85) brightness(0.6); }
-.pk-folded .pk-plate, .pk-away .pk-plate { opacity: 0.6; }
+.pk-folded .pk-av { filter: grayscale(0.85) brightness(0.6); }
+.pk-folded .pk-plate { opacity: 0.6; }
 .pk-plate {
   position: absolute;
   z-index: 1;
@@ -3475,7 +3478,7 @@ button.pk-sit:hover .pk-av-empty { border-color: #9dff3a; color: #9dff3a; }
 .pk-pot .pk-chips { margin-top: -10px; }
 .pk-pot b { color: #ffcf2e; font-variant-numeric: tabular-nums; }
 .pk-hint { left: 50%; top: 395px; padding: 0 26px; translate: -50% 0; font-size: 24px; font-weight: 500; color: #d9f5e4; }
-.pk-waiting { left: 1012px; top: 766px; height: 52px; padding: 0 22px; font-size: 22px; font-weight: 500; color: #d8d6e4; background: rgba(8, 7, 12, 0.7); border-radius: 13px; }
+.pk-waiting { left: 1254px; top: 706px; width: 256px; height: 48px; padding: 0 16px; justify-content: center; overflow: hidden; text-overflow: ellipsis; font-size: 22px; font-weight: 500; color: #d8d6e4; background: rgba(8, 7, 12, 0.7); border-radius: 13px; }
 .pk-front { position: absolute; z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 4px; transform: translate(-50%, -50%) scale(var(--s, 1)); pointer-events: none; }
 .pk-bet { display: flex; align-items: flex-end; gap: 4px; }
 .pk-bet-amount { position: static; height: 38px; min-width: 80px; padding: 0 18px; justify-content: center; font-size: 27px; color: #ffcf2e; font-variant-numeric: tabular-nums; }
@@ -3653,11 +3656,12 @@ button.pk-sit:hover .pk-av-empty { border-color: #9dff3a; color: #9dff3a; }
 }
 
 /* The table floating in its own always-on-top window: fill it edge to edge. */
-#card-table-panel.ct-pip {
+#card-table-panel.ct-floating {
   translate: none;
-  height: auto;
   inset: 0;
+  margin: 0;
   width: auto;
+  height: auto;
   aspect-ratio: auto;
   max-height: none;
   border: 0;

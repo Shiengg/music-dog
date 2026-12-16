@@ -177,7 +177,7 @@ export class CardTablePanel {
     copyStyles(win.document);
     win.document.title = 'Bàn bài · Lounge';
     this.pipWindow = win;
-    this.root.classList.add('ct-pip');
+    this.root.classList.add('ct-floating');
     win.document.body.append(this.root);
     win.addEventListener('keydown', this.onKey, true);
     win.addEventListener('resize', () => this.poker.fit());
@@ -189,7 +189,7 @@ export class CardTablePanel {
   private leavePip(win: Window): void {
     if (win !== this.pipWindow) return;
     this.pipWindow = null;
-    this.root.classList.remove('ct-pip');
+    this.root.classList.remove('ct-floating');
     document.body.append(this.root);
     if (!this.root.hidden) this.render();
   }
@@ -367,7 +367,7 @@ export class CardTablePanel {
       return item;
     }
     if (away) {
-      const label = seat.reserved ? 'Giữ ghế' : 'Đã rời';
+      const label = 'Đã rời';
       item.append(el('span', 'ct-avatar ct-avatar-empty', String(seat.seat + 1)), el('span', 'ct-plate', label));
       item.setAttribute('aria-label', 'Ghế ' + (seat.seat + 1) + ' · ' + label);
       return item;

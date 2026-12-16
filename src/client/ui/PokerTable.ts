@@ -532,7 +532,7 @@ export class PokerTable {
     const occupied = seats.filter((seat) => seat.id).length;
     const ready = seats.filter((seat) => seat.id && seat.ready).length + '/' + view.capacity + ' sẵn sàng';
     const status = round?.phase && active
-      ? round.phase + (round.turn === null ? '' : ' · ' + (round.turn === ownSeat ? 'Lượt của bạn' : 'Lượt ' + seats[round.turn].name))
+      ? round.phase + (round.turn === null ? '' : ' · ' + (round.turn === ownSeat ? 'Lượt của bạn' : 'Lượt ' + (seats[round.turn].name || 'ghế ' + (round.turn + 1))))
       : round?.phase ? round.phase + ' · ' + ready : 'Chờ ván mới · ' + ready;
     const spade = html('pk-info-icon', ICON.spade);
     const seatsText = occupied + '/' + view.capacity + ' ghế' + (ownSeat === null ? ' · Đang xem' : '');
@@ -553,26 +553,26 @@ export class PokerTable {
     const own = seat.seat === ownSeat;
     const inward = at.x < CX - 60 ? 'right' : 'left';
 
-    if (!seat.occupied) {
+    // Empty, or held only until the hand ends by someone who has left (the server hides their name).
+    if (!seat.occupied || !seat.id) {
       const canSit = !(seat.occupied || active || ownSeat !== null);
       const wrap = canSit
         ? this.button('pk-sit', '', () => this.hooks.act({ type: 'sit', seat: seat.seat }), false, 'seat-' + seat.seat)
         : el('div', 'pk-sit pk-sit-off');
-      wrap.setAttribute('aria-label', 'Ghế ' + (seat.seat + 1) + (canSit ? ' · Ngồi' : ' · Trống'));
-      wrap.append(el('span', 'pk-av pk-av-empty', String(seat.seat + 1)), el('span', 'pk-plate', canSit ? 'Ngồi' : 'Trống'));
+      const text = canSit ? 'Ngồi' : seat.occupied ? 'Đã rời' : 'Trống';
+      wrap.setAttribute('aria-label', 'Ghế ' + (seat.seat + 1) + ' · ' + text);
+      wrap.append(el('span', 'pk-av pk-av-empty', String(seat.seat + 1)), el('span', 'pk-plate', text));
       node.classList.add('pk-seat-empty');
       node.append(wrap);
       return node;
     }
 
-    const away = !seat.id;
     const turn = active && round?.turn === seat.seat;
     const result = round?.result.find((entry) => entry.seat === seat.seat);
     const won = Boolean(result && WIN.test(result.text));
     node.classList.toggle('pk-me', own);
     node.classList.toggle('pk-turn', turn);
     node.classList.toggle('pk-folded', Boolean(active && seat.folded));
-    node.classList.toggle('pk-away', away);
     node.classList.toggle('pk-won', won);
 
     const avatar = el('div', 'pk-av');
@@ -586,7 +586,7 @@ export class PokerTable {
     if (!active && seat.id && seat.ready) avatar.append(html('pk-ready', '<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>'));
 
     const plate = el('div', 'pk-plate');
-    const name = el('div', 'pk-nm', own ? 'Bạn' : seat.name || (seat.reserved ? 'Đang kết nối' : 'Đã rời'));
+    const name = el('div', 'pk-nm', own ? 'Bạn' : seat.name);
     name.title = seat.name;
     plate.append(name, el('div', 'pk-st', chips(seat.chips ?? 0)));
     node.append(avatar, plate);
@@ -603,7 +603,7 @@ export class PokerTable {
       node.append(stack);
     }
 
-    const tag = result ? result.text : away ? (active ? 'Mất kết nối' : 'Vắng mặt') : active && seat.folded ? 'Bỏ bài' : '';
+    const tag = result ? result.text : active && seat.folded ? 'Bỏ bài' : '';
     if (tag) {
       const badge = el('span', 'pk-tag' + (won ? ' pk-tag-won' : ''), tag);
       badge.title = tag;
@@ -611,7 +611,7 @@ export class PokerTable {
     }
 
     node.setAttribute('aria-label', [
-      'Ghế ' + (seat.seat + 1), round?.dealer === seat.seat ? 'Chia bài' : '', own ? 'Bạn' : seat.name || (seat.reserved ? 'Đang kết nối' : 'Đã rời'),
+      'Ghế ' + (seat.seat + 1), round?.dealer === seat.seat ? 'Chia bài' : '', own ? 'Bạn' : seat.name,
       (seat.chips ?? 0) + ' chip', seat.committed ? 'Đã cược ' + seat.committed : '', turn ? 'Đang tới lượt' : '', tag,
     ].filter(Boolean).join(' · '));
     node.setAttribute('role', 'group');
@@ -693,7 +693,7 @@ export class PokerTable {
     const raiseWord = !options.call && options.minRaise === POKER_BLINDS.big ? 'Cược' : 'Tố';
 
     if (!yourTurn) {
-      const who = round?.turn === null || round?.turn === undefined ? '' : seats[round.turn]?.name || 'người chơi';
+      const who = round?.turn === null || round?.turn === undefined ? '' : seats[round.turn]?.name || 'ghế ' + (round.turn + 1);
       if (who && !self.folded) this.layer.append(el('div', 'pk-pill pk-waiting', 'Đang chờ ' + who + '…'));
     }
 

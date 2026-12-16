@@ -162,9 +162,10 @@ io.on('connection', (socket) => {
       return;
     }
     (socket.data as { knocking?: string }).knocking = undefined;
+    if (gate.replaced) io.sockets.sockets.get(gate.replaced)?.disconnect(true);
     socket.data.roomId = roomId;
     void socket.join(roomId);
-    r.join(socket.id, req.name, req.look, req.watch === true, gate.resumedToken);
+    r.join(socket.id, req.name, req.look, req.watch === true);
     ack({ ok: true, data: { ...r.snapshot(socket.id), iceServers } });
   });
 

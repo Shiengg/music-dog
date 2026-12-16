@@ -150,7 +150,7 @@ export class Room {
 
   // ---------- membership ----------
 
-  join(id: string, rawName: string, rawLook: unknown, watchEnabled = false, resumeCards?: string): Member {
+  join(id: string, rawName: string, rawLook: unknown, watchEnabled = false): Member {
     const name = sanitizeName(rawName);
     const look = sanitizeLook(rawLook);
     const member: Member = {
@@ -176,7 +176,6 @@ export class Room {
       this.hostId = id;
       this.sendRequests();
     }
-    if (resumeCards) this.cards.rejoin(member, resumeCards);
     this.emitMembers();
     this.system(`${name} đã vào phòng`);
     this.emitVotes();
@@ -194,7 +193,7 @@ export class Room {
     this.memberToken.delete(id);
     const canRejoin = token && this.tokens.has(token);
     if (canRejoin) this.tokens.set(token, this.now() + REJOIN_TTL_MS);
-    this.cards.depart(id, canRejoin ? token : undefined);
+    this.cards.depart(id);
     this.voters.delete(id);
     this.failed.delete(id);
     this.streamFailures.delete(id);
@@ -899,20 +898,19 @@ export class Room {
    * Gate for `room:join`. An empty room lets anyone in (they become host); a member back from a
    * dropped connection uses their rejoin token.
    */
-  admit(socketId: string, req: Partial<JoinRequest>): { ok: true; resumedToken?: string } | { ok: false; code: string; error: string } {
+  admit(socketId: string, req: Partial<JoinRequest>): { ok: true; resumedToken?: string; replaced?: string } | { ok: false; code: string; error: string } {
     this.pruneTokens();
     const token = typeof req.token === 'string' ? req.token : '';
-    // A replacement socket can arrive before the old transport times out.
+    // A tab's replacement socket can arrive before its old transport times out. The token lives only in that
+    // tab, so the old member is a dead connection: drop it now rather than leave its card seat hanging.
+    let replaced: string | undefined;
     if (token && this.tokens.get(token) === null) {
-      for (const [id, current] of this.memberToken) {
-        if (current === token && this.cards.seatOf(id) !== null) {
-          return { ok: false, code: 'seat-active', error: 'Ghế của bạn vẫn đang kết nối ở cửa sổ khác' };
-        }
-      }
+      for (const [id, current] of this.memberToken) if (current === token) replaced = id;
+      if (replaced) this.leave(replaced);
     }
     if (token && typeof this.tokens.get(token) === 'number') {
       this.tokens.delete(token);
-      return { ok: true, resumedToken: token };
+      return { ok: true, resumedToken: token, replaced };
     }
     if (this.members.size === 0 || this.access === 'open') return { ok: true };
     if (this.approved.delete(socketId)) return { ok: true };

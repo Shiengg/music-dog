@@ -7,6 +7,14 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [Unreleased]
+
+### Texas Hold’em
+
+- The Hold’em table is a corner panel at the bottom left again, so the room stays visible while you play. Portrait phones keep the compact centred layout, and Tiến Lên and Xì Dách keep the centred dialog.
+- A disconnect now leaves the table, the same as **Rời ghế**. This replaces the 90-second seat and hand reservation from 1.14.0 and 1.15.0, which could leave a ghost seat nobody could take. Mid-hand, a poker hand folds; other games auto-play the seat until the hand ends. When a tab reconnects before its old socket has timed out, the server drops the old connection at once, so the seat frees immediately (`Room.admit`, `CardTable.depart`).
+- A seat whose player left mid-hand shows **Đã rời** until the hand ends, and turn labels fall back to the seat number.
+
 ## [1.15.0] - 2026-12-16
 
 ### Texas Hold’em
