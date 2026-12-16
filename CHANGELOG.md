@@ -7,6 +7,14 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.15.0] - 2026-12-16
+
+### Texas Hold’em
+
+- Tan’s [PR #7](https://github.com/Shiengg/music-dog/pull/7) adds an illustrated table, chip stacks, a bet slider, dealer updates, room chat and quick emoji.
+- On supported desktop browsers, open the table in an always-on-top window. The regular table stays centered, with a compact layout on portrait phones.
+- The new table keeps half-pot and pot presets, one-turn auto-check and capped auto-call. Temporary disconnects preserve the seat and hand for 90 seconds. Choosing to leave still releases the seat.
+
 ## [1.14.0] - 2026-12-16
 
 ### Playback
