@@ -83,7 +83,7 @@ export class App {
     this.socket.timeout(4000).emit('cards:act', action, (error, result) => {
       done(error ? { ok: false, error: 'Mất kết nối với bàn bài' } : result);
     });
-  });
+  }, (text) => void this.sendChat(text));
   private poolState: PoolState | null = null;
   private readonly poolPanel = new PoolPanel((action, done) => {
     this.socket.timeout(4000).emit('pool:act', action, (error, result) => {
@@ -679,6 +679,7 @@ export class App {
     });
     s.on('chat:msg', (msg) => {
       this.chat.add(msg);
+      this.cardPanel.chat(msg);
       const body = document.body.classList;
       if (body.contains('cinema') && !body.contains('cinema-ui')) $('#cinema-dot').hidden = false;
       if (this.isCollapsed('chat-panel')) {

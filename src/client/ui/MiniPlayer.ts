@@ -3,6 +3,7 @@ import { sourceLabel } from '../../shared/media';
 import { playbackPosition } from '../../shared/playbackTime';
 import { YouTubeAdapter } from '../media/YouTubeAdapter';
 import { fmt, proxied } from '../world/StageScreen';
+import { copyStyles } from './dom';
 
 /** Chrome / Edge desktop (116+): an always-on-top window we can put our own DOM in. */
 type DocumentPiP = { requestWindow(opts?: { width?: number; height?: number }): Promise<Window>; window: Window | null };
@@ -242,19 +243,7 @@ export class MiniPlayer {
   private build(win: Window): void {
     const doc = win.document;
     // Fonts + shared tokens from the app, then our own layout.
-    for (const sheet of [...document.styleSheets]) {
-      try {
-        const style = doc.createElement('style');
-        style.textContent = [...sheet.cssRules].map((r) => r.cssText).join('\n');
-        doc.head.appendChild(style);
-      } catch {
-        if (!sheet.href) continue;
-        const link = doc.createElement('link');
-        link.rel = 'stylesheet';
-        link.href = sheet.href;
-        doc.head.appendChild(link);
-      }
-    }
+    copyStyles(doc);
     const style = doc.createElement('style');
     style.textContent = CSS;
     doc.head.appendChild(style);

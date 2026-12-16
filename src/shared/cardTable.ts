@@ -4,6 +4,9 @@ export const CARD_GAMES = {
   xiDach: { name: 'Xì Dách', min: 2, max: 7 },
 } as const;
 
+/** Texas Hold'em forced bets, shared so the table UI shows what the server charges. */
+export const POKER_BLINDS = { small: 1, big: 2 } as const;
+
 export type CardMode = keyof typeof CARD_GAMES;
 export type Card = number;
 export const rank = (card: Card) => Math.floor(card / 4) + 2;

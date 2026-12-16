@@ -22,3 +22,20 @@ export function toast(message: string, kind: 'info' | 'error' | 'ok' = 'info', m
   while (host.children.length > 3) host.firstElementChild?.remove();
   setTimeout(() => t.remove(), ms);
 }
+
+/** Copy the app's stylesheets into another same-origin document, e.g. a Document Picture-in-Picture window. */
+export function copyStyles(doc: Document): void {
+  for (const sheet of [...document.styleSheets]) {
+    try {
+      const style = doc.createElement('style');
+      style.textContent = [...sheet.cssRules].map((r) => r.cssText).join('\n');
+      doc.head.appendChild(style);
+    } catch {
+      if (!sheet.href) continue;
+      const link = doc.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = sheet.href;
+      doc.head.appendChild(link);
+    }
+  }
+}

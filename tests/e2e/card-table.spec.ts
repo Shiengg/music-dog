@@ -79,15 +79,18 @@ test('the west table can be approached, played and left through the room UI', as
     await expect(panel).toBeVisible();
     await expect(panel).toContainText('Đang xem');
     await expect(panel.getByRole('button', { name: 'Chia bài' })).toHaveCount(0);
+    // Hold'em's table options (game, seat count, leave) live behind the top-left menu.
+    await panel.getByRole('button', { name: 'Tùy chọn bàn' }).click();
     await panel.getByLabel('Số ghế').selectOption('10');
     await panel.getByRole('button', { name: 'Đổi bàn' }).click();
     await expect(panel.getByRole('button', { name: 'Ghế 10 · Ngồi' })).toBeVisible();
     for (const viewport of [{ width: 390, height: 844 }, { width: 1152, height: 760 }]) {
       await page.setViewportSize(viewport);
+      await expect(panel.locator(viewport.width < 700 ? '.ct-sit' : '.pk-sit')).toHaveCount(10);
       const box = (await panel.boundingBox())!;
       expect(box.x + box.width / 2).toBeCloseTo(viewport.width / 2, 0);
       expect(box.y + box.height / 2).toBeCloseTo(viewport.height / 2, 0);
-      const seats = await panel.locator('.ct-sit').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      const seats = await panel.locator('.ct-sit, .pk-sit').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
       expect(seats).toHaveLength(10);
       for (const [i, seat] of seats.entries()) {
         expect(seats.slice(i + 1).every(other => seat.right <= other.left || other.right <= seat.left ||
@@ -95,16 +98,18 @@ test('the west table can be approached, played and left through the room UI', as
       }
     }
     if (artifacts) {
-      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape'); // closes the menu
+      await page.keyboard.press('Escape'); // closes the table
       await pose(page, { x: CARD_TABLE.x + 3.2, z: CARD_TABLE.z + 1.4, yaw: 0.9, pitch: 0.82, dist: 6.7 });
       await page.waitForTimeout(1200);
       await capture('02-table-ten-seats');
       await page.locator('#interact').click();
+      await panel.getByRole('button', { name: 'Tùy chọn bàn' }).click();
     }
     await panel.getByLabel('Số ghế').selectOption('2');
     await panel.getByRole('button', { name: 'Đổi bàn' }).click();
     await panel.getByRole('button', { name: 'Ghế 1 · Ngồi' }).click();
-    await expect(panel.locator('.ct-seat-own')).toContainText('Bạn');
+    await expect(panel.locator('.pk-me')).toContainText('Bạn');
     guest.emit('move', { x: CARD_TABLE.x + 3, z: CARD_TABLE.z });
     expect((await guest.timeout(4000).emitWithAck('cards:act', { type: 'sit', seat: 1 })).ok).toBe(true);
     expect((await guest.timeout(4000).emitWithAck('cards:act', { type: 'ready' })).ok).toBe(true);
@@ -112,10 +117,7 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.getByRole('button', { name: 'Sẵn sàng', exact: true }).click();
     await panel.getByRole('button', { name: 'Chia bài' }).click();
     await expect(panel).toContainText('Pre-flop · Lượt của bạn');
-    await panel.getByRole('button', { name: 'Pot', exact: true }).click();
-    await expect(panel.locator('.ct-raise-input')).toHaveValue('6');
-    await expect(panel.locator('.ct-raise-slider')).toHaveValue('6');
-    await expect(panel.locator('.table-cards > span')).toHaveCount(2);
+    await expect(panel.locator('.pk-hole .pk-card')).toHaveCount(2);
     await expect.poll(() => guestView.hand.length).toBe(2);
     expect(guestView.seats.every((seat) => seat.revealed === undefined)).toBe(true);
     if (artifacts) {
@@ -126,8 +128,22 @@ test('the west table can be approached, played and left through the room UI', as
       await capture('04-holdem-portrait');
       await page.setViewportSize({ width: 1152, height: 760 });
     }
+    await expect(panel.locator('.pk-sliderbox')).toBeVisible();
+    await panel.getByRole('button', { name: 'Pot', exact: true }).click();
+    await expect(panel.locator('input.pk-amount')).toHaveValue('6');
+    await expect(panel.locator('.pk-slider')).toHaveValue('6');
+    if (await panel.locator('.pk-pip').count()) {
+      await panel.locator('.pk-pip').click();
+      const floating = () => page.evaluate(() => {
+        const win = window.documentPictureInPicture?.window;
+        return win?.document.querySelectorAll('.pk-hole .pk-card').length ?? 0;
+      });
+      await expect.poll(floating).toBe(2);
+      await page.evaluate(() => window.documentPictureInPicture?.window?.close());
+      await expect(panel.locator('.pk-hole .pk-card')).toHaveCount(2);
+    }
     // Reload discards all page memory. The room must restore the same seat and hand.
-    const hand = panel.locator('.ct-hand-cards .ct-card');
+    const hand = panel.locator('.pk-hole .pk-card');
     const beforeReload = await hand.evaluateAll(cards => cards.map(card => card.getAttribute('aria-label')));
     expect(beforeReload).toHaveLength(2);
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -136,7 +152,7 @@ test('the west table can be approached, played and left through the room UI', as
     await page.locator('#join-name').fill('An mới');
     await page.locator('#join-submit').click();
     await expect(panel).toBeVisible();
-    await expect(panel.locator('.ct-seat-own')).toHaveAttribute('data-seat', '0');
+    await expect(panel.locator('.pk-me')).toHaveAttribute('data-seat', '0');
     await expect.poll(() => guestView.seats[0].name).toBe('An mới');
     expect(guestView.seats[0].reserved).toBe(false);
     expect(await hand.evaluateAll(cards => cards.map(card => card.getAttribute('aria-label')))).toEqual(beforeReload);
@@ -170,19 +186,23 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.getByText('Tự xem / theo', { exact: true }).click();
     await guestMove({ type: 'raise', amount: 4 });
     await expect(panel).toContainText('River');
-    await expect(panel.locator('.ct-pot')).toHaveText('Pot 12');
+    await expect(panel.locator('.pk-pot b')).toHaveText('12');
     await limit.fill('2');
     await panel.getByText('Tự xem / theo', { exact: true }).click();
     await guestMove({ type: 'raise', amount: 6 });
     await expect(panel).toContainText('Mức theo vượt giới hạn');
-    await expect(panel.locator('[data-focus=act-call]')).toHaveText('Theo 6');
+    await expect(panel.locator('[data-focus=act-call]')).toHaveText(/Theo\s*6/);
     await panel.getByRole('button', { name: 'Bỏ bài', exact: true }).click();
     await expect(panel).toContainText('Kết quả');
+    await expect(panel.locator('.pk-log')).toContainText('Bình +');
+    await panel.getByRole('button', { name: 'Tùy chọn bàn' }).click();
     await panel.getByLabel('Trò chơi').selectOption('xiDach');
     await panel.getByRole('button', { name: 'Đổi bàn' }).click();
     await expect(panel.locator('.ct-title')).toHaveText('Xì Dách');
     await expect(panel.locator('.ct-meta')).toHaveText('2/2 ghế');
     await expect(panel.locator('.table-cards')).toHaveCount(0);
+    // Eight table actions in a row drain the server's action bucket (6 tokens, +2/s); let it refill.
+    await page.waitForTimeout(1000);
     await panel.getByRole('button', { name: 'Rời ghế' }).click();
     await expect(panel).toContainText('Đang xem');
     await page.keyboard.press('Escape');
