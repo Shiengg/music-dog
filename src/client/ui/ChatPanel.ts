@@ -8,7 +8,7 @@ export class ChatPanel {
   private readonly seen = new Set<string>();
   private colors = new Map<string, string>();
 
-  constructor(private readonly onSend: (text: string) => Promise<boolean>) {
+  constructor(private readonly onSend: (text: string) => Promise<boolean>, openChat: () => void) {
     this.latest.addEventListener('click', () => this.toBottom());
     this.list.addEventListener('scroll', () => {
       if (!this.latest.hidden && this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 40) this.latest.hidden = true;
@@ -30,7 +30,7 @@ export class ChatPanel {
       if (e.key !== 'Enter' || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON') return;
       if ($('#hud').hidden) return;
       e.preventDefault();
-      $('#chat-panel').classList.add('open');
+      openChat();
       this.input.focus();
     });
   }

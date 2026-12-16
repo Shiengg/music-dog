@@ -38,7 +38,7 @@ test('the west table can be approached, played and left through the room UI', as
   const artifacts = process.env.CARD_TABLE_SCREENSHOTS;
   if (artifacts) await mkdir(artifacts, { recursive: true });
   const capture = async (name: string) => {
-    if (artifacts) await page.screenshot({ path: artifacts + '/' + name + '.png' });
+    if (artifacts) await page.screenshot({ path: artifacts + '/' + name + '.png', style: '#debug { visibility: hidden }' });
   };
   try {
     await page.goto('/r/' + roomId + '?debug', { waitUntil: 'domcontentloaded' });
@@ -89,15 +89,13 @@ test('the west table can be approached, played and left through the room UI', as
       await page.setViewportSize(viewport);
       await expect(panel.locator(viewport.width < 700 ? '.ct-sit' : '.pk-sit')).toHaveCount(10);
       const box = (await panel.boundingBox())!;
+      expect(box.x + box.width / 2).toBeCloseTo(viewport.width / 2, 0);
+      const chat = (await page.locator('#chat-panel').boundingBox())!;
       if (viewport.width < 700) {
-        // Portrait phones get the compact centred dialog.
-        expect(box.x + box.width / 2).toBeCloseTo(viewport.width / 2, 0);
-        expect(box.y + box.height / 2).toBeCloseTo(viewport.height / 2, 0);
+        expect(box.y + box.height).toBeLessThanOrEqual(chat.y);
       } else {
-        // Elsewhere the Hold'em table is a bottom-left corner panel, fully on screen, leaving the room visible.
-        expect(box.x).toBeGreaterThanOrEqual(0);
-        expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
-        expect(box.x + box.width / 2).toBeLessThan(viewport.width / 2);
+        expect(box.y + box.height / 2).toBeCloseTo(viewport.height / 2, 0);
+        expect(chat.x + chat.width).toBeLessThanOrEqual(box.x);
       }
       const seats = await panel.locator('.ct-sit, .pk-sit').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
       expect(seats).toHaveLength(10);
@@ -132,16 +130,50 @@ test('the west table can be approached, played and left through the room UI', as
     if (artifacts) {
       await page.waitForTimeout(950);
       await capture('03-holdem-hand');
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.waitForTimeout(550);
-      await capture('04-holdem-portrait');
-      await page.setViewportSize({ width: 1152, height: 760 });
     }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(panel.locator('.ct-actions')).toBeInViewport({ ratio: 1 });
+    await capture('04-holdem-portrait');
+    const chatPanel = page.locator('#chat-panel');
+    const chatInput = page.locator('#chat-input');
+    for (const viewport of [{ width: 667, height: 375 }, { width: 844, height: 390 }, { width: 1280, height: 720 }]) {
+      await page.setViewportSize(viewport);
+      await expect(panel.locator('.pk-expand')).toBeVisible();
+      const small = (await panel.boundingBox())!;
+      expect(small.x + small.width / 2).toBeCloseTo(viewport.width / 2, 0);
+      const chat = (await chatPanel.boundingBox())!;
+      expect(chat.x + chat.width <= small.x || small.y + small.height <= chat.y).toBe(true);
+      await chatInput.click();
+      await capture('compact-' + viewport.width);
+      await panel.locator('.pk-expand').click();
+      const large = (await panel.boundingBox())!;
+      expect(large.width).toBeGreaterThan(small.width);
+      const expandedChat = (await chatPanel.boundingBox())!;
+      expect(expandedChat.x + expandedChat.width).toBeLessThanOrEqual(large.x);
+      await chatInput.click();
+      await capture('expanded-' + viewport.width);
+      await panel.locator('.pk-expand').click();
+    }
+    await page.setViewportSize({ width: 1152, height: 760 });
     await expect(panel.locator('.pk-sliderbox')).toBeVisible();
+    await expect(panel.locator('.pk-chatbox, .pk-chat-input')).toHaveCount(0);
+    await chatPanel.locator('.panel-collapse').click();
+    await expect(chatInput).toBeHidden();
+    await page.keyboard.press('Escape'); // release focus from the collapse button
+    await page.keyboard.press('Enter');
+    await expect(chatInput).toBeFocused();
+    await chatInput.fill('Tin nhắn từ bàn bài');
     const normalWidth = (await panel.boundingBox())!.width;
     expect(normalWidth).toBeLessThanOrEqual(692);
     await panel.getByRole('button', { name: 'Phóng to bàn' }).click();
     expect((await panel.boundingBox())!.width).toBeGreaterThan(normalWidth);
+    await expect(chatInput).toHaveValue('Tin nhắn từ bàn bài');
+    await chatInput.click();
+    await chatInput.press('Enter');
+    await expect(page.locator('#chat-list li').filter({ hasText: 'Tin nhắn từ bàn bài' })).toHaveCount(1);
+    await expect(panel).not.toContainText('Tin nhắn từ bàn bài');
+    await chatInput.press('Escape');
+    await expect(panel).toHaveClass(/ct-expanded/);
     if (artifacts) {
       await page.waitForTimeout(450);
       await capture('03-expanded');

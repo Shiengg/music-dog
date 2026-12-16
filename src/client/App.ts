@@ -176,7 +176,12 @@ export class App {
       void this.setMinimal(this.minimal);
       this.route();
     });
-    this.chat = new ChatPanel((text) => this.sendChat(text));
+    this.chat = new ChatPanel((text) => this.sendChat(text), () => {
+      if (this.isCollapsed('chat-panel')) this.setCollapsed('chat-panel', false);
+      if (matchMedia('(max-width: 760px)').matches && !document.querySelector('#card-table-panel[data-mode="poker"]:not([hidden])')) {
+        $('#chat-panel').classList.add('open');
+      }
+    });
     this.queue = new QueuePanel(
       (url) => this.addTrack(url),
       (itemId) => this.socket.emit('queue:remove', { itemId, sofa: this.watchTarget }),
@@ -674,7 +679,6 @@ export class App {
     });
     s.on('chat:msg', (msg) => {
       this.chat.add(msg);
-      this.cardPanel.chat(msg);
       const body = document.body.classList;
       if (body.contains('cinema') && !body.contains('cinema-ui')) $('#cinema-dot').hidden = false;
       if (this.isCollapsed('chat-panel')) {

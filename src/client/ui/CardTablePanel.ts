@@ -1,5 +1,5 @@
 import { CARD_GAMES, cardLabel, rank, suit, type Card, type CardMode, type CardMove, type CardSeatView, type CardTableView, type TableAction } from '../../shared/cardTable';
-import type { Ack, ChatMessage } from '../../shared/protocol';
+import type { Ack } from '../../shared/protocol';
 import { legalTienCombo, suggestTien, tienCombo } from '../../shared/tienLenRules';
 import { copyStyles } from './dom';
 import type { PokerTable } from './PokerTable';
@@ -58,13 +58,16 @@ export class CardTablePanel {
   private readonly compact = window.matchMedia('(max-width: 700px) and (orientation: portrait)');
   private poker?: PokerTable;
   private pokerRequested = false;
-  private readonly recentChat: ChatMessage[] = [];
   /** Document Picture-in-Picture window the panel currently lives in, if any. */
   private pipWindow: Window | null = null;
   private readonly onKey = (event: KeyboardEvent) => {
     if (this.root.hidden || event.code !== 'Escape') return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (event.target instanceof HTMLElement && event.target.closest('#chat-panel')) {
+      event.target.blur();
+      return;
+    }
     if (this.view?.mode === 'poker' && this.poker?.dismiss()) return;
     if (this.root.classList.contains('ct-expanded')) {
       this.setExpanded(false);
@@ -197,15 +200,6 @@ export class CardTablePanel {
     if (!this.root.hidden) this.render();
   }
 
-  /** Room chat, mirrored into the poker table's log. */
-  chat(msg: ChatMessage): void {
-    if (this.poker) this.poker.chat(msg);
-    else {
-      this.recentChat.push(msg);
-      if (this.recentChat.length > 12) this.recentChat.shift();
-    }
-  }
-
   private button(label: string, run: () => void, disabled = false, className = ''): HTMLButtonElement {
     const button = el('button', className, label || undefined);
     button.type = 'button';
@@ -256,8 +250,6 @@ export class CardTablePanel {
           toggle: () => void this.togglePip(),
         },
       });
-      for (const msg of this.recentChat) this.poker.chat(msg);
-      this.recentChat.length = 0;
     } catch {
       // The compact table supports the same moves if the optional artwork fails to load.
       this.alert.textContent = 'Không tải được giao diện Poker. Đang dùng bàn gọn.';

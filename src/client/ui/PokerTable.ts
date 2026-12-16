@@ -1,8 +1,7 @@
 import { CARD_GAMES, POKER_BLINDS, cardLabel, rank, suit, type Card, type CardSeatView, type CardTableView, type TableAction } from '../../shared/cardTable';
-import type { ChatMessage } from '../../shared/protocol';
 
 /**
- * Full-screen Texas Hold'em table. Everything is laid out on a fixed 1672×941 stage (the design's canvas)
+ * Texas Hold'em table. Everything is laid out on a fixed 1672×941 stage (the design's canvas)
  * that is scaled to fit the window, so positions below are design pixels.
  */
 const W = 1672;
@@ -133,15 +132,15 @@ function sceneMarkup(): string {
 
   return `
   <defs>
-    <linearGradient id="pk-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#101929"/><stop offset=".35" stop-color="#1b2133"/><stop offset="1" stop-color="#120b0e"/></linearGradient>
+    <linearGradient id="pk-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c142b"/><stop offset=".35" stop-color="#32203d"/><stop offset="1" stop-color="#170f1e"/></linearGradient>
     <linearGradient id="pk-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d1233"/><stop offset=".6" stop-color="#2a2252"/><stop offset="1" stop-color="#5a3550"/></linearGradient>
-    <radialGradient id="pk-floor" cx=".5" cy=".55" r=".7"><stop offset="0" stop-color="#1d2438"/><stop offset=".5" stop-color="#22140f"/><stop offset="1" stop-color="#0c0708"/></radialGradient>
+    <radialGradient id="pk-floor" cx=".5" cy=".55" r=".7"><stop offset="0" stop-color="#282139"/><stop offset=".5" stop-color="#27172e"/><stop offset="1" stop-color="#130f1d"/></radialGradient>
     <linearGradient id="pk-chair" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3036"/><stop offset=".15" stop-color="#241d22"/><stop offset="1" stop-color="#0d0a0c"/></linearGradient>
     <radialGradient id="pk-felt" cx="836" cy="420" r="760" gradientUnits="userSpaceOnUse" gradientTransform="translate(836 420) scale(1 .5) translate(-836 -420)">
       <stop offset="0" stop-color="#14877e"/><stop offset=".45" stop-color="#0d6c64"/><stop offset=".8" stop-color="#094945"/><stop offset="1" stop-color="#032b30"/></radialGradient>
     <radialGradient id="pk-spot" cx="836" cy="430" r="520" gradientUnits="userSpaceOnUse" gradientTransform="translate(836 430) scale(1 .42) translate(-836 -430)">
       <stop offset="0" stop-color="#c9ffd9" stop-opacity=".22"/><stop offset=".55" stop-color="#9affc0" stop-opacity=".07"/><stop offset="1" stop-color="#9affc0" stop-opacity="0"/></radialGradient>
-    <linearGradient id="pk-rail" x1="0" y1="200" x2="0" y2="740" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0b1321"/><stop offset=".5" stop-color="#182433"/><stop offset="1" stop-color="#253043"/></linearGradient>
+    <linearGradient id="pk-rail" x1="0" y1="200" x2="0" y2="740" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#170f20"/><stop offset=".5" stop-color="#30233a"/><stop offset="1" stop-color="#413049"/></linearGradient>
     <linearGradient id="pk-rail-hi" x1="0" y1="200" x2="0" y2="740" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#9a8a80" stop-opacity=".18"/><stop offset=".55" stop-color="#b8a090" stop-opacity=".12"/><stop offset="1" stop-color="#e8c8a8" stop-opacity=".40"/></linearGradient>
     <linearGradient id="pk-apron" x1="0" y1="560" x2="0" y2="770" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#101822"/><stop offset=".6" stop-color="#232535"/><stop offset="1" stop-color="#080c16"/></linearGradient>
@@ -175,9 +174,9 @@ function sceneMarkup(): string {
   <circle cx="406" cy="132" r="50" fill="url(#pk-lamp)" opacity=".55"/><rect x="400" y="112" width="12" height="44" rx="4" fill="#ffcf85"/>
   <circle cx="1278" cy="132" r="50" fill="url(#pk-lamp)" opacity=".55"/><rect x="1272" y="112" width="12" height="44" rx="4" fill="#ffcf85"/>
   <rect x="1505" y="95" width="167" height="175" fill="#1c110c"/>
-  <rect x="1528" y="115" width="124" height="135" rx="6" fill="#120a07" stroke="#ffae4a" stroke-width="3" filter="url(#pk-glow)"/>
+  <rect x="1528" y="115" width="124" height="135" rx="6" fill="#120a07" stroke="#ff5599" stroke-width="3" filter="url(#pk-glow)"/>
   <circle cx="1592" cy="185" r="70" fill="url(#pk-lamp)" opacity=".35"/>
-  <path transform="translate(1557 150) scale(.72)" fill="#ffc363" filter="url(#pk-glow)" d="${SPADE}"/>
+  <path transform="translate(1557 150) scale(.72)" fill="#ff79b4" filter="url(#pk-glow)" d="${SPADE}"/>
   <g><path d="M20 280 L36 200 L110 200 L124 280Z" fill="#2a1d18"/><ellipse cx="73" cy="200" rx="38" ry="7" fill="#1a110d"/>${leaves}</g>
   <path d="M0 260 L${W} 260 L${W} ${H} L0 ${H}Z" fill="url(#pk-floor)"/>
   ${chair(540, 158, 140, 95, -3)}${chair(1132, 158, 140, 95, 3)}${chair(320, 190, 130, 100, -12)}${chair(1340, 190, 130, 100, 12)}
@@ -288,7 +287,6 @@ const ICON = {
   pip: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><rect x="11.5" y="11.5" width="7" height="5.5" rx="1" fill="#fff"/></svg>',
   unpip: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M15 9l-5 5M10 9.5V14h4.5"/></svg>',
   exit: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M13 4H5v16h8"/><path d="M13 4l6 2v12l-6 2z" fill="#fff"/><path d="M3 12h7M8 9.5l2.5 2.5L8 14.5"/></svg>',
-  chat: '<svg width="38" height="38" viewBox="0 0 24 24"><path fill="#fff" d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><circle cx="8" cy="10.5" r="1.4" fill="#222"/><circle cx="12" cy="10.5" r="1.4" fill="#222"/><circle cx="16" cy="10.5" r="1.4" fill="#222"/></svg>',
   emoji: '<svg width="40" height="40" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#fff"/><circle cx="8.6" cy="9.6" r="1.5" fill="#222"/><circle cx="15.4" cy="9.6" r="1.5" fill="#222"/><path d="M7 13.5q5 5.5 10 0" fill="#222"/></svg>',
   spade: `<svg width="26" height="26" viewBox="0 0 100 100"><path fill="#fff" d="${SPADE}"/></svg>`,
   chip: '<svg width="26" height="26" viewBox="0 0 26 26"><circle cx="13" cy="13" r="11.5" fill="#d8262a" stroke="#fff" stroke-width="3" stroke-dasharray="4 3.6"/><circle cx="13" cy="13" r="6" fill="#fff"/><circle cx="13" cy="13" r="4" fill="#d8262a"/></svg>',
@@ -330,7 +328,6 @@ function cardFace(card: Card, className = ''): HTMLElement {
   return node;
 }
 
-type LogKind = 'dealer' | 'player' | 'me';
 
 export class PokerTable {
   readonly root = el('div', 'pk-root');
@@ -342,10 +339,7 @@ export class PokerTable {
   private slots: Point[] = [];
   private handKey = '';
   private readonly layer = el('div', 'pk-layer');
-  private readonly chatbox = el('div', 'pk-chatbox');
   private readonly log = el('div', 'pk-log');
-  private readonly chatForm = el('form', 'pk-chat-form');
-  private readonly chatInput = el('input', 'pk-chat-input');
   private readonly emojiBar = el('div', 'pk-emoji-bar');
   private view: CardTableView | null = null;
   private seenHand = new Set<Card>();
@@ -359,31 +353,9 @@ export class PokerTable {
     scene.setAttribute('aria-hidden', 'true');
     scene.innerHTML = sceneMarkup();
 
-    // Persistent pieces: the chat log keeps its lines and the input keeps what you typed across table updates.
-    const chatbox = this.chatbox;
     this.log.setAttribute('role', 'log');
     this.log.setAttribute('aria-label', 'Nhật ký bàn');
-    this.chatInput.type = 'text';
-    this.chatInput.maxLength = 300;
-    this.chatInput.placeholder = 'Nhắn cả phòng…';
-    this.chatInput.setAttribute('aria-label', 'Tin nhắn');
-    this.chatForm.hidden = true;
-    this.chatForm.append(this.chatInput);
-    this.chatForm.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const text = this.chatInput.value.trim();
-      if (text) this.hooks.chat(text);
-      this.chatInput.value = '';
-      this.closeChat();
-    });
-    chatbox.append(this.log, this.chatForm);
-
-    const chatTool = this.tool('pk-tool pk-tool-chat', ICON.chat, 'Nhắn tin', () => {
-      this.emojiBar.hidden = true;
-      if (this.chatForm.hidden) this.openChat(); else this.closeChat();
-    });
     const emojiTool = this.tool('pk-tool pk-tool-emoji', ICON.emoji, 'Biểu cảm', () => {
-      this.closeChat();
       this.emojiBar.hidden = !this.emojiBar.hidden;
     });
     this.emojiBar.hidden = true;
@@ -403,13 +375,12 @@ export class PokerTable {
       }
     });
     this.play.append(this.board);
-    this.stage.append(this.play, this.layer, chatbox, chatTool, emojiTool, this.emojiBar, exit);
+    this.stage.append(this.play, this.layer, this.log, emojiTool, this.emojiBar, exit);
     this.root.append(this.stage);
   }
 
   /** Esc closes the innermost popover first; returns true when it handled the key. */
   dismiss(): boolean {
-    if (!this.chatForm.hidden) { this.closeChat(); return true; }
     if (!this.emojiBar.hidden) { this.emojiBar.hidden = true; return true; }
     if (this.menuOpen) { this.menuOpen = false; if (this.view) this.render(this.view); return true; }
     return false;
@@ -421,12 +392,6 @@ export class PokerTable {
     if (!width || !height) return;
     const scale = Math.min(width / W, height / H);
     this.stage.style.transform = `translate(${((width - W * scale) / 2).toFixed(1)}px, ${((height - H * scale) / 2).toFixed(1)}px) scale(${scale.toFixed(4)})`;
-  }
-
-  /** A room chat line, shown in the table log. */
-  chat(msg: ChatMessage): void {
-    const own = this.view?.ownSeat === null || this.view?.ownSeat === undefined ? null : this.view.seats[this.view.ownSeat].id;
-    this.addLog(msg.kind === 'system' ? 'dealer' : msg.memberId && msg.memberId === own ? 'me' : 'player', msg.kind === 'system' ? 'Phòng' : msg.name, msg.text);
   }
 
   render(view: CardTableView): void {
@@ -530,18 +495,6 @@ export class PokerTable {
     if (focus) button.dataset.focus = focus;
     button.addEventListener('click', run);
     return button;
-  }
-
-  private openChat(): void {
-    this.chatForm.hidden = false;
-    this.chatbox.classList.add('pk-chatting');
-    this.chatInput.focus({ preventScroll: true });
-  }
-
-  private closeChat(): void {
-    this.chatForm.hidden = true;
-    this.chatbox.classList.remove('pk-chatting');
-    this.chatInput.blur();
   }
 
   private topBar(view: CardTableView): void {
@@ -825,10 +778,9 @@ export class PokerTable {
     this.layer.append(fold, check, bet);
   }
 
-  private addLog(kind: LogKind, name: string, text: string): void {
+  private addLog(text: string): void {
     const line = el('div', 'pk-line');
-    line.append(el('span', 'pk-who pk-who-' + kind, name + ':'), document.createTextNode(' ' + text));
-    line.title = name + ': ' + text;
+    line.textContent = line.title = text;
     this.log.append(line);
     while (this.log.childElementCount > LOG_LINES * 3) this.log.firstElementChild?.remove();
   }
@@ -839,15 +791,15 @@ export class PokerTable {
     const round = next.round, before = prev.round;
     if (next.active && !prev.active) {
       this.menuOpen = false;
-      this.addLog('dealer', 'Nhà cái', 'Ván mới · Mù ' + BLINDS);
+      this.addLog('Ván mới · Mù ' + BLINDS);
     }
     else if (round && before && next.active && round.phase !== before.phase && round.center.length > before.center.length) {
-      this.addLog('dealer', 'Nhà cái', round.phase + ': ' + round.center.slice(before.center.length).map(cardLabel).join(' '));
+      this.addLog(round.phase + ': ' + round.center.slice(before.center.length).map(cardLabel).join(' '));
     }
     if (round?.result.length && !before?.result.length) {
       for (const entry of round.result) {
         const seat = next.seats[entry.seat];
-        this.addLog('dealer', 'Nhà cái', (entry.seat === next.ownSeat ? 'Bạn' : seat?.name || 'Ghế ' + (entry.seat + 1)) + ' ' + entry.text);
+        this.addLog((entry.seat === next.ownSeat ? 'Bạn' : seat?.name || 'Ghế ' + (entry.seat + 1)) + ' ' + entry.text);
       }
     }
   }

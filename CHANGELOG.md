@@ -9,6 +9,14 @@ for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
 ## [Unreleased]
 
+## [1.16.1] - 2026-12-17
+
+### Texas Hold’em
+
+- The compact table now opens in the centre of the room and uses the lounge’s typography and colours.
+- Both table sizes use the existing room chat. Drafts survive resizing, and Escape leaves the chat field before closing the table. The table log now shows only hand history.
+- On phones, chat sits below the compact table so betting controls remain accessible. The expanded table leaves space for chat alongside it.
+
 ## [1.16.0] - 2026-12-16
 
 ### Dance Battle
