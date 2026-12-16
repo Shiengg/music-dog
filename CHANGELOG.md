@@ -9,12 +9,20 @@ for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
 ## [Unreleased]
 
-### Card tables
+### Texas Hold’em
 
-- Texas Hold'em has its own designed table (`src/client/ui/PokerTable.ts`): the room and oval felt, illustrated avatars, a 3D board, chip stacks, the pot, a bet slider and Fold/Check/Raise. It sits in a corner panel scaled from a 1672×941 design stage, with your seat at the middle of the near rail and your cards face up beside it. Tiến Lên and Xì Dách keep the centred dialog.
-- The table log mirrors room chat and adds dealer lines for each hand, street and winner, with an inline chat input and quick emoji. The ½ pot / Pot shortcuts and the next-turn check/call assist from 1.14.0 carry over to the new table.
-- **Cửa sổ nổi**: the table can float in an always-on-top Document Picture-in-Picture window (Chrome/Edge desktop) and returns to the page when that window closes. A tab has one such window, so it replaces the music mini player's and vice versa.
-- A disconnect now leaves the table, the same as **Rời ghế**. This replaces the 90-second seat reservation and same-browser restore from 1.14.0, which could leave a seat nobody could take. Mid-hand, a poker hand folds; other games auto-play the seat until the hand ends. When a tab reconnects before its old socket has timed out, the server drops the old connection at once so its seat frees immediately.
+- The Hold’em table is a corner panel at the bottom left again, so the room stays visible while you play. Portrait phones keep the compact centred layout, and Tiến Lên and Xì Dách keep the centred dialog.
+- A disconnect now leaves the table, the same as **Rời ghế**. This replaces the 90-second seat and hand reservation from 1.14.0 and 1.15.0, which could leave a ghost seat nobody could take. Mid-hand, a poker hand folds; other games auto-play the seat until the hand ends. When a tab reconnects before its old socket has timed out, the server drops the old connection at once, so the seat frees immediately (`Room.admit`, `CardTable.depart`).
+- A seat whose player left mid-hand shows **Đã rời** until the hand ends, and turn labels fall back to the seat number.
+
+## [1.15.0] - 2026-12-16
+
+### Texas Hold’em
+
+- Tan’s [PR #7](https://github.com/Shiengg/music-dog/pull/7) adds an illustrated table, chip stacks, a bet slider, dealer updates, room chat and quick emoji.
+- On supported desktop browsers, open the table in an always-on-top window. The regular table stays centered, with a compact layout on portrait phones.
+- The new table keeps half-pot and pot presets, one-turn auto-check and capped auto-call. Temporary disconnects preserve the seat and hand for 90 seconds. Choosing to leave still releases the seat.
+- Updated engine.io-client to 6.6.9 to remove an outdated nested WebSocket dependency.
 
 ## [1.14.0] - 2026-12-16
 

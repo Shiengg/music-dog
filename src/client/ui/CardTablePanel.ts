@@ -55,6 +55,7 @@ export class CardTablePanel {
   private seenHand = new Set<Card>();
   private view: CardTableView | null = null;
   private pending = false;
+  private readonly compact = window.matchMedia('(max-width: 700px) and (orientation: portrait)');
   private readonly poker: PokerTable;
   /** Document Picture-in-Picture window the panel currently lives in, if any. */
   private pipWindow: Window | null = null;
@@ -66,7 +67,6 @@ export class CardTablePanel {
     // In the floating window Esc only closes popovers; leaving it is the window's own close button.
     if (!this.pipWindow) this.close();
   };
-  /** Poker "next turn" assist: check, or call up to this many chips, as soon as the turn comes round. */
   private autoLimit: number | null = null;
   private draftLimit: number | null = null;
 
@@ -78,26 +78,12 @@ export class CardTablePanel {
       act: (action) => this.act(action),
       close: () => this.close(),
       chat: sendChat,
+      autoAction: (call, chips) => this.autoAction(call, chips),
       configure: (view) => this.configurable(view) ? this.configure(view) : null,
       pip: {
         supported: typeof window.documentPictureInPicture?.requestWindow === 'function',
         isOpen: () => this.pipWindow !== null,
         toggle: () => void this.togglePip(),
-      },
-      auto: {
-        limit: () => this.autoLimit,
-        draft: () => this.draftLimit,
-        setDraft: (value) => { this.draftLimit = value; },
-        queue: (limit) => {
-          if (this.pending) return;
-          this.autoLimit = limit;
-          this.alert.textContent = '';
-          this.render();
-        },
-        cancel: () => {
-          this.clearAuto();
-          this.render();
-        },
       },
     });
     this.root.id = 'card-table-panel';
@@ -114,8 +100,11 @@ export class CardTablePanel {
     this.body.className = 'ct-body';
     this.root.append(header, this.alert, this.body);
     document.body.append(this.root);
+    this.compact.addEventListener('change', () => { if (!this.root.hidden) this.render(); });
     window.addEventListener('keydown', this.onKey, true);
-    new ResizeObserver(() => this.poker.fit()).observe(this.root);
+    new ResizeObserver(() => {
+      this.poker.fit();
+    }).observe(this.root);
   }
 
   open(): void {
@@ -241,10 +230,10 @@ export class CardTablePanel {
     const view = this.view;
     const focused = this.root.ownerDocument.activeElement;
     const focus = focused && this.body.contains(focused) ? focused.getAttribute('data-focus') : null;
-    const poker = view?.mode === 'poker';
+    const poker = view?.mode === 'poker' && (this.pipWindow !== null || !this.compact.matches);
     this.root.classList.toggle('ct-poker', poker);
     if (view && poker) {
-      // Hold'em gets the designed table; it owns its own header, seats and controls.
+      // Hold'em gets the full-screen table; it owns its own header, seats and controls.
       this.heading.replaceChildren();
       if (this.body.firstChild !== this.poker.root) this.body.replaceChildren(this.poker.root);
       this.poker.render(view);
@@ -553,7 +542,7 @@ export class CardTablePanel {
     return row;
   }
 
-  private autoAction(call: number, chips: number): void {
+  private autoAction(call: number, chips: number): HTMLElement {
     const wrap = el('div', 'ct-actions ct-auto');
     if (this.autoLimit !== null) {
       const text = this.autoLimit ? 'Tự xem hoặc theo tối đa ' + this.autoLimit + ' chip' : 'Tự xem nếu không ai tố';
@@ -590,14 +579,14 @@ export class CardTablePanel {
       wrap.append(label, queue);
     }
     wrap.prepend(el('strong', '', 'Lượt kế tiếp'));
-    this.body.append(wrap);
+    return wrap;
   }
 
   private actions(view: CardTableView): void {
     const { options, round } = view;
     if (!options.actions.length) {
       if (view.mode === 'poker' && options.call !== undefined && view.ownSeat !== null) {
-        this.autoAction(options.call, view.seats[view.ownSeat].chips!);
+        this.body.append(this.autoAction(options.call, view.seats[view.ownSeat].chips!));
         return;
       }
       const waiting = round?.turn === null || round?.turn === undefined ? '' : 'Đang chờ ' + (view.seats[round.turn]?.name || 'ghế ' + (round.turn + 1)) + '…';

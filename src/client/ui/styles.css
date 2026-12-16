@@ -3235,13 +3235,14 @@ body.pool-view .layer-webgl { cursor: crosshair; }
   .ct-close { width: 44px; height: 44px; }
 }
 
-/* ---------- Texas Hold'em: the 1672×941 design stage, scaled into the corner panel ---------- */
+/* ---------- Texas Hold'em: the 1672×941 design stage, scaled into the centered panel ---------- */
 #card-table-panel.ct-poker {
   /* Leave room for the queue/player column on the right; never narrower than the old 548px panel unless the screen is. */
   width: min(760px, max(calc(100vw - 380px), min(548px, calc(100vw - 28px))), calc((100dvh - 110px) * 1672 / 941));
   aspect-ratio: 1672 / 941;
   /* Anchored bottom-left beside the room, unlike the centred dialog of the other games, and without its dimmer. */
   inset: auto auto max(84px, calc(env(safe-area-inset-bottom) + 72px)) max(14px, env(safe-area-inset-left));
+  translate: none;
   margin: 0;
   height: auto;
   max-height: none;
@@ -3583,7 +3584,7 @@ button.pk-sit:hover .pk-av-empty { border-color: #9dff3a; color: #9dff3a; }
   z-index: 20;
   left: 1012px;
   top: 766px;
-  width: 362px;
+  width: 282px;
   height: 52px;
   border-radius: 13px;
   background: linear-gradient(180deg, #1d1c25, #0e0d13);
@@ -3593,7 +3594,7 @@ button.pk-sit:hover .pk-av-empty { border-color: #9dff3a; color: #9dff3a; }
 .pk-pm { position: absolute; top: 0; width: 44px; height: 50px; padding: 0; font-size: 36px; font-weight: 300; line-height: 48px; text-align: center; color: #fff; background: none; border: 0; cursor: pointer; font-family: inherit; }
 .pk-minus { left: 8px; }
 .pk-plus { right: 8px; }
-.pk-slider { position: absolute; left: 64px; top: 15px; width: 234px; height: 22px; margin: 0; background: transparent; cursor: pointer; -webkit-appearance: none; appearance: none; }
+.pk-slider { position: absolute; left: 64px; top: 15px; width: 154px; height: 22px; margin: 0; background: transparent; cursor: pointer; -webkit-appearance: none; appearance: none; }
 .pk-slider::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: linear-gradient(90deg, #2f8bff, #57a6ff var(--p), #2c2c38 var(--p)); }
 .pk-slider::-webkit-slider-thumb { width: 30px; height: 30px; margin-top: -11px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fff, #dcdcdc 70%, #b8b8b8); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.7); -webkit-appearance: none; }
 .pk-slider::-moz-range-track { height: 8px; border-radius: 4px; background: #2c2c38; }
@@ -3602,7 +3603,7 @@ button.pk-sit:hover .pk-av-empty { border-color: #9dff3a; color: #9dff3a; }
 .pk-amount {
   position: absolute;
   z-index: 20;
-  left: 1395px;
+  left: 1304px;
   top: 766px;
   width: 116px;
   height: 52px;
@@ -3617,6 +3618,8 @@ button.pk-sit:hover .pk-av-empty { border-color: #9dff3a; color: #9dff3a; }
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.6);
   -moz-appearance: textfield;
 }
+.pk-preset { left: 1430px; width: 100px; font-size: 23px; cursor: pointer; }
+.pk-preset[data-focus='preset-1'] { left: 1540px; }
 .pk-amount::-webkit-inner-spin-button, .pk-amount::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .pk-act {
   position: absolute;
@@ -3654,6 +3657,7 @@ button.pk-sit:hover .pk-av-empty { border-color: #9dff3a; color: #9dff3a; }
 
 /* The table floating in its own always-on-top window: fill it edge to edge. */
 #card-table-panel.ct-floating {
+  translate: none;
   inset: 0;
   margin: 0;
   width: auto;
@@ -3665,25 +3669,14 @@ button.pk-sit:hover .pk-av-empty { border-color: #9dff3a; color: #9dff3a; }
   box-shadow: none;
 }
 
-/* Poker assists: pot-sized raise shortcuts and the "next turn" pre-commit. */
-.pk-pot-btn {
+.pk-stage .ct-auto {
   position: absolute;
+  left: 1012px;
+  right: 28px;
+  bottom: 42px;
   z-index: 20;
-  top: 706px;
-  width: 120px;
-  height: 48px;
-  font: inherit;
-  font-size: 21px;
-  font-weight: 600;
-  color: #ffd9d6;
-  background: linear-gradient(180deg, #2b2a35, #14131a);
-  border: 1px solid rgba(255, 139, 131, 0.45);
-  border-radius: 12px;
-  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.55);
-  cursor: pointer;
+  padding: 14px;
+  font-size: 22px;
+  background: #171520;
 }
-.pk-pot-btn:hover { filter: brightness(1.25); }
-.pk-auto { display: flex; align-items: center; padding: 0 18px; font-size: 19px; color: #c9c7d6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pk-amount:disabled { color: #9dc8ff; opacity: 1; }
-.pk-check.pk-queued { background: linear-gradient(180deg, #1d3a66, #142a4d); border-color: #79b8ff; box-shadow: 0 0 0 3px rgba(58, 152, 255, 0.35), 0 10px 22px rgba(20, 100, 240, 0.35); }
-.pk-act-off { opacity: 0.4; cursor: default; }
+.pk-stage .ct-auto :is(.ct-btn, .ct-raise-input) { font-size: 22px; min-height: 56px; }

@@ -132,6 +132,8 @@ it('drops a disconnected player from the table: the hand folds, the seat frees, 
   }
   room.cards.act(a, { type: 'start' });
   const before = room.snapshot('a');
+  room.move('a', 0, 0);
+  expect(a.x).toBe(cardSeats('poker', 2)[0].x);
   room.leave('a');
   // Heads-up: An's hand folds, Bình takes the blinds, and seat 0 is free again straight away.
   const after = room.snapshot('b').cards!;

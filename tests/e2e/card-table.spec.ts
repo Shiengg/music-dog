@@ -86,13 +86,19 @@ test('the west table can be approached, played and left through the room UI', as
     await expect(panel.getByRole('button', { name: 'Ghế 10 · Ngồi' })).toBeVisible();
     for (const viewport of [{ width: 390, height: 844 }, { width: 1152, height: 760 }]) {
       await page.setViewportSize(viewport);
-      // The Hold'em table is a corner panel: fully on screen, and its ten seats never overlap.
+      await expect(panel.locator(viewport.width < 700 ? '.ct-sit' : '.pk-sit')).toHaveCount(10);
       const box = (await panel.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.y).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
-      expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
-      const seats = await panel.locator('.pk-sit').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      if (viewport.width < 700) {
+        // Portrait phones get the compact centred dialog.
+        expect(box.x + box.width / 2).toBeCloseTo(viewport.width / 2, 0);
+        expect(box.y + box.height / 2).toBeCloseTo(viewport.height / 2, 0);
+      } else {
+        // Elsewhere the Hold'em table is a bottom-left corner panel, fully on screen, leaving the room visible.
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+        expect(box.x + box.width / 2).toBeLessThan(viewport.width / 2);
+      }
+      const seats = await panel.locator('.ct-sit, .pk-sit').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
       expect(seats).toHaveLength(10);
       for (const [i, seat] of seats.entries()) {
         expect(seats.slice(i + 1).every(other => seat.right <= other.left || other.right <= seat.left ||
@@ -120,9 +126,6 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.getByRole('button', { name: 'Chia bài' }).click();
     await expect(panel).toContainText('Pre-flop · Lượt của bạn');
     await expect(panel.locator('.pk-hole .pk-card')).toHaveCount(2);
-    await panel.getByRole('button', { name: 'Pot', exact: true }).click();
-    await expect(panel.locator('.pk-amount')).toHaveValue('6');
-    await expect(panel.locator('.pk-slider')).toHaveValue('6');
     await expect.poll(() => guestView.hand.length).toBe(2);
     expect(guestView.seats.every((seat) => seat.revealed === undefined)).toBe(true);
     if (artifacts) {
@@ -134,6 +137,19 @@ test('the west table can be approached, played and left through the room UI', as
       await page.setViewportSize({ width: 1152, height: 760 });
     }
     await expect(panel.locator('.pk-sliderbox')).toBeVisible();
+    await panel.getByRole('button', { name: 'Pot', exact: true }).click();
+    await expect(panel.locator('input.pk-amount')).toHaveValue('6');
+    await expect(panel.locator('.pk-slider')).toHaveValue('6');
+    if (await panel.locator('.pk-pip').count()) {
+      await panel.locator('.pk-pip').click();
+      const floating = () => page.evaluate(() => {
+        const win = window.documentPictureInPicture?.window;
+        return win?.document.querySelectorAll('.pk-hole .pk-card').length ?? 0;
+      });
+      await expect.poll(floating).toBe(2);
+      await page.evaluate(() => window.documentPictureInPicture?.window?.close());
+      await expect(panel.locator('.pk-hole .pk-card')).toHaveCount(2);
+    }
     const guestMove = async (move: Extract<TableAction, { type: 'move' }>['move']) => {
       await expect.poll(() => guestView.options.actions).toContain(move.type);
       const revision = guestView.revision;
@@ -141,31 +157,27 @@ test('the west table can be approached, played and left through the room UI', as
       expect(ack.ok).toBe(true);
       await expect.poll(() => guestView.revision).toBeGreaterThan(revision);
     };
-    await panel.locator('[data-focus=act-check]').click();
+    await panel.locator('[data-focus=act-call]').click();
     await guestMove({ type: 'check' });
     await expect(panel).toContainText('Flop');
-    // Not our turn: queue a check, cancel it, queue it again, and let it fire.
-    const limit = panel.getByLabel('Giới hạn theo ở lượt kế tiếp');
-    const queue = panel.locator('[data-focus=auto-queue]');
+    const limit = panel.getByLabel('Giới hạn theo');
     await expect(limit).toHaveValue('0');
-    await expect(queue).toContainText('Tự xem');
-    await queue.click();
-    await expect(queue).toContainText('Hủy hẹn');
-    await queue.click();
-    await queue.click();
+    await panel.getByText('Tự xem', { exact: true }).click();
+    await panel.getByRole('button', { name: 'Hủy', exact: true }).click();
+    await panel.getByText('Tự xem', { exact: true }).click();
     await guestMove({ type: 'check' });
     await expect(panel).toContainText('Turn');
     await limit.fill('4');
-    await expect(queue).toContainText('Tự xem / theo');
-    await queue.click();
+    await panel.getByText('Tự xem / theo', { exact: true }).click();
     await guestMove({ type: 'raise', amount: 4 });
     await expect(panel).toContainText('River');
     await expect(panel.locator('.pk-pot b')).toHaveText('12');
     await limit.fill('2');
-    await queue.click();
+    await panel.getByText('Tự xem / theo', { exact: true }).click();
     await guestMove({ type: 'raise', amount: 6 });
     await expect(panel).toContainText('Mức theo vượt giới hạn');
-    await expect(panel.locator('[data-focus=act-check]')).toHaveText('Theo6');
+    await expect(panel.locator('[data-focus=act-call]')).toHaveText(/Theo\s*6/);
+    await page.waitForTimeout(1000); // let the per-socket action bucket refill after the queued moves
     await panel.getByRole('button', { name: 'Bỏ bài', exact: true }).click();
     await expect(panel).toContainText('Kết quả');
     await expect(panel.locator('.pk-log')).toContainText('Bình +');

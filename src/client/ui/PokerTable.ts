@@ -20,6 +20,7 @@ const BLINDS = POKER_BLINDS.small + ' / ' + POKER_BLINDS.big;
 const WIN = /^\+/;
 
 export type PokerHooks = {
+  autoAction(call: number, chips: number): HTMLElement;
   act(action: TableAction): void;
   close(): void;
   chat(text: string): void;
@@ -27,14 +28,6 @@ export type PokerHooks = {
   configure(view: CardTableView): HTMLElement | null;
   /** Floating always-on-top window (Document Picture-in-Picture), where the browser supports it. */
   pip: { supported: boolean; isOpen(): boolean; toggle(): void };
-  /** "Next turn" assist: check, or call up to `limit` chips, the moment your turn comes. 0 means check only. */
-  auto: {
-    limit(): number | null;
-    draft(): number | null;
-    setDraft(value: number | null): void;
-    queue(limit: number): void;
-    cancel(): void;
-  };
 };
 
 type Point = { x: number; y: number };
@@ -419,6 +412,7 @@ export class PokerTable {
   }
 
   render(view: CardTableView): void {
+    if (this.view?.revision !== view.revision) this.raise = 0;
     this.narrate(this.view, view);
     this.view = view;
     const { seats, ownSeat, active, round, options } = view;
@@ -552,6 +546,7 @@ export class PokerTable {
   private seat(view: CardTableView, seat: CardSeatView, at: Point, scale: number): HTMLElement {
     const { ownSeat, active, round } = view;
     const node = el('div', 'pk-seat');
+    node.dataset.seat = String(seat.seat);
     node.style.left = at.x.toFixed(1) + 'px';
     node.style.top = at.y.toFixed(1) + 'px';
     node.style.setProperty('--s', String(scale));
@@ -686,6 +681,10 @@ export class PokerTable {
       return;
     }
 
+    if (!yourTurn && options.call !== undefined) {
+      this.layer.append(this.hooks.autoAction(options.call, self.chips!));
+      return;
+    }
     const actions = yourTurn ? options.actions : [];
     const move = (type: 'fold' | 'check' | 'call' | 'allIn') => this.hooks.act({ type: 'move', revision: view.revision, move: { type } });
     const canRaise = actions.includes('raise') && options.minRaise !== undefined && options.maxRaise !== undefined;
@@ -696,11 +695,6 @@ export class PokerTable {
     if (!yourTurn) {
       const who = round?.turn === null || round?.turn === undefined ? '' : seats[round.turn]?.name || 'ghế ' + (round.turn + 1);
       if (who && !self.folded) this.layer.append(el('div', 'pk-pill pk-waiting', 'Đang chờ ' + who + '…'));
-      // The server sends `call` to players still in the hand while someone else acts: offer to pre-commit.
-      if (options.call !== undefined && !self.folded && self.chips) {
-        this.assist(options.call, self.chips);
-        return;
-      }
     }
 
     // Slider + amount, only when a raise is open to you.
@@ -736,25 +730,20 @@ export class PokerTable {
       amountInput.setAttribute('aria-label', 'Tổng chip sau khi ' + raiseWord.toLowerCase());
       amountInput.addEventListener('change', () => syncRaise(amountInput.valueAsNumber));
       this.layer.append(box, amountInput);
-      // Pot-sized shortcuts: the raise total that adds half or all of the pot after calling.
-      const toMatch = max - (self.chips ?? 0) + (options.call ?? 0);
-      const potAfterCall = (round?.pot ?? 0) + (options.call ?? 0);
-      let x = 1254;
-      for (const [fraction, label] of [[0.5, '½ pot'], [1, 'Pot']] as const) {
-        const amount = toMatch + Math.round(potAfterCall * fraction);
+      const call = options.call ?? 0;
+      const target = max - (self.chips ?? 0) + call;
+      for (const fraction of [0.5, 1]) {
+        const amount = target + Math.round(((round?.pot ?? 0) + call) * fraction);
         if (amount < min || amount > max) continue;
-        const shortcut = this.button('pk-pot-btn', label, () => syncRaise(amount), false, 'raise-' + fraction);
-        shortcut.style.left = x + 'px';
-        shortcut.title = label + ': tố tổng ' + chips(amount);
-        x += 130;
-        this.layer.append(shortcut);
+        const label = fraction === 1 ? 'Pot' : '½ pot';
+        this.layer.append(this.button('pk-amount pk-preset', label, () => syncRaise(amount), false, 'preset-' + fraction));
       }
     }
 
     const fold = this.button('pk-act pk-fold', 'Bỏ bài', () => move('fold'), !actions.includes('fold'), 'act-fold');
     const calling = actions.includes('call');
     const check = this.button('pk-act pk-check', calling ? 'Theo' : 'Xem', () => move(calling ? 'call' : 'check'),
-      !calling && !actions.includes('check'), 'act-check');
+      !calling && !actions.includes('check'), calling ? 'act-call' : 'act-check');
     if (calling) check.append(el('small', '', chips(options.call ?? 0)));
 
     const bet = el('button', 'pk-act pk-bet-btn');
@@ -774,59 +763,6 @@ export class PokerTable {
     });
     if (canRaise) syncRaise(this.raise);
     this.layer.append(fold, check, bet);
-  }
-
-  /** Not your turn yet: queue a check, or a call up to a limit, for when it comes round. */
-  private assist(call: number, stack: number): void {
-    const queued = this.hooks.auto.limit();
-    const box = el('div', 'pk-sliderbox pk-auto');
-    const limit = el('input', 'pk-amount');
-    limit.type = 'number';
-    limit.min = String(call);
-    limit.max = String(stack);
-    limit.required = true;
-    limit.inputMode = 'numeric';
-    limit.dataset.focus = 'auto-limit';
-    limit.setAttribute('aria-label', 'Giới hạn theo ở lượt kế tiếp');
-    const button = el('button', 'pk-act pk-check');
-    button.type = 'button';
-    button.dataset.focus = 'auto-queue';
-    const label = el('span');
-    const small = el('small');
-    button.append(label, small);
-
-    if (queued !== null) {
-      box.textContent = queued ? 'Đã hẹn · tự xem hoặc theo tối đa ' + chips(queued) + ' chip' : 'Đã hẹn · tự xem nếu không ai tố';
-      limit.valueAsNumber = queued;
-      limit.disabled = true;
-      button.classList.add('pk-queued');
-      label.textContent = 'Hủy hẹn';
-      small.textContent = queued ? 'Tự theo ≤ ' + chips(queued) : 'Tự xem';
-      button.addEventListener('click', () => this.hooks.auto.cancel());
-    } else {
-      box.textContent = 'Lượt kế tiếp · giới hạn theo';
-      limit.valueAsNumber = this.hooks.auto.draft() ?? call;
-      const update = () => {
-        const value = limit.valueAsNumber;
-        button.disabled = !limit.validity.valid;
-        label.textContent = value < call ? 'Cần ' + chips(call) + ' chip' : value > 0 ? 'Tự xem / theo' : 'Tự xem';
-        small.textContent = value > 0 && value >= call ? '≤ ' + chips(value) : '';
-      };
-      limit.addEventListener('input', () => {
-        this.hooks.auto.setDraft(Number.isFinite(limit.valueAsNumber) ? limit.valueAsNumber : null);
-        update();
-      });
-      button.addEventListener('click', () => {
-        if (limit.reportValidity()) this.hooks.auto.queue(limit.valueAsNumber);
-      });
-      update();
-    }
-    this.layer.append(
-      box, limit,
-      this.button('pk-act pk-fold', 'Bỏ bài', () => {}, true),
-      button,
-      html('pk-act pk-bet-btn pk-act-off', '<span>Cược</span>'),
-    );
   }
 
   private addLog(kind: LogKind, name: string, text: string): void {
