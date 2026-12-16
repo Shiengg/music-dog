@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BAR, BAR_STOOLS, RING, ROOM, STAGE, WATCH_SOFAS } from '../../shared/protocol';
+import { BAR, BAR_STOOLS, ROOM, STAGE, WATCH_SOFAS } from '../../shared/protocol';
 import type { Seat } from '../entities/AvatarManager';
 import type { Box } from './colliders';
 import { connectLounge, SCREEN, TRACK_POOL, type LoungeBuild } from './LoungeScene';
@@ -473,101 +473,6 @@ export function buildLounge(): LoungeBuild {
     [12.6, -Math.PI / 2 + 0.35],
     [16.4, -Math.PI / 2 - 0.4],
   ] as const) sofa(ROOM.maxX - 2.1, z, rot, 1.5, '#a0522d');
-
-  // ---------- boxing ring (E to climb in; punches only hurt in here) ----------
-  {
-    const span = RING.half * 2;
-    const ringRoot = new THREE.Group();
-    ringRoot.position.set(RING.x, 0, RING.z);
-    const apron = new THREE.Mesh(
-      new RoundedBoxGeometry(span + 0.7, RING.height, span + 0.7, 2, 0.06),
-      new THREE.MeshStandardMaterial({ color: '#1b1724', roughness: 0.6, metalness: 0.2 }),
-    );
-    apron.position.y = RING.height / 2;
-    const canvasTop = new THREE.Mesh(
-      new THREE.PlaneGeometry(span + 0.5, span + 0.5),
-      new THREE.MeshStandardMaterial({ color: '#2a5fb0', roughness: 0.85 }),
-    );
-    canvasTop.rotation.x = -Math.PI / 2;
-    canvasTop.position.y = RING.height + 0.003;
-    const logo = new THREE.Mesh(
-      new THREE.CircleGeometry(1.5, 48),
-      new THREE.MeshStandardMaterial({ color: '#f2f2f7', roughness: 0.8 }),
-    );
-    logo.rotation.x = -Math.PI / 2;
-    logo.position.y = RING.height + 0.006;
-    ringRoot.add(apron, canvasTop, logo);
-    for (const [y, h] of [
-      [RING.height - 0.08, 0.06],
-      [0.08, 0.04],
-    ] as const) {
-      for (const [w, d, x, z] of [
-        [span + 0.72, 0.04, 0, (span + 0.7) / 2],
-        [span + 0.72, 0.04, 0, -(span + 0.7) / 2],
-        [0.04, span + 0.72, (span + 0.7) / 2, 0],
-        [0.04, span + 0.72, -(span + 0.7) / 2, 0],
-      ] as const) {
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), ledMat);
-        strip.position.set(x, y, z);
-        ringRoot.add(strip);
-      }
-    }
-    const postMats = [
-      new THREE.MeshStandardMaterial({ color: '#d7263d', roughness: 0.4 }),
-      new THREE.MeshStandardMaterial({ color: '#2459d6', roughness: 0.4 }),
-      new THREE.MeshStandardMaterial({ color: '#e8e8ee', roughness: 0.4 }),
-    ];
-    const corners = [
-      [-1, -1],
-      [1, -1],
-      [1, 1],
-      [-1, 1],
-    ] as const;
-    corners.forEach(([cx, cz], i) => {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1.75, 12), darkMetal);
-      post.position.set(cx * RING.half, RING.height + 0.875, cz * RING.half);
-      const pad = new THREE.Mesh(new RoundedBoxGeometry(0.3, 1.2, 0.3, 2, 0.08), postMats[i === 0 ? 0 : i === 2 ? 1 : 2]);
-      pad.position.set(cx * (RING.half - 0.08), RING.height + 0.95, cz * (RING.half - 0.08));
-      ringRoot.add(post, pad);
-    });
-    const ropeMats = [postMats[0], postMats[2], postMats[1]];
-    [0.5, 0.95, 1.4].forEach((y, level) => {
-      for (let i = 0; i < 4; i++) {
-        const [ax, az] = corners[i];
-        const [bx, bz] = corners[(i + 1) % 4];
-        const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, span, 8), ropeMats[level]);
-        rope.position.set(((ax + bx) / 2) * RING.half, RING.height + y, ((az + bz) / 2) * RING.half);
-        if (az === bz) rope.rotation.z = Math.PI / 2;
-        else rope.rotation.x = Math.PI / 2;
-        ringRoot.add(rope);
-      }
-    });
-    root.add(ringRoot);
-    box(RING.x, RING.z, RING.half + 0.4, RING.half + 0.4);
-    const fightSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(7, 1.75),
-      new THREE.MeshBasicMaterial({ map: neonSignTexture('fight club', '#ff3b3b'), transparent: true, toneMapped: false }),
-    );
-    fightSign.position.set(RING.x, 6.2, RING.z - RING.half - 0.4);
-    root.add(fightSign);
-    const hang = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, ROOM.height - 7.1, 4), darkMetal);
-    for (const sx of [-2.8, 2.8]) {
-      const h = hang.clone();
-      h.position.set(RING.x + sx, (ROOM.height + 7.1) / 2, RING.z - RING.half - 0.4);
-      root.add(h);
-    }
-    // Overhead ring light, faked with additive pools (see poolMaterial): warm on the canvas, fainter around it.
-    for (const [size, y, opacity] of [
-      [RING.half * 2.6, RING.height + 0.015, 0.2],
-      [RING.half * 4.4, 0.016, 0.14],
-    ] as const) {
-      const pool = new THREE.Mesh(new THREE.PlaneGeometry(size, size), poolMaterial(poolTex, '#fff2dd', opacity));
-      pool.rotation.x = -Math.PI / 2;
-      pool.position.set(RING.x, y, RING.z);
-      pool.renderOrder = 1;
-      root.add(pool);
-    }
-  }
 
   // plants + lamps
   for (const [x, z, s] of [

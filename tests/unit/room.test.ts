@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Room, votesNeeded, type NewItem } from '../../src/server/Room';
 import { WATCH_SOFAS, type WatchMedia } from '../../src/shared/protocol';
-import { AVATAR_COLORS, BAR, CHEERS, DJ_SPOT, FIGHT, LIMITS, MIX_LEAD_MS, RING, ROOM_BOUNDS, readableColor } from '../../src/shared/protocol';
+import { AVATAR_COLORS, BAR, CHEERS, DJ_SPOT, FIGHT, LIMITS, MIX_LEAD_MS, ROOM_BOUNDS, readableColor } from '../../src/shared/protocol';
 
 const look = { color: 0, hat: 'none' as const };
 
@@ -369,12 +369,12 @@ describe('Room', () => {
     expect(room.members.get('a')!.mic).toBe(true);
   });
 
-  it('a punch outside the ring only shoves; it must face the victim and be in reach', () => {
+  it.each([[0, 0], [-18, 3]])('only shoves on the floor at (%i, %i), including the former ring', (x, z) => {
     const { room, events } = setup();
     room.join('a', 'An', look);
     room.join('b', 'Bình', look);
-    room.move('a', 0, 0);
-    room.move('b', 0, 1); // straight ahead along +z
+    room.move('a', x, z);
+    room.move('b', x, z + 1); // straight ahead along +z
     room.punch('a', Math.PI); // facing away
     expect(events.some((e) => e.event === 'hit')).toBe(false);
     vi.advanceTimersByTime(FIGHT.cooldownMs);
@@ -382,29 +382,6 @@ describe('Room', () => {
     const hit = events.find((e) => e.event === 'hit')!.args[0] as { damage: number; victimId: string };
     expect(hit.victimId).toBe('b');
     expect(hit.damage).toBe(0);
-    expect(room.members.get('b')!.hp).toBe(FIGHT.hpMax);
-  });
-
-  it('ring fights deal damage, knock out at 0 hp, then heal', () => {
-    const { room, events } = setup();
-    room.join('a', 'An', look);
-    room.join('b', 'Bình', look);
-    room.move('a', RING.x, RING.z);
-    room.move('b', RING.x, RING.z + 1);
-    let guard = 0;
-    while (room.members.get('b')!.hp > 0 && guard++ < 50) {
-      room.punch('a', 0);
-      vi.advanceTimersByTime(FIGHT.cooldownMs);
-    }
-    expect(room.members.get('b')!.hp).toBe(0);
-    expect(room.isKo('b')).toBe(true);
-    const ko = events.filter((e) => e.event === 'hit').at(-1)!.args[0] as { ko: boolean };
-    expect(ko.ko).toBe(true);
-    // a knocked-out fighter cannot be hit again
-    const hits = events.filter((e) => e.event === 'hit').length;
-    room.punch('a', 0);
-    expect(events.filter((e) => e.event === 'hit').length).toBe(hits);
-    vi.advanceTimersByTime(FIGHT.koMs);
     expect(room.members.get('b')!.hp).toBe(FIGHT.hpMax);
   });
 

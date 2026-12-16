@@ -23,6 +23,8 @@ export type PokerHooks = {
   autoAction(call: number, chips: number): HTMLElement;
   act(action: TableAction): void;
   close(): void;
+  expand(): void;
+  expanded(): boolean;
   chat(text: string): void;
   /** The game/seat-count picker, or null when the table cannot be reconfigured right now. */
   configure(view: CardTableView): HTMLElement | null;
@@ -122,7 +124,7 @@ function sceneMarkup(): string {
       <path d="M${cx - w / 2 + 16} ${top + 10} L${cx + w / 2 - 16} ${top + 10}" stroke="rgba(255,220,180,.10)" stroke-width="3" stroke-linecap="round"/>
       ${[0, 1, 2, 3].map((i) => `<path d="M${cx - w / 2 + 22 + i * (w - 44) / 3} ${top + 18} L${cx - w / 2 + 22 + i * (w - 44) / 3} ${top + h - 6}" stroke="rgba(0,0,0,.35)" stroke-width="2"/>`).join('')}
     </g>`;
-  const panels = (x0: number) => [...Array(8)].map((_, i) => `<rect x="${x0 + i * 55}" y="0" width="52" height="300" fill="${i % 2 ? '#2a1a18' : '#24161a'}"/>`).join('');
+  const panels = (x0: number) => [...Array(8)].map((_, i) => `<rect x="${x0 + i * 55}" y="0" width="52" height="300" fill="${i % 2 ? '#192233' : '#171e2c'}"/>`).join('');
   const leaves = [...Array(14)].map((_, i) => {
     const a = -160 + i * 11 + rnd() * 8, len = 70 + rnd() * 60, r = a * Math.PI / 180;
     const x2 = 73 + Math.cos(r) * len, y2 = 195 + Math.sin(r) * len;
@@ -131,20 +133,20 @@ function sceneMarkup(): string {
 
   return `
   <defs>
-    <linearGradient id="pk-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22151d"/><stop offset=".35" stop-color="#2a1a1f"/><stop offset="1" stop-color="#120b0e"/></linearGradient>
+    <linearGradient id="pk-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#101929"/><stop offset=".35" stop-color="#1b2133"/><stop offset="1" stop-color="#120b0e"/></linearGradient>
     <linearGradient id="pk-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d1233"/><stop offset=".6" stop-color="#2a2252"/><stop offset="1" stop-color="#5a3550"/></linearGradient>
-    <radialGradient id="pk-floor" cx=".5" cy=".55" r=".7"><stop offset="0" stop-color="#3a2418"/><stop offset=".5" stop-color="#22140f"/><stop offset="1" stop-color="#0c0708"/></radialGradient>
+    <radialGradient id="pk-floor" cx=".5" cy=".55" r=".7"><stop offset="0" stop-color="#1d2438"/><stop offset=".5" stop-color="#22140f"/><stop offset="1" stop-color="#0c0708"/></radialGradient>
     <linearGradient id="pk-chair" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3036"/><stop offset=".15" stop-color="#241d22"/><stop offset="1" stop-color="#0d0a0c"/></linearGradient>
     <radialGradient id="pk-felt" cx="836" cy="420" r="760" gradientUnits="userSpaceOnUse" gradientTransform="translate(836 420) scale(1 .5) translate(-836 -420)">
-      <stop offset="0" stop-color="#1f7a4c"/><stop offset=".45" stop-color="#17663e"/><stop offset=".8" stop-color="#0f4b2d"/><stop offset="1" stop-color="#0a3520"/></radialGradient>
+      <stop offset="0" stop-color="#14877e"/><stop offset=".45" stop-color="#0d6c64"/><stop offset=".8" stop-color="#094945"/><stop offset="1" stop-color="#032b30"/></radialGradient>
     <radialGradient id="pk-spot" cx="836" cy="430" r="520" gradientUnits="userSpaceOnUse" gradientTransform="translate(836 430) scale(1 .42) translate(-836 -430)">
       <stop offset="0" stop-color="#c9ffd9" stop-opacity=".22"/><stop offset=".55" stop-color="#9affc0" stop-opacity=".07"/><stop offset="1" stop-color="#9affc0" stop-opacity="0"/></radialGradient>
-    <linearGradient id="pk-rail" x1="0" y1="200" x2="0" y2="740" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#15100e"/><stop offset=".5" stop-color="#1c1513"/><stop offset="1" stop-color="#2b201b"/></linearGradient>
+    <linearGradient id="pk-rail" x1="0" y1="200" x2="0" y2="740" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0b1321"/><stop offset=".5" stop-color="#182433"/><stop offset="1" stop-color="#253043"/></linearGradient>
     <linearGradient id="pk-rail-hi" x1="0" y1="200" x2="0" y2="740" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#9a8a80" stop-opacity=".18"/><stop offset=".55" stop-color="#b8a090" stop-opacity=".12"/><stop offset="1" stop-color="#e8c8a8" stop-opacity=".40"/></linearGradient>
-    <linearGradient id="pk-apron" x1="0" y1="560" x2="0" y2="770" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2a1a10"/><stop offset=".6" stop-color="#3b2414"/><stop offset="1" stop-color="#140c07"/></linearGradient>
+    <linearGradient id="pk-apron" x1="0" y1="560" x2="0" y2="770" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#101822"/><stop offset=".6" stop-color="#232535"/><stop offset="1" stop-color="#080c16"/></linearGradient>
     <linearGradient id="pk-trim" x1="60" y1="0" x2="1612" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#ffb35c"/><stop offset=".2" stop-color="#e08a3a"/><stop offset=".5" stop-color="#8a5526"/><stop offset=".8" stop-color="#e08a3a"/><stop offset="1" stop-color="#ffb35c"/></linearGradient>
+      <stop offset="0" stop-color="#ffe2a0"/><stop offset=".2" stop-color="#e2ad61"/><stop offset=".5" stop-color="#ac7945"/><stop offset=".8" stop-color="#e2ad61"/><stop offset="1" stop-color="#ffe2a0"/></linearGradient>
     <linearGradient id="pk-trim-fade" x1="0" y1="200" x2="0" y2="760" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#fff" stop-opacity=".25"/><stop offset=".55" stop-color="#fff" stop-opacity=".7"/><stop offset="1" stop-color="#fff" stop-opacity="1"/></linearGradient>
     <mask id="pk-trim-mask"><rect width="${W}" height="${H}" fill="url(#pk-trim-fade)"/></mask>
@@ -156,9 +158,9 @@ function sceneMarkup(): string {
     <filter id="pk-blur25" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="25"/></filter>
     <filter id="pk-blur05"><feGaussianBlur stdDeviation=".6"/></filter>
     <filter id="pk-blur2"><feGaussianBlur stdDeviation="1.6"/></filter>
-    <filter id="pk-noise" x="0" y="0" width="100%" height="100%">
-      <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="3"/>
-      <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0"/></filter>
+    <pattern id="pk-weave" width="5" height="5" patternUnits="userSpaceOnUse">
+      <path d="M0 5L5 0" stroke="#fff" stroke-opacity=".055"/>
+    </pattern>
     <filter id="pk-glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
   </defs>
   <rect width="${W}" height="${H}" fill="url(#pk-wall)"/>
@@ -188,15 +190,19 @@ function sceneMarkup(): string {
     <path d="${railOut}" fill="none" stroke="url(#pk-trim)" stroke-width="3"/></g>
   <path d="${railOut}" fill="url(#pk-rail)"/>
   <path d="${railMid}" fill="none" stroke="url(#pk-rail-hi)" stroke-width="16" filter="url(#pk-blur4)"/>
-  <path d="${railMid}" fill="none" stroke="#fff" stroke-opacity=".06" stroke-width="3"/>
+  <path d="${railMid}" fill="none" stroke="#f0d197" stroke-opacity=".44" stroke-width="2" stroke-dasharray="6 7"/>
   <g mask="url(#pk-trim-mask)"><path d="${railOut}" fill="none" stroke="#ffd7a6" stroke-opacity=".55" stroke-width="1.6"/></g>
   <path d="${railIn}" fill="none" stroke="#3a2a20" stroke-width="7"/>
   <path d="${railIn}" fill="none" stroke="#8a6a4a" stroke-opacity=".35" stroke-width="1.5" transform="translate(0 -2)"/>
   <path d="${felt}" fill="url(#pk-felt)"/>
   <g clip-path="url(#pk-felt-clip)">
-    <rect x="100" y="200" width="1472" height="520" filter="url(#pk-noise)" opacity=".45"/>
+    <rect x="100" y="200" width="1472" height="520" fill="url(#pk-weave)"/>
     <path d="${felt}" fill="url(#pk-spot)"/>
-    <path d="${feltLine}" fill="none" stroke="#5fd295" stroke-opacity=".16" stroke-width="2"/>
+    <path d="${feltLine}" fill="none" stroke="#f4ddab" stroke-opacity=".36" stroke-width="2"/>
+    <g class="pk-watermark" fill="#fff0c5" opacity=".34" text-anchor="middle" font-family="Georgia,serif">
+      <text x="836" y="453" font-size="54" letter-spacing="15">LOUNGE</text>
+      <text x="405" y="454" font-size="64">♠</text><text x="1267" y="454" font-size="64">♠</text>
+    </g>
     <path d="${felt}" fill="none" stroke="#000" stroke-opacity=".75" stroke-width="44" filter="url(#pk-blur10)"/>
     <path d="${felt}" fill="none" stroke="#000" stroke-opacity=".6" stroke-width="10" filter="url(#pk-blur4)" transform="translate(0 4)"/>
   </g>
@@ -329,6 +335,12 @@ type LogKind = 'dealer' | 'player' | 'me';
 export class PokerTable {
   readonly root = el('div', 'pk-root');
   private readonly stage = el('div', 'pk-stage');
+  // Keep artwork and in-flight deals mounted when only the action bar changes.
+  private readonly play = el('div', 'pk-play');
+  private readonly board = el('div', 'pk-board');
+  private readonly places = new Map<number, { key: string; seat: HTMLElement; front: HTMLElement | null }>();
+  private slots: Point[] = [];
+  private handKey = '';
   private readonly layer = el('div', 'pk-layer');
   private readonly chatbox = el('div', 'pk-chatbox');
   private readonly log = el('div', 'pk-log');
@@ -385,7 +397,13 @@ export class PokerTable {
 
     this.stage.innerHTML = DEFS;
     this.stage.prepend(scene);
-    this.stage.append(this.layer, chatbox, chatTool, emojiTool, this.emojiBar, exit);
+    this.play.addEventListener('animationend', (event) => {
+      if (event.target instanceof HTMLElement && (event.animationName === 'pk-deal' || event.animationName === 'pk-reveal')) {
+        event.target.classList.remove('pk-dealt', 'pk-reveal');
+      }
+    });
+    this.play.append(this.board);
+    this.stage.append(this.play, this.layer, chatbox, chatTool, emojiTool, this.emojiBar, exit);
     this.root.append(this.stage);
   }
 
@@ -418,13 +436,22 @@ export class PokerTable {
     const { seats, ownSeat, active, round, options } = view;
     const yourTurn = active && round?.turn === ownSeat && options.actions.length > 0;
     this.root.classList.toggle('pk-your-turn', yourTurn);
+    this.root.classList.toggle('pk-has-board', !!round?.center.length);
     this.layer.replaceChildren();
 
     this.topBar(view);
 
-    // Seats, own seat always bottom-right.
+    // Keep the local player on the near rail.
     const n = seats.length;
-    const slots = seatSlots(n);
+    if (this.slots.length !== n) {
+      this.slots = seatSlots(n);
+      for (const place of this.places.values()) {
+        place.seat.remove();
+        place.front?.remove();
+      }
+      this.places.clear();
+    }
+    const slots = this.slots;
     const base = ownSeat ?? 0;
     const slotOf = (seat: number) => slots[(seat - base + n) % n];
     const scale = n <= 6 ? 1 : n <= 8 ? 0.84 : 0.72;
@@ -432,39 +459,57 @@ export class PokerTable {
       const at = slotOf(seat.seat);
       // Your seat has the near rail to itself, so it keeps full size even at a crowded table.
       const size = seat.seat === ownSeat ? 1 : scale;
-      this.layer.append(this.seat(view, seat, at, size));
+      const key = JSON.stringify([ownSeat, active, seat, round?.dealer === seat.seat,
+        round?.turn === seat.seat, round?.result.find(entry => entry.seat === seat.seat)?.text]);
+      const prev = this.places.get(seat.seat);
+      if (prev?.key === key) continue;
+      const node = this.seat(view, seat, at, size);
+      if (prev) prev.seat.replaceWith(node);
+      else this.play.append(node);
+      prev?.front?.remove();
       const front = this.front(seat, seat.seat === ownSeat ? OWN_FRONT : {
         x: at.x + (FELT_CENTER.x - at.x) * 0.45,
         y: at.y + (FELT_CENTER.y - at.y) * 0.44,
       });
       if (front) {
         front.style.setProperty('--s', String(size));
-        this.layer.append(front);
+        this.play.append(front);
       }
+      this.places.set(seat.seat, { key, seat: node, front });
     }
 
     // Centre of the felt: pot above the board.
     if (round?.pot !== undefined && !(round.result.length && !active)) {
       const pot = el('div', 'pk-pill pk-pot');
-      pot.append(chipStack(1, 14), el('span', '', 'Pot:'), el('b', '', chips(round.pot)));
+      pot.append(chipStack(1, 14), el('span', '', 'POT'), el('b', '', chips(round.pot)));
       this.layer.append(pot);
     }
     if (round) {
-      const board = el('div', 'pk-board');
+      let order = 0;
       BOARD_X.forEach((x, i) => {
         const card = round.center[i];
-        const node = card === undefined ? el('div', 'pk-card pk-slot') : cardFace(card);
+        const old = this.board.children[i] as HTMLElement | undefined;
+        if (old?.dataset.card === String(card)) return;
+        const node = card === undefined ? el('div', 'pk-card pk-slot') : cardFace(card, 'pk-reveal');
+        node.dataset.card = String(card);
+        node.style.setProperty('--i', String(order++));
         node.style.left = x + 'px';
-        board.append(node);
+        if (old) old.replaceWith(node);
+        else this.board.append(node);
       });
-      this.layer.append(board);
     } else {
+      this.board.replaceChildren();
       const canSit = ownSeat === null && seats.some((seat) => !seat.occupied);
       this.layer.append(el('div', 'pk-pill pk-hint', canSit ? 'Chọn một ghế trống để ngồi' : ownSeat !== null ? 'Đủ người và sẵn sàng là chia bài' : 'Bàn đang đủ người'));
     }
 
-    if (ownSeat !== null && view.hand.length) this.hole(view, slotOf(ownSeat));
-    else this.seenHand.clear();
+    const handKey = JSON.stringify([ownSeat, view.hand, view.options.handName]);
+    if (handKey !== this.handKey) {
+      this.handKey = handKey;
+      this.play.querySelector('.pk-hole')?.remove();
+      if (ownSeat !== null && view.hand.length) this.hole(view, slotOf(ownSeat));
+      else this.seenHand.clear();
+    }
     this.controls(view, yourTurn);
   }
 
@@ -502,13 +547,13 @@ export class PokerTable {
   private topBar(view: CardTableView): void {
     const { seats, ownSeat, active, round } = view;
     const menuBody = el('div', 'pk-menu');
-    const config = this.hooks.configure(view);
+    const config = this.menuOpen ? this.hooks.configure(view) : null;
     if (config) menuBody.append(config);
     if (ownSeat !== null) {
       const leave = this.button('pk-menu-item', active ? 'Rời ghế (bỏ ván)' : 'Rời ghế', () => this.hooks.act({ type: 'leave' }), false, 'leave');
       menuBody.append(leave);
     }
-    if (menuBody.childElementCount) {
+    if (menuBody.childElementCount || (!active && seats.every(seat => !seat.occupied))) {
       const menu = this.tool('pk-btn pk-menu-btn', ICON.menu, 'Tùy chọn bàn', () => {
         this.menuOpen = !this.menuOpen;
         this.render(view);
@@ -520,6 +565,15 @@ export class PokerTable {
       if (this.menuOpen) this.layer.append(menuBody);
     } else this.menuOpen = false;
 
+    if (!this.hooks.pip.isOpen()) {
+      const large = this.hooks.expanded();
+      const path = large ? 'M9 3v6H3m12-6v6h6M3 15h6v6m6 0v-6h6' : 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6';
+      const expand = this.tool('pk-btn pk-expand',
+        `<svg viewBox="0 0 24 24" style="fill:none;stroke:currentColor;stroke-width:2"><path d="${path}"/></svg>`,
+        large ? 'Thu nhỏ bàn' : 'Phóng to bàn', this.hooks.expand);
+      expand.dataset.focus = 'expand';
+      this.layer.append(expand);
+    }
     if (this.hooks.pip.supported) {
       const floating = this.hooks.pip.isOpen();
       const label = floating ? 'Đưa bàn về trang' : 'Cửa sổ nổi: vừa chơi vừa làm việc khác';
@@ -528,6 +582,11 @@ export class PokerTable {
       this.layer.append(pip);
     }
 
+    if (active && round?.phase) {
+      const street = el('div', 'pk-street', round.phase);
+      street.setAttribute('role', 'status');
+      this.layer.append(street);
+    }
     const info = el('div', 'pk-info');
     const occupied = seats.filter((seat) => seat.id).length;
     const ready = seats.filter((seat) => seat.id && seat.ready).length + '/' + view.capacity + ' sẵn sàng';
@@ -603,7 +662,8 @@ export class PokerTable {
       node.append(stack);
     }
 
-    const tag = result ? result.text : active && seat.folded ? 'Bỏ bài' : '';
+    const tag = result ? result.text : active && seat.folded ? 'Bỏ bài'
+      : active && seat.chips === 0 ? 'Tất tay' : '';
     if (tag) {
       const badge = el('span', 'pk-tag' + (won ? ' pk-tag-won' : ''), tag);
       badge.title = tag;
@@ -660,7 +720,7 @@ export class PokerTable {
       name.style.top = (at.y - 112) + 'px';
       wrap.append(name);
     }
-    this.layer.append(wrap);
+    this.play.append(wrap);
   }
 
   /** Bottom-right: bet slider, amount, and the three action buttons (or ready/deal between hands). */

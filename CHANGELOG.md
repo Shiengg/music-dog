@@ -9,11 +9,26 @@ for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-16
+
+### Dance Battle
+
+- The boxing ring has been replaced with an LED dance floor for up to eight players. Press **E** near the floor, enter the arrows in order and hit **Space** in the gold zone. Touch controls and audio delay adjustment are available in the dance panel.
+- Everyone plays the same sequence to the room's music. The server tracks timing grades, combos and scores for each song. Sequences grow from four to eight arrows (`DanceBattle`, `DancePanel`).
+- Dance Battle uses AutoMix beat data when reliable. Tap the BPM under the song title to choose **Chậm** (120), **Vừa nhanh** (150) or **Cao thủ** (180) for fallback rounds. Changes take effect on the next eligible round without interrupting a combo.
+- Avatar poses blend between moves. All 144 LED tiles share one draw call, and score updates reuse the existing leaderboard rows (`Avatar`, `DanceFloor`).
+
 ### Texas Hold’em
 
-- The Hold’em table is a corner panel at the bottom left again, so the room stays visible while you play. Portrait phones keep the compact centred layout, and Tiến Lên and Xì Dách keep the centred dialog.
+- The redesigned 3D table has a smaller bottom-left panel that players can expand. Portrait phones keep the compact centred layout. **Rời ghế** closes the poker view immediately.
+- The illustrated table loads on demand. If it fails to load, players can still use the compact controls (`CardTablePanel`, `PokerTable`).
 - A disconnect now leaves the table, the same as **Rời ghế**. This replaces the 90-second seat and hand reservation from 1.14.0 and 1.15.0, which could leave a ghost seat nobody could take. Mid-hand, a poker hand folds; other games auto-play the seat until the hand ends. When a tab reconnects before its old socket has timed out, the server drops the old connection at once, so the seat frees immediately (`Room.admit`, `CardTable.depart`).
 - A seat whose player left mid-hand shows **Đã rời** until the hand ends, and turn labels fall back to the seat number.
+
+### Room interface
+
+- The landing page defers loading the 3D room. Room controls adapt to smaller screens, and players can swipe down on a panel header to dismiss it without interrupting list scrolling.
+- Chat preserves the reading position when new messages arrive. The queue reuses unchanged track rows to reduce work during updates (`ChatPanel`, `QueuePanel`).
 
 ## [1.15.0] - 2026-12-16
 

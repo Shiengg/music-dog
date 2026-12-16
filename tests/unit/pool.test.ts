@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tracePoolAim } from '../../src/client/world/poolAim';
 import { PoolMatch } from '../../src/server/PoolMatch';
 import { POOL, rackPool, type PoolState } from '../../src/shared/pool';
-import { RING, normalizeLook, type Member } from '../../src/shared/protocol';
+import { normalizeLook, type Member } from '../../src/shared/protocol';
 
 const player = (id: string, x = POOL.x): Member => ({
   id, name: id, x, z: POOL.z + 2.5,
@@ -25,9 +25,9 @@ describe('8-ball pool', () => {
     vi.useRealTimers();
   });
 
-  it('mirrors the ring and racks all 15 object balls with the 8 in the center', () => {
-    expect(POOL.x).toBe(-RING.x);
-    expect(POOL.z).toBe(RING.z);
+  it('keeps its position and racks all 15 object balls with the 8 in the center', () => {
+    expect(POOL.x).toBe(18);
+    expect(POOL.z).toBe(3);
     const balls = rackPool();
     expect(balls.map(({ id }) => id).sort((a, b) => a - b)).toEqual(Array.from({ length: 16 }, (_, id) => id));
     expect(balls[5]).toMatchObject({ id: 8, z: 0 });

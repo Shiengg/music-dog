@@ -16,10 +16,10 @@ export const CARD_TABLE_COLLIDERS: Box[] = Array.from({ length: 31 }, (_, i) => 
 
 const MAX_CHAIRS = Math.max(...Object.values(CARD_GAMES).map(({ max }) => max));
 const CHAIR_COLORS = {
-  empty: new THREE.Color(0x60354f),
-  occupied: new THREE.Color(0x873e5c),
+  empty: new THREE.Color(0x234651),
+  occupied: new THREE.Color(0x167675),
   active: new THREE.Color(0xe9b866),
-  own: new THREE.Color(0xff4fa3),
+  own: new THREE.Color(0x52f5cf),
 };
 const CHIP_COLORS = [0xc8423f, 0xf3e4c4, 0x24182a].map((hex) => new THREE.Color(hex));
 const MAX_CHIPS = 160;
@@ -42,14 +42,16 @@ function rounded(ctx: CanvasRenderingContext2D, x0: number, y0: number, w: numbe
 }
 
 /** Baize top: a lit centre, a soft edge, and the brass betting line the HUD felt also carries. */
-function feltTexture(): THREE.CanvasTexture {
+function feltTexture(poker: boolean): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 512;
+  canvas.width = 1024;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 1);
   const glow = ctx.createRadialGradient(256, 236, 20, 256, 256, 256);
-  glow.addColorStop(0, '#3a9a61');
-  glow.addColorStop(0.55, '#257a49');
-  glow.addColorStop(1, '#134a2b');
+  glow.addColorStop(0, '#26a794');
+  glow.addColorStop(0.55, '#0b726b');
+  glow.addColorStop(1, '#063336');
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 5200; i++) {
@@ -61,6 +63,32 @@ function feltTexture(): THREE.CanvasTexture {
   ctx.beginPath();
   ctx.arc(256, 256, 186, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.strokeStyle = 'rgba(252, 215, 144, .74)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(256, 256, 244, 0, Math.PI * 2);
+  ctx.stroke();
+  // Cylinder cap U runs along the long axis. Draw in world units so the slots match the cards.
+  if (poker) {
+    ctx.translate(256, 256);
+    ctx.scale(256 / (halfLength * .91), 256 / (halfWidth * .91));
+    ctx.lineWidth = .009;
+    ctx.strokeStyle = 'rgba(255, 232, 175, .6)';
+    ctx.fillStyle = 'rgba(0, 24, 36, .18)';
+    for (let i = -2; i <= 2; i++) {
+      rounded(ctx, i * .4 - .145, -.2, .29, .4, .03);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#d9c58b';
+    ctx.textAlign = 'center';
+    ctx.rotate(Math.PI);
+    ctx.scale(.01, .01);
+    ctx.font = 'bold 13px Georgia, serif';
+    ctx.fillText('♠   L O U N G E   ♠', 0, -32);
+    ctx.font = 'bold 10px system-ui';
+    ctx.fillText('T E X A S   H O L D ’ E M', 0, 40);
+  }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
@@ -90,15 +118,20 @@ function puckTexture(word: string): THREE.CanvasTexture {
 export class CardTableModel {
   readonly root = new THREE.Group();
   readonly chairColliders: Box[] = [];
+  private readonly pokerFelt = feltTexture(true);
+  private plainFelt?: THREE.CanvasTexture;
+  private readonly cloth = new THREE.MeshStandardMaterial({
+    map: this.pokerFelt, roughness: .94, roughnessMap: fabricTexture(), emissive: 0x042321,
+  });
   private readonly props = new THREE.Group();
   private readonly cards = new THREE.Group();
   private readonly tokens = new THREE.Group();
-  private readonly walnut = new THREE.MeshStandardMaterial({ color: 0x372029, roughness: 0.52 });
-  private readonly brass = new THREE.MeshStandardMaterial({ color: 0xd4a15a, metalness: 0.65, roughness: 0.42 });
+  private readonly walnut = new THREE.MeshStandardMaterial({ color: 0x241927, roughness: 0.52 });
+  private readonly brass = new THREE.MeshStandardMaterial({ color: 0xf0bb65, emissive: 0x613712, metalness: 0.48, roughness: 0.42 });
   private readonly upholstery = new THREE.MeshStandardMaterial({ roughness: 0.8 });
   private readonly active = new THREE.MeshBasicMaterial({ color: 0xffd89a, transparent: true, opacity: 0.9, toneMapped: false });
-  private readonly activeOwn = new THREE.MeshBasicMaterial({ color: 0xff4fa3, transparent: true, opacity: 0.9, toneMapped: false });
-  private readonly leather = new THREE.MeshStandardMaterial({ color: 0x3b2417, roughness: 0.46 });
+  private readonly activeOwn = new THREE.MeshBasicMaterial({ color: 0x52f5cf, transparent: true, opacity: 0.9, toneMapped: false });
+  private readonly leather = new THREE.MeshStandardMaterial({ color: 0x172330, roughness: 0.46 });
   private readonly chipMaterial = new THREE.MeshStandardMaterial({ roughness: 0.48 });
   private readonly chipGeometry = new THREE.CylinderGeometry(0.056, 0.056, 0.015, 20);
   private readonly chips = new THREE.InstancedMesh(this.chipGeometry, this.chipMaterial, MAX_CHIPS);
@@ -107,15 +140,21 @@ export class CardTableModel {
   private readonly puckFaces = new Map<string, THREE.MeshStandardMaterial>();
   private readonly canvases = new Map<Card | null, HTMLCanvasElement>();
   private readonly chairPad = new RoundedBoxGeometry(chairHalf * 2, 0.13, chairHalf * 2, 2, 0.05);
-  private readonly chairBack = new RoundedBoxGeometry(chairHalf * 2, 0.39, 0.11, 2, 0.04);
+  private readonly chairBack = new RoundedBoxGeometry(chairHalf * 2, 0.51, 0.14, 3, 0.065);
   private readonly chairLeg = new THREE.CylinderGeometry(0.047, 0.06, 0.68, 10);
+  private readonly trim = new THREE.InstancedMesh(
+    new RoundedBoxGeometry(chairHalf * 2 + .006, .022, .148, 1, .009), this.brass, MAX_CHAIRS,
+  );
   private readonly pads = new THREE.InstancedMesh(this.chairPad, this.upholstery, MAX_CHAIRS);
-  private readonly backs = new THREE.InstancedMesh(this.chairBack, this.walnut, MAX_CHAIRS);
+  private readonly backs = new THREE.InstancedMesh(this.chairBack, this.upholstery, MAX_CHAIRS);
   private readonly legs = new THREE.InstancedMesh(this.chairLeg, this.brass, MAX_CHAIRS * 4);
   private readonly cardGeometry = new THREE.PlaneGeometry(0.27, 0.38).rotateX(-Math.PI / 2);
   private readonly faces = new Map<Card | null, THREE.MeshBasicMaterial>();
+  // Every concealed hand shares one draw call, even at a full table.
+  private readonly concealed = new THREE.InstancedMesh(this.cardGeometry, this.face(null), MAX_CHAIRS * 3);
+  private readonly cardMatrix = new THREE.Matrix4();
   private readonly markerGeometry = new THREE.RingGeometry(0.27, 0.31, 48).rotateX(-Math.PI / 2);
-  private readonly motion: { mesh: THREE.Mesh; x: number; z: number; at: number }[] = [];
+  private readonly motion: { target: THREE.Mesh | number; turn: number; x: number; y: number; z: number; at: number }[] = [];
   private readonly reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private layoutKey = '';
   private cardKey = '';
@@ -126,7 +165,10 @@ export class CardTableModel {
 
   constructor() {
     this.root.name = 'card-table';
-    this.root.add(this.props, this.pads, this.backs, this.legs, this.cards, this.tokens, this.chips);
+    this.root.add(this.props, this.trim, this.pads, this.backs, this.legs, this.cards, this.tokens, this.chips, this.concealed);
+    this.concealed.count = 0;
+    this.concealed.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.concealed.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, height, z), halfLength + .4);
     this.chips.count = 0;
     this.chips.castShadow = true;
     const ellipse = (radius: number, depth: number, y: number, mat: THREE.Material) => {
@@ -148,16 +190,15 @@ export class CardTableModel {
     }
     ellipse(1, 0.24, height - 0.12, this.walnut);
     ellipse(1.005, 0.027, height - 0.075, this.brass);
-    const feltSide = new THREE.MeshStandardMaterial({ color: 0x1d6038, roughness: 0.95 });
-    const feltTop = new THREE.MeshStandardMaterial({ map: feltTexture(), roughness: 0.92, roughnessMap: fabricTexture() });
-    const felt = new THREE.Mesh(new THREE.CylinderGeometry(0.91, 0.91, 0.023, 96), [feltSide, feltTop, feltSide]);
+    const feltSide = new THREE.MeshStandardMaterial({ color: 0x0b4b49, roughness: 0.95 });
+    const felt = new THREE.Mesh(new THREE.CylinderGeometry(0.91, 0.91, 0.023, 96), [feltSide, this.cloth, feltSide]);
     felt.scale.set(halfWidth, 1, halfLength);
     felt.position.set(x, height - 0.003, z);
     felt.receiveShadow = true;
     this.props.add(felt);
     // Padded rail and its brass inlay, as on the HUD felt.
-    const rail = new THREE.Mesh(new THREE.TubeGeometry(new RailCurve(0.955, height + 0.012), 220, 0.058, 12, true), this.leather);
-    const inlay = new THREE.Mesh(new THREE.TubeGeometry(new RailCurve(0.908, height + 0.006), 220, 0.011, 6, true), this.brass);
+    const rail = new THREE.Mesh(new THREE.TubeGeometry(new RailCurve(0.955, height + 0.012), 144, 0.068, 10, true), this.leather);
+    const inlay = new THREE.Mesh(new THREE.TubeGeometry(new RailCurve(0.89, height + 0.018), 144, 0.012, 6, true), this.brass);
     rail.castShadow = true;
     rail.receiveShadow = true;
     this.props.add(rail, inlay);
@@ -185,7 +226,7 @@ export class CardTableModel {
     ctx.clearRect(0, 0, W, H);
     rounded(ctx, 2, 2, W - 4, H - 4, 14);
     if (card === null) {
-      ctx.fillStyle = '#4a1f3c';
+      ctx.fillStyle = '#7e233e';
       ctx.fill();
       ctx.save();
       ctx.clip();
@@ -257,6 +298,15 @@ export class CardTableModel {
     return material;
   }
 
+  private positionCard(target: THREE.Mesh | number, turn: number, px: number, py: number, pz: number): void {
+    if (typeof target === 'number') {
+      this.concealed.setMatrixAt(target, this.cardMatrix.makeRotationY(turn).setPosition(px, py, pz));
+    } else {
+      target.rotation.y = turn;
+      target.position.set(px, py, pz);
+    }
+  }
+
   sync(view: CardTableView | null): void {
     const mode = view?.mode ?? 'poker';
     const count = view?.capacity ?? CARD_GAMES.poker.min;
@@ -264,8 +314,9 @@ export class CardTableModel {
     const layoutKey = mode + count;
     if (layoutKey !== this.layoutKey) {
       this.layoutKey = layoutKey;
+      this.cloth.map = mode === 'poker' ? this.pokerFelt : (this.plainFelt ??= feltTexture(false));
       this.markersKey = '';
-      this.pads.count = this.backs.count = count;
+      this.trim.count = this.pads.count = this.backs.count = count;
       this.legs.count = count * 4;
       this.chairColliders.length = 0;
       const anchor = new THREE.Object3D();
@@ -278,7 +329,8 @@ export class CardTableModel {
         const mount = (mesh: THREE.InstancedMesh, index: number, dx: number, y: number, dz: number) =>
           mesh.setMatrixAt(index, world.multiplyMatrices(anchor.matrix, matrix.makeTranslation(dx, y, dz)));
         mount(this.pads, i, 0, seat.y - 0.065, 0);
-        mount(this.backs, i, 0, seat.y + 0.14, -0.235);
+        mount(this.trim, i, 0, seat.y + .34, -.235);
+        mount(this.backs, i, 0, seat.y + 0.19, -0.235);
         let leg = i * 4;
         for (const dx of [-0.21, 0.21]) for (const dz of [-0.21, 0.21]) {
           mount(this.legs, leg++, dx, 0.34, dz);
@@ -286,7 +338,7 @@ export class CardTableModel {
         const r = seat.chairRadius;
         this.chairColliders.push({ minX: seat.x - r, maxX: seat.x + r, minZ: seat.z - r, maxZ: seat.z + r });
       }
-      for (const mesh of [this.pads, this.backs, this.legs]) {
+      for (const mesh of [this.trim, this.pads, this.backs, this.legs]) {
         mesh.instanceMatrix.needsUpdate = true;
         mesh.computeBoundingSphere();
       }
@@ -299,6 +351,7 @@ export class CardTableModel {
       seats.forEach((seat, i) => {
         const isDealer = (view?.round?.dealer ?? (mode === 'xiDach' ? 0 : -1)) === i;
         const isTurn = Boolean(view?.active) && view?.round?.turn === i;
+        this.backs.setColorAt(i, view?.seats[i].occupied ? CHAIR_COLORS.occupied : CHAIR_COLORS.empty);
         this.pads.setColorAt(i, isTurn ? (i === own ? CHAIR_COLORS.own : CHAIR_COLORS.active) :
           view?.seats[i].occupied ? CHAIR_COLORS.occupied : CHAIR_COLORS.empty);
         const sideX = Math.cos(seat.facing) * 0.2;
@@ -317,6 +370,7 @@ export class CardTableModel {
           this.tokens.add(puck);
         }
       });
+      this.backs.instanceColor!.needsUpdate = true;
       this.pads.instanceColor!.needsUpdate = true;
     }
     this.syncChips(view, seats);
@@ -327,23 +381,33 @@ export class CardTableModel {
     this.cardKey = cardKey;
     const initial = !this.hadRound;
     this.hadRound = Boolean(view?.round);
-    this.cards.clear();
+    let used = 0;
+    this.concealed.count = 0;
     this.motion.length = 0;
     const now = performance.now();
     const place = (card: Card | null, px: number, pz: number, turn: number, animate: boolean, delay: number) => {
-      const mesh = new THREE.Mesh(this.cardGeometry, this.face(card));
-      mesh.rotation.y = turn;
-      mesh.position.set(px, height + 0.023 + delay * 0.00002, pz);
-      this.cards.add(mesh);
-      if (animate && !this.reduced) {
-        mesh.position.x = x;
-        mesh.position.z = z + 1.45;
-        this.motion.push({ mesh, x: px, z: pz, at: now + delay });
+      let target: THREE.Mesh | number;
+      if (card === null) {
+        target = this.concealed.count++;
+      } else {
+        const face = this.face(card);
+        let mesh = this.cards.children[used++] as THREE.Mesh | undefined;
+        if (!mesh) {
+          mesh = new THREE.Mesh(this.cardGeometry, face);
+          this.cards.add(mesh);
+        } else mesh.material = face;
+        mesh.visible = true;
+        target = mesh;
       }
+      const y = height + .023 + delay * .00002;
+      if (animate && !this.reduced) {
+        this.positionCard(target, turn, x, y, z + 1.45);
+        this.motion.push({ target, turn, x: px, y, z: pz, at: now + delay });
+      } else this.positionCard(target, turn, px, y, pz);
     };
     const spacing = center.length > 5 ? 0.22 : 0.4;
-    center.forEach((card, i) => place(card, x, z + (i - (center.length - 1) / 2) * spacing,
-      Math.PI / 2, card !== this.previousCenter[i], i * 38));
+    center.forEach((card, i) => place(card, x, z + (i - (mode === 'poker' ? 2 : (center.length - 1) / 2)) * spacing,
+      Math.PI / 2, card !== this.previousCenter[i], Math.max(0, i - this.previousCenter.length) * 38));
     this.previousCenter = center;
     rows.forEach((row, i) => {
       const seat = seats[i];
@@ -353,6 +417,8 @@ export class CardTableModel {
           seat.facing + Math.PI + offset * 0.7, initial, (i + j) * 36);
       });
     });
+    if (this.concealed.count) this.concealed.instanceMatrix.needsUpdate = true;
+    for (let i = used; i < this.cards.children.length; i++) this.cards.children[i].visible = false;
   }
 
   /** Chip stacks for live bets in front of each seat and the pot beside the board. */
@@ -391,21 +457,28 @@ export class CardTableModel {
   }
 
   update(now: number): void {
+    let dirty = false;
     for (let i = this.motion.length - 1; i >= 0; i--) {
-      const { mesh, at, x: targetX, z: targetZ } = this.motion[i];
+      const { target, turn, at, y, x: targetX, z: targetZ } = this.motion[i];
       const t = Math.min(1, Math.max(0, (now - at) / 240));
       const ease = 1 - (1 - t) ** 3;
-      mesh.position.x = THREE.MathUtils.lerp(x, targetX, ease);
-      mesh.position.z = THREE.MathUtils.lerp(z + 1.45, targetZ, ease);
-      mesh.position.y = height + 0.023 + Math.sin(t * Math.PI) * 0.2;
+      this.positionCard(target, turn, THREE.MathUtils.lerp(x, targetX, ease),
+        y + Math.sin(t * Math.PI) * .16, THREE.MathUtils.lerp(z + 1.45, targetZ, ease));
+      if (typeof target === 'number') dirty = true;
       if (t === 1) this.motion.splice(i, 1);
     }
+    if (dirty) this.concealed.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {
+    this.concealed.dispose();
     const geometries = new Set<THREE.BufferGeometry>([this.chairPad, this.chairBack, this.chairLeg, this.cardGeometry, this.markerGeometry, this.chipGeometry, this.puckGeometry]);
     const materials = new Set<THREE.Material>([this.walnut, this.brass, this.upholstery, this.active, this.activeOwn, this.leather,
       this.chipMaterial, this.puckSide, ...this.puckFaces.values(), ...this.faces.values()]);
+    this.trim.geometry.dispose();
+    this.cloth.map = null;
+    this.pokerFelt.dispose();
+    this.plainFelt?.dispose();
     this.chips.dispose();
     this.props.traverse((object) => {
       if (object instanceof THREE.Mesh) {
@@ -413,7 +486,7 @@ export class CardTableModel {
         for (const material of [object.material].flat()) materials.add(material);
       }
     });
-    for (const mesh of [this.pads, this.backs, this.legs]) mesh.dispose();
+    for (const mesh of [this.trim, this.pads, this.backs, this.legs]) mesh.dispose();
     for (const geometry of geometries) geometry.dispose();
     for (const material of materials) {
       if (material instanceof THREE.MeshBasicMaterial) material.map?.dispose();

@@ -1,3 +1,5 @@
+import { danceBeat, danceSpot, FLOOR, nearDance, type DanceState } from '../../shared/dance';
+import { DanceFloor } from '../world/DanceFloor';
 import { CARD_TABLE, cardSeats, nearCardTable } from '../../shared/cardLayout';
 import { CARD_GAMES, type CardTableView } from '../../shared/cardTable';
 import { CARD_TABLE_COLLIDERS, CardTableModel } from '../world/CardTableModel';
@@ -17,9 +19,7 @@ import {
   DJ_SPOT,
   FIGHT,
   LIMITS,
-  onRing,
   onStage,
-  RING,
   ROOM,
   STAGE,
   type DjFx,
@@ -105,6 +105,7 @@ export type GameCallbacks = {
   onDjLeave(): void;
   /** E at the bar: show the drinks menu. */
   onBarMenu(): void;
+  onDance(): void;
   onCardMenu(): void;
   onPoolMenu(): void;
   onPoolPoint(x: number, z: number, action: PoolPointAction): void;
@@ -123,17 +124,16 @@ const SHADOW_HALF = 26;
 type Interaction =
   | { kind: 'stand'; label: string }
   | { kind: 'bar'; label: string }
+  | { kind: 'dance'; label: string }
   | { kind: 'cards'; label: string }
   | { kind: 'pool'; label: string }
   | { kind: 'sit'; label: string; seat: Seat }
   | { kind: 'stageUp'; label: string }
   | { kind: 'stageDown'; label: string }
   | { kind: 'djClaim'; label: string }
-  | { kind: 'djLeave'; label: string }
-  | { kind: 'ringIn'; label: string }
-  | { kind: 'ringOut'; label: string };
+  | { kind: 'djLeave'; label: string };
 
-/** Scripted hop between the floor and a platform (stage, ring). */
+/** Scripted hop between the floor and the stage. */
 type Hop = { fromX: number; fromZ: number; toX: number; toZ: number; t: number; then?: () => void };
 
 export class LoungeGame {
@@ -197,8 +197,12 @@ export class LoungeGame {
   private accentTarget = new THREE.Color('#ff4fa3');
   private elapsed = 0;
   inputEnabled = true;
+  pokerExpanded = false;
   /** The seat we last sat on (cinema mode needs to know which). */
   private sitSeat: Seat | null = null;
+  private readonly floor = new DanceFloor();
+  private dance: DanceState | null = null;
+  private dancing = false;
   private readonly cardModel = new CardTableModel();
   private cardSeat: ReturnType<typeof cardSeats>[number] | null = null;
   private cardChairs: Box[] = [];
@@ -265,7 +269,7 @@ export class LoungeGame {
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
 
     this.lounge = lounge;
-    this.scene.add(this.lounge.root, this.pool.root, this.cardModel.root);
+    this.scene.add(this.lounge.root, this.pool.root, this.cardModel.root, this.floor.root);
     this.lounge.colliders.push(POOL_COLLIDER, ...CARD_TABLE_COLLIDERS);
     this.setCardTable(null);
     this.addLights();
@@ -420,6 +424,26 @@ export class LoungeGame {
     this.camDist = this.dist;
   }
 
+  setDance(state: DanceState | null, self: string): void {
+    for (const p of this.dance?.players ?? []) {
+      const avatar = this.avatars.byId(p.id);
+      if (avatar) avatar.danceBeat = null;
+    }
+    this.dance = state;
+    this.floor.sync(state);
+    const player = state?.players.find(p => p.id === self);
+    if (this.dancing === !!player) return;
+    this.dancing = !!player;
+    this.clearKeys();
+    this.moveTarget = null;
+    this.knock.set(0, 0);
+    if (player && this.avatars.local) {
+      const spot = danceSpot(player.slot);
+      this.avatars.local.position.set(spot.x, 0, spot.z);
+      this.avatars.local.setEmote(null);
+    }
+  }
+
   setCardTable(view: CardTableView | null): void {
     this.cardModel.sync(view);
     const mode = view?.mode ?? 'poker';
@@ -528,6 +552,11 @@ export class LoungeGame {
     this.moveTarget = null;
     const p = local.position;
     switch (it.kind) {
+      case 'dance':
+        this.flushPosition();
+        this.clearKeys();
+        this.cb.onDance();
+        return;
       case 'cards':
         this.flushPosition();
         this.clearKeys();
@@ -580,23 +609,6 @@ export class LoungeGame {
       case 'djLeave':
         this.leaveDj();
         return;
-      case 'ringIn': {
-        const to = clampRing(p.x, p.z);
-        this.startHop(to.x, to.z);
-        return;
-      }
-      case 'ringOut': {
-        const dx = p.x - RING.x;
-        const dz = p.z - RING.z;
-        // step out over the nearest side
-        const out =
-          Math.abs(dx) > Math.abs(dz)
-            ? { x: RING.x + Math.sign(dx || 1) * (RING.half + 1.2), z: p.z }
-            : { x: p.x, z: RING.z + Math.sign(dz || 1) * (RING.half + 1.2) };
-        const to = nearestFree(this.lounge.colliders, out.x, out.z);
-        this.startHop(to.x, to.z);
-        return;
-      }
     }
   }
 
@@ -848,10 +860,8 @@ export class LoungeGame {
       if (!this.djId && Math.hypot(p.x - DJ_SPOT.x, p.z - DJ_SPOT.z) < 3) return { kind: 'djClaim', label: 'Làm DJ 🎧' };
       return { kind: 'stageDown', label: 'Xuống sân khấu' };
     }
-    if (onRing(p.x, p.z)) return { kind: 'ringOut', label: 'Ra khỏi võ đài' };
     if (p.z < STAGE.maxZ + 2.6 && p.x > STAGE.minX - 0.5 && p.x < STAGE.maxX + 0.5) return { kind: 'stageUp', label: 'Lên sân khấu quẩy' };
-    if (Math.abs(p.x - RING.x) < RING.half + 1.9 && Math.abs(p.z - RING.z) < RING.half + 1.9)
-      return { kind: 'ringIn', label: 'Vào võ đài 🥊' };
+    if (nearDance(p.x, p.z)) return { kind: 'dance', label: 'Vào sàn nhảy ♫' };
     if (nearCardTable(p.x, p.z)) return { kind: 'cards', label: 'Bàn bài ♠' };
     if (nearPool(p.x, p.z)) return { kind: 'pool', label: 'Bi-a 8 bóng' };
     const seat = this.avatars.nearestSeat(p.x, p.z, 4, true); // coffee tables sit in front of most sofas
@@ -880,15 +890,12 @@ export class LoungeGame {
     const local = this.avatars.local;
     if (!local || this.hop || this.cardSeat) return;
     const up = onStage(local.position.x, local.position.z);
-    const inRing = onRing(local.position.x, local.position.z);
-    const h = up ? STAGE.height : inRing ? RING.height : 0;
+    const h = up ? STAGE.height : 0;
     this.floorPlane.constant = -h;
     if (!this.raycaster.ray.intersectPlane(this.floorPlane, hitPoint)) return;
     const free = up
       ? this.freeOn(this.lounge.stageColliders, hitPoint.x, hitPoint.z, true)
-      : inRing
-        ? clampRing(hitPoint.x, hitPoint.z)
-        : nearestFree(this.lounge.colliders, hitPoint.x, hitPoint.z);
+      : nearestFree(this.lounge.colliders, hitPoint.x, hitPoint.z);
     this.moveTarget = new THREE.Vector3(free.x, 0, free.z);
     this.marker.position.set(free.x, h + 0.03, free.z);
     (this.marker.material as THREE.MeshBasicMaterial).opacity = 0.9;
@@ -1064,12 +1071,28 @@ export class LoungeGame {
     const start = performance.now();
     this.pool.update(start);
     this.cardModel.update(start);
+    const round = this.dance?.round;
+    const beat = round ? Math.max(0, danceBeat(round, this.avatars.serverNow())) : null;
+    this.floor.update(beat, t);
+    if (this.dance) for (const p of this.dance.players) {
+      const avatar = this.avatars.byId(p.id);
+      if (avatar) {
+        avatar.danceBeat = beat;
+        avatar.danceCombo = p.combo;
+      }
+    }
     this.elapsed = t;
     this.updateLocal(dt);
     this.avatars.updateLocal(dt, t);
     if (!this.poolFocused) {
       this.updateCamera(dt);
       this.updateCinema(dt);
+      if (this.dancing) {
+        const portrait = this.camera.aspect < 1;
+        this.camera.position.set(FLOOR.x, portrait ? 5.8 : 4.2, FLOOR.z + (portrait ? 10 : 8.6));
+        this.camera.lookAt(FLOOR.x, portrait ? -.85 : .35, FLOOR.z);
+        if (this.avatars.local) this.avatars.local.root.visible = true;
+      }
     }
     if (!this.poolFocused) {
       const detailDistance = QUALITY[this.quality].avatarDetailDistance;
@@ -1115,7 +1138,7 @@ export class LoungeGame {
   }
 
   private updateLocal(dt: number): void {
-    if (this.poolFocused) return;
+    if (this.dancing || this.poolFocused) return;
     const local = this.avatars.local;
     if (!local) return;
     const p = local.position;
@@ -1192,9 +1215,7 @@ export class LoungeGame {
         }
       }
       let next: { x: number; z: number };
-      if (onRing(p.x, p.z)) {
-        next = clampRing(p.x + dx, p.z + dz); // the ropes keep fighters in
-      } else if (onStage(p.x, p.z)) {
+      if (onStage(p.x, p.z)) {
         // Up on the stage: stay on it (E to get down) and walk around the gear.
         const c = clampStage(p.x + dx, p.z + dz);
         next = { x: c.x, z: p.z };
@@ -1231,13 +1252,12 @@ export class LoungeGame {
 
   private someoneInReach(): boolean {
     const p = this.avatars.local!.position;
-    const ring = onRing(p.x, p.z);
     const stage = onStage(p.x, p.z);
     const heading = this.avatars.local!.heading;
     for (const [id, a] of this.avatars.others()) {
       const q = a.position;
       if (id === this.djId || a.knockedOut || a.emote === 'sit') continue;
-      if (onRing(q.x, q.z) !== ring || onStage(q.x, q.z) !== stage) continue;
+      if (onStage(q.x, q.z) !== stage) continue;
       const dx = q.x - p.x;
       const dz = q.z - p.z;
       const distance = Math.hypot(dx, dz);
@@ -1249,6 +1269,7 @@ export class LoungeGame {
 
   /** Frame-rate cap from the settings and the current view, before the idle / unfocused throttles. */
   private baseFps(): number {
+    if (this.pokerExpanded) return Math.min(20, this.frameRate);
     if (!this.inputEnabled) return FPS_BACKDROP;
     if (this.poolFocused) return Math.max(60, this.frameRate);
     return this.cine >= 1 ? FPS_CINEMA : this.frameRate;
@@ -1262,6 +1283,7 @@ export class LoungeGame {
   private maxFps(): number {
     const base = this.baseFps();
     if (!document.hasFocus()) return Math.min(base, FPS_UNFOCUSED);
+    if (this.dancing) return base;
     return this.idle ? Math.min(base, FPS_IDLE) : base;
   }
 
@@ -1510,7 +1532,7 @@ export class LoungeGame {
   };
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
-    if (!this.inputEnabled || this.poolFocused || isTyping(e.target)) return;
+    if (this.dancing || !this.inputEnabled || this.poolFocused || isTyping(e.target)) return;
     if (e.code === 'Space') {
       const target = e.target instanceof Element ? e.target : null;
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey ||
@@ -1559,6 +1581,7 @@ export class LoungeGame {
 
   dispose(): void {
     this.pool.dispose();
+    this.floor.dispose();
     this.cardModel.dispose();
     this.loop.stop();
     window.removeEventListener('keydown', this.onKeyDown);
@@ -1573,14 +1596,6 @@ export class LoungeGame {
     this.environment?.dispose();
     this.renderer.dispose();
   }
-}
-
-function clampRing(x: number, z: number): { x: number; z: number } {
-  const lim = RING.half - (AVATAR_RADIUS + 0.25);
-  return {
-    x: Math.min(RING.x + lim, Math.max(RING.x - lim, x)),
-    z: Math.min(RING.z + lim, Math.max(RING.z - lim, z)),
-  };
 }
 
 function clampStage(x: number, z: number): { x: number; z: number } {

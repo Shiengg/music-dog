@@ -1,3 +1,4 @@
+import { showProgress } from './dom';
 import type { Playback, QueueItem, Votes } from '../../shared/protocol';
 import { sourceLabel } from '../../shared/media';
 import { playbackPosition } from '../../shared/playbackTime';
@@ -52,7 +53,7 @@ body { font-family: 'Be Vietnam Pro', 'Segoe UI', system-ui, sans-serif; }
 .mp-sub { font-size: 12px; opacity: .65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mp-progress { display: flex; align-items: center; gap: 8px; font-size: 11px; font-variant-numeric: tabular-nums; opacity: .85; }
 .mp-bar { flex: 1; height: 4px; border-radius: 4px; background: rgba(255,255,255,.15); overflow: hidden; }
-.mp-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ff4fa3, #ffb36b); }
+.mp-bar i { display: block; height: 100%; transform-origin: left; transform: scaleX(0); background: linear-gradient(90deg, #ff4fa3, #ffb36b); }
 .mp-ctrls { display: flex; align-items: center; gap: 6px; }
 .mp-ctrls button { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; border-radius: 9px;
   border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.07); color: #fff; font: inherit; font-size: 12px;
@@ -148,20 +149,16 @@ export class MiniPlayer {
   /** ~4 Hz from the app: progress bar + keep the mirror in sync. */
   tick(): void {
     if (!this.win || !this.view) return;
-    this.update(this.view);
+    const { fill, pos: elapsed, dur: total } = this.els;
     const s = this.shown;
     if (s?.item.live) {
-      this.els.pos.textContent = '🔴 TRỰC TIẾP';
-      this.els.dur.textContent = '';
-      this.els.fill.style.width = '100%';
+      showProgress(fill, elapsed, total, 1, '🔴 TRỰC TIẾP', '');
       this.syncVideo(false);
       return;
     }
     const pos = s ? this.position(s) : 0;
     const dur = s && this.view.playback.item?.id === s.item.id ? (this.view.playback.duration ?? 0) : (this.yt?.duration() ?? 0);
-    this.els.pos.textContent = fmt(Math.max(0, pos));
-    this.els.dur.textContent = dur ? fmt(dur) : '--:--';
-    this.els.fill.style.width = dur ? `${Math.min(100, (Math.max(0, pos) / dur) * 100)}%` : '0%';
+    showProgress(fill, elapsed, total, dur ? pos / dur : 0, fmt(Math.max(0, pos)), dur ? fmt(dur) : '--:--');
     this.syncVideo(false);
   }
 

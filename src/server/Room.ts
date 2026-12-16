@@ -1,3 +1,5 @@
+import { DanceBattle } from './DanceBattle';
+import type { DanceAction } from '../shared/dance';
 import { CardTable } from './cards/CardTable';
 import type { CardTableView } from '../shared/cardTable';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -33,7 +35,6 @@ import {
   MIX_OPTIONS,
   majority,
   normalizeLook,
-  onRing,
   onStage,
   ROOM_BOUNDS,
   type Ack,
@@ -130,11 +131,10 @@ export class Room {
   private readonly sofas = new Map<WatchSide, Room>();
   private readonly watchClients = new Set<string>();
   private readonly pendingSofaUpdates = new Set<WatchSide>();
-  private readonly koUntil = new Map<string, number>();
-  private readonly koTimers = new Set<ReturnType<typeof setTimeout>>();
 
   readonly pool: PoolMatch;
   readonly cards: CardTable;
+  readonly dance: DanceBattle;
   private cardPlacements = new Map<string, ReturnType<CardTable['placements']>[number][1]>();
 
   constructor(
@@ -145,6 +145,10 @@ export class Room {
   ) {
     this.emptySince = now();
     this.pool = new PoolMatch((state) => this.emit('pool:state', state));
+    this.dance = new DanceBattle(now, () => ({
+      playback: this.playback,
+      analysis: this.playback.item ? this.audioAnalyses.get(this.playback.item) : undefined,
+    }), state => this.emit('dance:state', state));
     this.cards = new CardTable(() => this.updateCardTable());
   }
 
@@ -193,6 +197,7 @@ export class Room {
     this.memberToken.delete(id);
     const canRejoin = token && this.tokens.has(token);
     if (canRejoin) this.tokens.set(token, this.now() + REJOIN_TTL_MS);
+    this.dance.leave(id);
     this.cards.depart(id);
     this.voters.delete(id);
     this.failed.delete(id);
@@ -200,7 +205,6 @@ export class Room {
     this.dirtyPositions.delete(id);
     this.lastPunch.delete(id);
     this.lastJump.delete(id);
-    this.koUntil.delete(id);
     if (this.djId === id) this.setDj(null);
     if (this.kickVote) {
       if (this.kickVote.targetId === id) this.endKick(null);
@@ -227,6 +231,7 @@ export class Room {
     return {
       roomId: this.id,
       pool: this.pool.snapshot(),
+      dance: this.dance.snapshot(),
       cards: this.cards.snapshot(selfId),
       selfId,
       hostId: this.hostId,
@@ -268,11 +273,22 @@ export class Room {
     this.cardPlacements = next;
   }
 
+  danceAction(id: string, action: DanceAction): Ack {
+    const member = this.members.get(id);
+    if (!member || this.cardPlacements.has(id)) return { ok: false, error: 'Chưa thể vào sàn' };
+    const ack = this.dance.act(member, action);
+    if (ack.ok && action.type === 'join') {
+      if (member.emote) this.setEmote(member, null);
+      this.dirtyPositions.set(id, this.now());
+    }
+    return ack;
+  }
+
   // ---------- movement ----------
 
   move(id: string, x: number, z: number, t?: number): void {
     const member = this.members.get(id);
-    if (!member || this.cardPlacements.has(id) || !Number.isFinite(x) || !Number.isFinite(z)) return;
+    if (!member || this.dance.player(id) || this.cardPlacements.has(id) || !Number.isFinite(x) || !Number.isFinite(z)) return;
     const nx = clamp(x, ROOM_BOUNDS.minX, ROOM_BOUNDS.maxX);
     const nz = clamp(z, ROOM_BOUNDS.minZ, ROOM_BOUNDS.maxZ);
     // Walking cancels other emotes. Jumping can continue while the avatar moves.
@@ -287,8 +303,6 @@ export class Room {
     this.dirtyPositions.set(id, t !== undefined && Number.isFinite(t) ? clamp(t, now - 1000, now) : now);
     // Walking away from the decks hands them back.
     if (this.djId === id && Math.hypot(nx - DJ_SPOT.x, nz - DJ_SPOT.z) > 2.5) this.setDj(null);
-    // Health only matters in the ring: stepping out heals you (unless you are knocked out).
-    if (member.hp < FIGHT.hpMax && !onRing(nx, nz) && !this.isKo(id)) this.setHp(member, FIGHT.hpMax);
   }
 
   // ---------- voice ----------
@@ -302,14 +316,10 @@ export class Room {
 
   // ---------- fighting ----------
 
-  isKo(id: string): boolean {
-    return (this.koUntil.get(id) ?? 0) > this.now();
-  }
-
-  /** A jump: pure show, relayed so everyone sees it. Not while seated or knocked out. */
+  /** A jump: pure show, relayed so everyone sees it. Not while seated. */
   jump(id: string): void {
     const m = this.members.get(id);
-    if (!m || this.isKo(id) || m.emote?.id === 'sit') return;
+    if (!m || m.emote?.id === 'sit') return;
     const t = this.now();
     if (t - (this.lastJump.get(id) ?? 0) < JUMP.cooldownMs) return;
     this.lastJump.set(id, t);
@@ -318,13 +328,12 @@ export class Room {
 
   /**
    * A punch from `id` facing `dir`. Hits the nearest person in front within reach.
-   * In the ring both fighters lose health (KO at 0); anywhere else it is just a shove.
    */
   punch(id: string, dir: unknown): void {
     const a = this.members.get(id);
     if (!a || typeof dir !== 'number' || !Number.isFinite(dir)) return;
     const t = this.now();
-    if (t - (this.lastPunch.get(id) ?? 0) < FIGHT.cooldownMs || this.isKo(id) || a.emote?.id === 'sit') return;
+    if (t - (this.lastPunch.get(id) ?? 0) < FIGHT.cooldownMs || a.emote?.id === 'sit') return;
     this.lastPunch.set(id, t);
     this.emit('punch', { memberId: id, dir });
     const fx = Math.sin(dir);
@@ -332,14 +341,14 @@ export class Room {
     let victim: Member | null = null;
     let best: number = FIGHT.range;
     for (const m of this.members.values()) {
-      if (m.id === id || this.isKo(m.id) || m.emote?.id === 'sit' || m.id === this.djId) continue;
+      if (m.id === id || this.dance.player(m.id) || m.emote?.id === 'sit' || m.id === this.djId) continue;
       const dx = m.x - a.x;
       const dz = m.z - a.z;
       const d = Math.hypot(dx, dz);
       if (d > best || d < 1e-3) continue;
       if ((dx * fx + dz * fz) / d < FIGHT.cone) continue;
-      // Platforms are separate worlds: no punching up onto the stage or across the ring ropes.
-      if (onStage(a.x, a.z) !== onStage(m.x, m.z) || onRing(a.x, a.z) !== onRing(m.x, m.z)) continue;
+      // Platforms are separate worlds: no punching up onto the stage.
+      if (onStage(a.x, a.z) !== onStage(m.x, m.z)) continue;
       best = d;
       victim = m;
     }
@@ -347,37 +356,13 @@ export class Room {
     const d = Math.max(1e-3, Math.hypot(victim.x - a.x, victim.z - a.z));
     const dirX = (victim.x - a.x) / d;
     const dirZ = (victim.z - a.z) / d;
-    const ring = onRing(a.x, a.z) && onRing(victim.x, victim.z);
-    let damage = 0;
-    let ko = false;
-    if (ring) {
-      damage = FIGHT.dmgMin + Math.floor(Math.random() * (FIGHT.dmgMax - FIGHT.dmgMin + 1));
-      victim.hp = Math.max(0, victim.hp - damage);
-      if (victim.hp === 0) {
-        ko = true;
-        this.koUntil.set(victim.id, t + FIGHT.koMs);
-        const vid = victim.id;
-        const timer = setTimeout(() => {
-          this.koTimers.delete(timer);
-          const v = this.members.get(vid);
-          if (v) this.setHp(v, FIGHT.hpMax);
-        }, FIGHT.koMs);
-        this.koTimers.add(timer);
-        this.system(`🥊 ${a.name} đã hạ knock-out ${victim.name}!`);
-      }
-    }
     if (victim.emote) this.setEmote(victim, null);
-    this.emit('hit', { attackerId: id, victimId: victim.id, dirX, dirZ, damage, hp: victim.hp, ko });
+    this.emit('hit', { attackerId: id, victimId: victim.id, dirX, dirZ, damage: 0, hp: victim.hp, ko: false });
     if (victim.drink) {
       // Taking a punch with a drink in hand: there goes the drink.
       victim.drink = null;
       this.emit('drink', { memberId: victim.id, drink: null, spilled: true });
     }
-  }
-
-  private setHp(member: Member, hp: number): void {
-    member.hp = hp;
-    this.emit('hp', { memberId: member.id, hp });
   }
 
   // ---------- DJ ----------
@@ -773,6 +758,7 @@ export class Room {
     if (reason) this.system(reason);
     this.queueChanged();
     this.emit('playback:update', this.playback);
+    this.dance.restart();
     this.emitVotes();
     if (next) this.system(`${next.live ? 'Đang phát trực tiếp' : 'Đang phát'}: “${next.title}” — ${next.addedByName} chọn`);
     if (next && fade && beat?.kind === 'beat') {
@@ -836,7 +822,7 @@ export class Room {
       if (!m.drink) return;
       m.drink = null;
     } else {
-      if (!(DRINKS as readonly unknown[]).includes(drink) || !atBar(m.x, m.z) || this.isKo(id)) return;
+      if (!(DRINKS as readonly unknown[]).includes(drink) || !atBar(m.x, m.z)) return;
       m.drink = drink as DrinkId;
     }
     this.emit('drink', { memberId: id, drink: m.drink });
@@ -845,7 +831,7 @@ export class Room {
   /** Start a "1, 2, 3, dô!" around this member, or join the one counting down nearby. */
   cheersStart(id: string): void {
     const m = this.members.get(id);
-    if (!m || !m.drink || this.isKo(id)) return;
+    if (!m || !m.drink) return;
     for (const { c } of this.cheers.values()) {
       if (Math.hypot(c.x - m.x, c.z - m.z) <= CHEERS.radius) {
         if (!c.members.includes(id)) {
@@ -1027,6 +1013,7 @@ export class Room {
     this.clearMixTimer();
     this.clearEndTimer();
     this.emit('playback:update', this.playback);
+    this.dance.restart();
   }
 
   resume(memberId: string): void {
@@ -1036,6 +1023,7 @@ export class Room {
     this.playback = { ...this.playback, startedAt, pausedAt: null, mix: null };
     this.scheduleEnd();
     this.emit('playback:update', this.playback);
+    this.dance.restart();
   }
 
   seek(memberId: string, sec: number): void {
@@ -1051,6 +1039,7 @@ export class Room {
       this.scheduleEnd();
     }
     this.emit('playback:update', this.playback);
+    this.dance.restart();
   }
 
   report(memberId: string, itemId: string, duration?: number, error?: string): void {
@@ -1078,6 +1067,8 @@ export class Room {
     ) {
       this.playback = { ...this.playback, duration };
       this.emit('playback:update', this.playback);
+      const round = this.dance.snapshot().round;
+      if (round && playbackTimeAt(this.playback, duration) <= round.beats[8]) this.dance.restart();
       this.scheduleEnd();
     }
   }
@@ -1096,6 +1087,7 @@ export class Room {
     this.disposed = true;
     this.pool.dispose();
     this.cards.dispose();
+    this.dance.dispose();
     for (const sofa of this.sofas.values()) sofa.dispose();
     this.sofas.clear();
     this.pendingSofaUpdates.clear();
@@ -1106,8 +1098,6 @@ export class Room {
     if (this.liveTimer) clearInterval(this.liveTimer);
     this.liveTimer = null;
     if (this.kickTimer) clearTimeout(this.kickTimer);
-    for (const t of this.koTimers) clearTimeout(t);
-    this.koTimers.clear();
   }
 
   // ---------- internals ----------
@@ -1171,6 +1161,7 @@ export class Room {
     if (analysis) this.audioAnalyses.set(plain, analysis);
     this.audioRequested.add(plain);
     this.emit('playback:update', this.playback);
+    this.dance.restart();
     this.scheduleEnd();
   }
 

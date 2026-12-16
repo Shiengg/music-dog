@@ -1,7 +1,7 @@
 const HOP_SECONDS = 0.42;
 
 /**
- * Feet height of an avatar moving between levels (floor, sofa, ring, stage): a short hop instead of a pop.
+ * Feet height of an avatar moving between levels (floor, sofa, stage): a short hop instead of a pop.
  *
  * The height is a base path between real levels plus an arc on top. When a new level comes in mid-hop
  * (spamming E to sit / stand) the hop restarts from the current *base* height and the arc still in

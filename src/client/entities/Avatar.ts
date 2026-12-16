@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ALL_EMOTES, AVATAR_COLORS, readableColor, type AvatarLook, type DrinkId, type EmoteId } from '../../shared/protocol';
 import { buildDrink } from './drinks';
 import { HopArc } from './HopArc';
-import { emotePose, neutral, POSE_KEYS, type Pose } from './emotes';
+import { BREAK_CYCLE, emotePose, neutral, POSE_KEYS, type Pose } from './emotes';
 import { radialTexture } from '../world/textures';
 import { buildBack, buildBalloon, buildFace, buildHat, buildNeck, disposeObject, type Accessory } from './accessories';
 
@@ -52,8 +52,13 @@ type Action = { kind: 'punch' | 'hit' | 'ko' | 'cheers'; start: number; side: nu
 /** Jump timing (s) and apex height (world units): a quick crouch, the hop, a squash on landing. */
 const JUMP = { crouch: 0.07, air: 0.58, land: 0.14, height: 1.4 } as const;
 const JUMP_TOTAL = JUMP.crouch + JUMP.air + JUMP.land;
-const BOX = new THREE.Box3();
-const PART = new THREE.Box3();
+// Only the bottom of the transformed box matters for floor moves.
+function bottomY(box: THREE.Box3, world: THREE.Matrix4): number {
+  const m = world.elements;
+  return m[13] + m[1] * (m[1] < 0 ? box.max.x : box.min.x)
+    + m[5] * (m[5] < 0 ? box.max.y : box.min.y)
+    + m[9] * (m[9] < 0 ? box.max.z : box.min.z);
+}
 
 const geo = {
   head: new THREE.SphereGeometry(0.48, 32, 24),
@@ -236,10 +241,6 @@ export class Avatar {
   private readonly badgesEl: HTMLSpanElement;
   private readonly poolBadgeEl: HTMLSpanElement;
   private readonly tagRow: HTMLDivElement;
-  private readonly hpEl: HTMLDivElement;
-  private readonly hpFill: HTMLElement;
-  private shownHp: number | null = null;
-  private shownMaxHp = 100;
   private readonly stars = new THREE.Group();
   private action: Action | null = null;
   private punchSide = 1;
@@ -260,6 +261,8 @@ export class Avatar {
   private emoteStart = 0;
   private emoteW = 0;
   /** Facing to turn to while standing still (seat direction, or towards the crowd on stage). */
+  danceBeat: number | null = null;
+  danceCombo = 0;
   faceHint: number | null = null;
   /** A short "turn to look at" (cheers): beats faceHint while standing still. */
   private turn: { yaw: number; until: number } | null = null;
@@ -275,6 +278,10 @@ export class Avatar {
   private readonly shadow: THREE.Mesh;
   private readonly base = neutral();
   private readonly emo = neutral();
+  private readonly previousDance = neutral();
+  private readonly danceFrom = neutral();
+  private danceStyle = '';
+  private danceBlend = 0;
 
   constructor(
     name: string,
@@ -368,12 +375,7 @@ export class Avatar {
     this.poolBadgeEl.className = 'pool-group-badge';
     this.poolBadgeEl.hidden = true;
     this.tagRow.append(this.badgesEl, this.nameEl, this.poolBadgeEl);
-    this.hpEl = document.createElement('div');
-    this.hpEl.className = 'hp-bar';
-    this.hpEl.hidden = true;
-    this.hpFill = document.createElement('i');
-    this.hpEl.appendChild(this.hpFill);
-    this.label.append(this.bubbleEl, this.tagRow, this.hpEl);
+    this.label.append(this.bubbleEl, this.tagRow);
 
     // dizzy stars (shown while knocked out / just after a hit)
     for (let i = 0; i < 3; i++) {
@@ -407,18 +409,6 @@ export class Avatar {
 
   setHost(isHost: boolean): void {
     this.nameEl.classList.toggle('is-host', isHost);
-  }
-
-  /** null hides the bar (outside the ring). */
-  setHp(hp: number | null, max = 100): void {
-    if (hp === this.shownHp && max === this.shownMaxHp) return;
-    this.shownHp = hp;
-    this.shownMaxHp = max;
-    this.hpEl.hidden = hp === null;
-    if (hp === null) return;
-    const f = Math.max(0, Math.min(1, hp / max));
-    this.hpFill.style.width = `${f * 100}%`;
-    this.hpEl.classList.toggle('low', f < 0.3);
   }
 
   setBadges(b: Partial<{ dj: boolean; mic: boolean }>): void {
@@ -725,6 +715,8 @@ export class Avatar {
       let d = targetFacing - this.facing;
       d = Math.atan2(Math.sin(d), Math.cos(d));
       this.facing += d * (1 - Math.exp(-dt * 12));
+    } else if (this.danceBeat !== null) {
+      this.facing -= Math.atan2(Math.sin(this.facing), Math.cos(this.facing)) * (1 - Math.exp(-dt * 10));
     } else if (this.turn) {
       let d = this.turn.yaw - this.facing;
       d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -754,7 +746,7 @@ export class Avatar {
     b.sy = 1 / (1 + idle * 0.012 * (1 - w));
 
     // One-shots end on their own. The jump pose also plays while moving.
-    const et = performance.now() / 1000 - this.emoteStart;
+    const et = nowT - this.emoteStart;
     if (this.emoteId) {
       const def = ALL_EMOTES.find((e) => e.id === this.emoteId)!;
       if (!def.loop && et >= def.duration - 0.15) this.emoteId = null;
@@ -773,15 +765,38 @@ export class Avatar {
       const k = this.emoteW;
       for (const key of POSE_KEYS) out[key] = b[key] + (e[key] - b[key]) * k;
     }
-    const nowS = performance.now() / 1000;
+    if (this.danceBeat !== null) {
+      // The next phrase arrives after the judging window. Wrap on the beat, not on packet arrival.
+      const beat = this.danceBeat % 8;
+      const style = this.danceCombo > 0 && this.danceCombo % 5 === 0 ? 'breakdance'
+        : beat < 4 ? 'dance' : this.danceCombo % 2 ? 'rave' : 'robot';
+      if (style !== this.danceStyle) {
+        Object.assign(this.danceFrom, this.danceStyle ? this.previousDance : out);
+        this.danceStyle = style;
+        this.danceBlend = 0;
+      }
+      emotePose(style, style === 'breakdance' ? beat * BREAK_CYCLE / 8 : beat / 2, neutral(out));
+      if (this.danceBlend < 1) {
+        this.danceBlend = Math.min(1, this.danceBlend + dt / .16);
+        const k = this.danceBlend ** 2 * (3 - 2 * this.danceBlend);
+        for (const key of POSE_KEYS) {
+          let delta = out[key] - this.danceFrom[key];
+          if (key === 'ry' || key === 'rx') delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+          out[key] = this.danceFrom[key] + delta * k;
+        }
+      }
+      Object.assign(this.previousDance, out);
+    } else {
+      this.danceStyle = '';
+    }
     // Holding a drink: forearm up in front, like you're about to sip.
     if (this.drinkId && (!this.emoteId || this.emoteId === 'sit')) {
       const k = 1 - this.walk * 0.35;
       out.armRx = out.armRx + (-0.85 - out.armRx) * k;
       out.armRz = out.armRz + (0.12 - out.armRz) * k;
     }
-    this.applyAction(out, nowS);
-    const air = this.applyJump(out, nowS);
+    this.applyAction(out, nowT);
+    const air = this.applyJump(out, nowT);
     // The blob shadow stays on the floor and shrinks as the body rises.
     this.shadow.scale.setScalar(1 - 0.4 * air);
 
@@ -790,13 +805,13 @@ export class Avatar {
 
     if (this.ring) this.ring.scale.setScalar(1 + Math.sin(t * 3) * 0.04);
     // Dizzy stars orbit the head while knocked out (and briefly after any hit).
-    const dizzy = this.knockedOut || nowS - this.lastHitAt < 1.1;
+    const dizzy = this.knockedOut || nowT - this.lastHitAt < 1.1;
     this.stars.visible = dizzy;
     if (dizzy) {
       this.headPivot.getWorldPosition(HEAD);
       this.root.worldToLocal(HEAD);
       this.stars.children.forEach((s, i) => {
-        const a = nowS * 4 + (i / 3) * Math.PI * 2;
+        const a = nowT * 4 + (i / 3) * Math.PI * 2;
         s.position.set(HEAD.x + Math.cos(a) * 0.5, HEAD.y + 0.55 + Math.sin(a * 2) * 0.06, HEAD.z + Math.sin(a) * 0.5);
       });
     }
@@ -824,19 +839,19 @@ export class Avatar {
     if (p.ground > 0.001) {
       // Floor moves: put whatever is lowest (head, hand, hip) right on the floor.
       this.root.updateMatrixWorld(true);
-      BOX.makeEmpty();
+      let bottom = Infinity;
       this.rig.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh || m.userData.noGround) return; // halos, flames...
         const boxes = m.userData.partBoxes as THREE.Box3[] | undefined;
         if (boxes) {
-          for (const box of boxes) BOX.union(PART.copy(box).applyMatrix4(m.matrixWorld));
+          for (const box of boxes) bottom = Math.min(bottom, bottomY(box, m.matrixWorld));
           return;
         }
         if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
-        BOX.union(PART.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld));
+        bottom = Math.min(bottom, bottomY(m.geometry.boundingBox!, m.matrixWorld));
       });
-      const lowest = BOX.min.y - this.root.matrixWorld.elements[13];
+      const lowest = bottom - this.root.matrixWorld.elements[13];
       this.rig.position.y -= lowest * p.ground;
     }
   }

@@ -147,7 +147,11 @@ export class JoinGate {
     this.setError('');
     if (!this.minimal) this.startPreview();
     this.setLook(this.profile.look, true);
-    setTimeout(() => (this.nameInput.value ? this.submit : this.nameInput).focus(), 50);
+    setTimeout(() => {
+      if (!this.root.hidden && !this.root.contains(document.activeElement)) {
+        (this.nameInput.value ? this.submit : this.nameInput).focus();
+      }
+    }, 50);
   }
 
   hide(): void {

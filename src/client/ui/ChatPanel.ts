@@ -3,11 +3,16 @@ import { $, el } from './dom';
 
 export class ChatPanel {
   private readonly list = $<HTMLOListElement>('#chat-list');
+  private readonly latest = $('#chat-latest');
   private readonly input = $<HTMLInputElement>('#chat-input');
   private readonly seen = new Set<string>();
   private colors = new Map<string, string>();
 
   constructor(private readonly onSend: (text: string) => Promise<boolean>) {
+    this.latest.addEventListener('click', () => this.toBottom());
+    this.list.addEventListener('scroll', () => {
+      if (!this.latest.hidden && this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 40) this.latest.hidden = true;
+    });
     $<HTMLFormElement>('#chat-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const text = this.input.value.trim();
@@ -35,13 +40,19 @@ export class ChatPanel {
   }
 
   reset(history: ChatMessage[]): void {
-    this.list.replaceChildren();
     this.seen.clear();
-    for (const m of history) this.add(m);
+    const fragment = document.createDocumentFragment();
+    for (const message of history) {
+      const row = this.makeRow(message);
+      if (row) fragment.append(row);
+    }
+    while (fragment.childElementCount > 120) fragment.firstElementChild?.remove();
+    this.list.replaceChildren(fragment);
+    this.toBottom();
   }
 
-  add(msg: ChatMessage): void {
-    if (this.seen.has(msg.id)) return;
+  private makeRow(msg: ChatMessage): HTMLLIElement | null {
+    if (this.seen.has(msg.id)) return null;
     this.seen.add(msg.id);
     const li = el('li');
     if (msg.kind === 'system') {
@@ -51,9 +62,21 @@ export class ChatPanel {
       who.style.color = (msg.memberId && this.colors.get(msg.memberId)) || '#ffb347';
       li.append(who, document.createTextNode(msg.text));
     }
+    return li;
+  }
+
+  private toBottom(): void {
+    this.list.scrollTop = this.list.scrollHeight;
+    this.latest.hidden = true;
+  }
+
+  add(msg: ChatMessage): void {
+    const li = this.makeRow(msg);
+    if (!li) return;
     const atBottom = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 40;
     this.list.appendChild(li);
     while (this.list.children.length > 120) this.list.firstElementChild?.remove();
-    if (atBottom || msg.kind === 'user') this.list.scrollTop = this.list.scrollHeight;
+    if (atBottom) this.toBottom();
+    else this.latest.hidden = false;
   }
 }

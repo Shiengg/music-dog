@@ -1,7 +1,7 @@
 import type { Playback, Votes } from '../../shared/protocol';
 import { sourceLabel } from '../../shared/media';
 import { fmt } from '../world/StageScreen';
-import { $ } from './dom';
+import { $, showProgress } from './dom';
 
 export type NowPlayingActions = {
   voteSkip(): void;
@@ -104,22 +104,14 @@ export class NowPlaying {
 
   tick(position: number, duration: number): void {
     this.duration = duration;
-    const pb = this.playback;
-    if (!pb?.item) {
-      this.fill.style.width = '0%';
-      this.pos.textContent = '0:00';
-      this.dur.textContent = '0:00';
-      return;
-    }
-    if (pb.item.live) {
-      this.fill.style.width = '100%';
-      this.pos.textContent = '🔴 TRỰC TIẾP';
-      this.dur.textContent = '';
-      return;
-    }
+    const item = this.playback?.item;
+    const live = item?.live;
     const p = Math.max(0, duration ? Math.min(position, duration) : position);
-    this.fill.style.width = duration ? `${(p / duration) * 100}%` : '0%';
-    this.pos.textContent = fmt(p);
-    this.dur.textContent = duration ? fmt(duration) : '--:--';
+    const ratio = live ? 1 : item && duration ? p / duration : 0;
+    const elapsed = live ? '🔴 TRỰC TIẾP' : item ? fmt(p) : '0:00';
+    const total = live ? '' : !item ? '0:00' : duration ? fmt(duration) : '--:--';
+    showProgress(this.fill, this.pos, this.dur, ratio, elapsed, total);
+    const percent = String(Math.round(ratio * 100));
+    if (this.bar.getAttribute('aria-valuenow') !== percent) this.bar.setAttribute('aria-valuenow', percent);
   }
 }

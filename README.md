@@ -74,7 +74,6 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
   - lại gần **mép sân khấu** → **E** để nhảy lên sân khấu: nhân vật tự quay xuống khán giả và quẩy; trên sân khấu đi lại tự do, **E** để xuống;
   - đứng sau **bàn DJ** trên sân khấu → **E** để làm DJ (mỗi lúc 1 người), **E** hoặc đi khỏi bàn để nhường;
   - lại gần **hàng ghế rạp phim** (giữa phòng, phía sau, biển "cinema") → **E** để ngồi xem: màn hình sân khấu phóng to tràn cửa sổ, viền siêu mỏng, xung quanh tối đi; hàng đợi, chat, điều khiển gom vào một nút ☰ nổi mờ ở góc trên phải (bấm để mở dạng lớp trong suốt, Esc hoặc bấm vào màn hình để ẩn); máy chỉ vẽ 15 khung hình/giây cho mát máy; **E**, **Esc** hoặc đi để đứng dậy;
-  - lại gần **võ đài** (góc trái, biển "fight club") → **E** để vào/ra;
   - đứng ở **quầy bar** (góc phải, biển "bar") hoặc ngồi ghế bar → **E** để gọi đồ uống.
 - **F** để đấm (nút **👊 Đấm** hiện khi có người trong tầm tay).
 - **C** (hoặc nút **Dô! 🍻**) khi đang cầm ly để cụng ly.
@@ -83,6 +82,14 @@ Cánh, áo choàng, khăn, hào quang, lửa jetpack và bóng bay đều có ch
 - Khung **Chat** và **Hàng đợi** thu gọn được bằng nút ▾ ở góc (máy tính); trình duyệt nhớ lựa chọn. Chat thu gọn vẫn đếm tin chưa đọc.
 - **M** hoặc nút **Mic** để bật/tắt mic.
 - Âm lượng chỉnh riêng từng người (cũng áp dụng cho tiếng đấm, còi…).
+
+## Dance Battle
+
+Đến gần sàn LED và nhấn **E** để tham gia cùng tối đa 7 người khác. Nhập chuỗi mũi tên từ trái sang phải rồi nhấn **Space** khi vạch chạy tới đích. Trên điện thoại, chạm các nút tương ứng. Chọn **Rời sàn** để trở lại phòng.
+
+Chuỗi tăng từ 4 đến 8 phím. Giữ combo để nhận thêm điểm. Điểm được tính riêng cho từng bài. Dùng **Bù trễ** nếu tai nghe phát chậm.
+
+Bấm vào dòng **BPM** dưới tên bài hát để chọn nhịp dự phòng cho cả sàn. Có ba mức **Chậm (120 BPM)**, **Vừa nhanh (150 BPM)** và **Cao thủ (180 BPM)**. Mọi người đang nhảy đều có thể đổi mức từ lượt kế tiếp. Sàn vẫn ưu tiên nhịp của AutoMix khi dữ liệu đủ tin cậy.
 
 ## AutoMix (chuyển bài mượt)
 
@@ -137,9 +144,8 @@ Trong **Hàng đợi**, chọn **Tải tệp âm thanh** và thêm hai tệp b�
 
 ## Đấm nhau
 
-- Ngoài võ đài: đấm chỉ **đẩy văng** người kia, không mất máu.
-- Trong **võ đài**: có thanh máu (100), mỗi cú 9–16 máu, về 0 là **KO** (nằm 4 giây, có sao quay trên đầu, chuông reo), sau đó hồi đầy. Ra khỏi võ đài là hồi máu.
-- Không đánh được người đang ngồi, đang làm DJ, hay đứng khác tầng (sân khấu/võ đài/sàn).
+- Đấm chỉ **đẩy văng** người kia, không mất máu.
+- Không đánh được người đang ngồi, đang làm DJ, hay đứng khác tầng (sân khấu/sàn).
 
 ## DJ
 

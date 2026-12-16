@@ -1,6 +1,6 @@
 import type { PoolGroup, PoolPlayer } from '../../shared/pool';
 import * as THREE from 'three';
-import { FIGHT, LIMITS, onRing, onStage, RING, STAGE, type Cheers, type DrinkId, type EmoteState, type Hit, type Member } from '../../shared/protocol';
+import { FIGHT, LIMITS, onStage, STAGE, type Cheers, type DrinkId, type EmoteState, type Hit, type Member } from '../../shared/protocol';
 import { Avatar } from './Avatar';
 import { PositionBuffer, ServerTimeMapper } from './PositionBuffer';
 
@@ -29,7 +29,6 @@ export class AvatarManager {
   /** Server clock, so emotes started before we joined resume at the right moment. */
   serverNow: () => number = Date.now;
   seats: Seat[] = [];
-  private readonly hp = new Map<string, number>();
   private djId: string | null = null;
   private readonly serverTime = new ServerTimeMapper();
   private readonly drawn = { x: 0, z: 0 };
@@ -78,12 +77,10 @@ export class AvatarManager {
   }
 
   hit(h: Hit): void {
-    this.hp.set(h.victimId, h.hp);
     this.byId(h.victimId)?.playHit(h.ko ? FIGHT.koMs / 1000 : 0);
   }
 
   setHp(memberId: string, hp: number): void {
-    this.hp.set(memberId, hp);
     if (hp >= FIGHT.hpMax) this.byId(memberId)?.wakeUp();
   }
 
@@ -139,10 +136,6 @@ export class AvatarManager {
     return false;
   }
 
-  private showHp(id: string, a: Avatar): void {
-    a.setHp(onRing(a.position.x, a.position.z) ? (this.hp.get(id) ?? FIGHT.hpMax) : null, FIGHT.hpMax);
-  }
-
   /** Feet height + facing hint from where the avatar is and what it is doing. */
   private place(a: Avatar): void {
     const p = a.position;
@@ -157,9 +150,6 @@ export class AvatarManager {
     if (onStage(p.x, p.z)) {
       p.y = STAGE.height;
       a.faceHint = 0; // performers turn to the crowd
-    } else if (onRing(p.x, p.z)) {
-      p.y = RING.height;
-      a.faceHint = null;
     } else {
       p.y = 0;
       a.faceHint = null;
@@ -186,7 +176,6 @@ export class AvatarManager {
         this.local?.setHost(m.id === hostId);
         this.local?.setBadges({ mic: m.mic, dj: m.id === this.djId });
         this.local?.setDrink(m.drink);
-        this.hp.set(m.id, m.hp);
         continue;
       }
       seen.add(m.id);
@@ -210,7 +199,6 @@ export class AvatarManager {
       r.avatar.setHost(m.id === hostId);
       r.avatar.setBadges({ mic: m.mic, dj: m.id === this.djId });
       r.avatar.setDrink(m.drink);
-      this.hp.set(m.id, m.hp);
     }
     for (const [id, r] of this.remotes) {
       if (!seen.has(id)) {
@@ -259,7 +247,7 @@ export class AvatarManager {
     camera.updateMatrixWorld();
     this.remotesMoving = false;
     this.view.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    for (const [id, r] of this.remotes) {
+    for (const r of this.remotes.values()) {
       r.prev.copy(r.avatar.position);
       const pos = r.avatar.position;
       if (r.path.draw(now, this.drawn)) {
@@ -274,7 +262,6 @@ export class AvatarManager {
         r.avatar.updatePosition(dt);
         continue;
       }
-      this.showHp(id, r.avatar);
       if (pos.distanceToSquared(r.prev) > 1e-8) this.remotesMoving = true;
       r.avatar.setViewDistance(pos.distanceToSquared(camera.position), detailDistance);
       const vx = (r.avatar.position.x - r.prev.x) / Math.max(dt, 1e-3);
@@ -289,7 +276,6 @@ export class AvatarManager {
       this.localVel.set((p.x - this.localPrev.x) / Math.max(dt, 1e-3), 0, (p.z - this.localPrev.z) / Math.max(dt, 1e-3));
       this.localPrev.copy(p);
       this.place(this.local);
-      if (this.selfId) this.showHp(this.selfId, this.local);
       this.local.animate(dt, t, this.localVel.x, this.localVel.z);
     }
   }
@@ -299,6 +285,5 @@ export class AvatarManager {
     this.local = null;
     for (const r of this.remotes.values()) r.avatar.dispose();
     this.remotes.clear();
-    this.hp.clear();
   }
 }

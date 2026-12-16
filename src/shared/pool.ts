@@ -1,7 +1,5 @@
-import { RING } from './protocol';
-
 export const POOL = {
-  x: -RING.x, z: RING.z, halfX: 1.24, halfZ: 0.62, scale: 2.6,
+  x: 18, z: 3, halfX: 1.24, halfZ: 0.62, scale: 2.6,
   radius: 0.0285, pocketRadius: 0.063, rail: 0.09, height: 1.28,
 };
 

@@ -36,10 +36,10 @@
             </span>
             <h1>Lounge</h1>
           </div>
-          <p class="lead">Phòng nghe nhạc chung cho anh em. Mở link là vào, ai dán bài thì cả phòng cùng nghe.</p>
+          <p class="lead">Tạo phòng, mời bạn và cùng chọn nhạc. Mọi người nghe cùng một nhịp.</p>
           <button id="create-room" class="btn btn-primary btn-lg" type="button">Tạo phòng mới</button>
           <form id="join-code-form" class="row">
-            <input id="join-code" type="text" placeholder="Hoặc nhập mã phòng" autocomplete="off" maxlength="64" aria-label="Mã phòng" />
+            <input id="join-code" type="text" placeholder="Nhập mã hoặc link phòng" autocomplete="off" maxlength="64" aria-label="Mã phòng" />
             <button class="btn" type="submit">Vào</button>
           </form>
           <button class="btn btn-small graphics-open" type="button" data-graphics-open aria-label="Cài đặt đồ họa" aria-haspopup="dialog" aria-keyshortcuts="Escape" title="Cài đặt đồ họa (Esc)">⚙</button>
@@ -114,10 +114,10 @@
             <svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-3.3 0-8 1.7-8 5v1h16v-1c0-3.3-4.7-5-8-5z" /></svg>
             <span id="people-count">1</span>
           </div>
-          <button id="emote-open" class="btn btn-small emote-open" type="button" title="Động tác (F7)">
+          <button id="emote-open" aria-label="Động tác" class="btn btn-small emote-open" type="button" title="Động tác (F7)">
             <span aria-hidden="true">💃</span><span>Động tác</span><kbd>F7</kbd>
           </button>
-          <button id="mic-btn" class="btn btn-small mic-btn" type="button" title="Bật/tắt mic (M)" aria-pressed="false">
+          <button id="mic-btn" aria-label="Bật hoặc tắt mic" class="btn btn-small mic-btn" type="button" title="Bật/tắt mic (M)" aria-pressed="false">
             <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z" /></svg>
             <span id="mic-label">Mic</span><kbd>M</kbd>
           </button>
@@ -228,6 +228,7 @@
             <button class="icon-btn panel-close" data-close="chat-panel" type="button" aria-label="Đóng">✕</button>
           </div>
           <ol id="chat-list" class="chat-list" aria-live="polite"></ol>
+          <button id="chat-latest" class="btn btn-small" type="button" hidden>↓ Tin nhắn mới</button>
           <form id="chat-form" class="chat-form">
             <input id="chat-input" type="text" maxlength="200" placeholder="Nhấn Enter để chat…" autocomplete="off" aria-label="Tin nhắn" />
             <button class="icon-btn send" type="submit" aria-label="Gửi">

@@ -1,3 +1,4 @@
+import type { DanceAction, DanceState } from './dance';
 import type { CardTableView, TableAction } from './cardTable';
 import type { PoolAction, PoolState } from './pool';
 
@@ -151,8 +152,6 @@ export const ROOM_BOUNDS = { minX: ROOM.minX + 0.6, maxX: ROOM.maxX - 0.6, minZ:
 export function onStage(x: number, z: number): boolean {
   return x > STAGE.minX && x < STAGE.maxX && z > STAGE.minZ && z < STAGE.maxZ;
 }
-/** Boxing ring (square, raised). Punches inside it deal damage; outside they only shove. */
-export const RING = { x: -18, z: 3, half: 3.6, height: 0.5 } as const;
 /** The bar along the right wall: stand (or sit on a stool) in front of the counter to order. */
 export const BAR = { counterX: ROOM.maxX - 3.1, centerZ: -4.1, reach: 6.2, minZ: -8.6, maxZ: 0.3 } as const;
 export function atBar(x: number, z: number): boolean {
@@ -197,9 +196,6 @@ export const ACCESS_MODES = ['open', 'password', 'approve'] as const;
 export type AccessMode = (typeof ACCESS_MODES)[number];
 export type AccessRequest = { id: string; name: string; at: number };
 
-export function onRing(x: number, z: number): boolean {
-  return Math.abs(x - RING.x) < RING.half && Math.abs(z - RING.z) < RING.half;
-}
 /** Where the DJ stands, behind the booth on the stage (facing the crowd). */
 export const DJ_SPOT = { x: 0, z: -20.95 } as const;
 export const FIGHT = {
@@ -208,8 +204,6 @@ export const FIGHT = {
   cone: 0.3,
   cooldownMs: 420,
   hpMax: 100,
-  dmgMin: 9,
-  dmgMax: 16,
   koMs: 4000,
 } as const;
 /** Space: a jump in place (or while walking). Shown to everyone; it changes nothing on the server. */
@@ -236,7 +230,7 @@ export type Hit = {
   victimId: string;
   dirX: number;
   dirZ: number;
-  /** 0 outside the ring (a shove). */
+  /** Shoves deal zero damage. */
   damage: number;
   hp: number;
   ko: boolean;
@@ -350,6 +344,7 @@ export type RoomSnapshot = {
   /** Present the host's pending "may I come in" requests. */
   requests: AccessRequest[];
   rejoinToken: string;
+  dance?: DanceState;
   cards?: CardTableView;
   iceServers?: IceServer[];
 };
@@ -379,6 +374,7 @@ export type SearchHit = { mediaId: string; title: string; author: string; durati
 export type PlaylistAdded = { added: number; title: string; cut: 'playlist' | 'yours' | 'full' | null };
 
 export interface ClientToServerEvents {
+  'dance:act': (action: DanceAction, ack: (res: Ack) => void) => void;
   'cards:act': (action: TableAction, ack: (res: Ack) => void) => void;
   'pool:act': (action: PoolAction, ack: (res: Ack) => void) => void;
   'room:join': (req: JoinRequest, ack: (res: Ack<RoomSnapshot>) => void) => void;
@@ -432,6 +428,7 @@ export interface ClientToServerEvents {
 }
 
 export interface ServerToClientEvents {
+  'dance:state': (state: DanceState) => void;
   'cards:state': (state: CardTableView) => void;
   'pool:state': (state: PoolState) => void;
   'watch:media': (media: WatchMedia) => void;

@@ -1,0 +1,89 @@
+.dance-active #hud { visibility: hidden; }
+.dance-game {
+  position: fixed; inset: 0; z-index: 26; outline: none;
+  background: linear-gradient(#070519b3, transparent 23%, transparent 54%, #070519ed);
+  user-select: none; touch-action: manipulation; font-variant-numeric: tabular-nums;
+  --mint: #74ffdf; --gold: #ffdc79;
+}
+.dance-game button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+.dance-music, .dance-stats, .dance-ranks, .dance-exit, .dance-settings, .dance-deck {
+  position: absolute; border: 1px solid #ffffff29; border-radius: 18px;
+  background: linear-gradient(125deg,#211933f5,#100f23f7); box-shadow: 0 8px 26px #08021852;
+}
+.dance-music { left: var(--safe-l); top: var(--safe-t); width: min(27vw,310px); padding: 14px 18px; display: grid; gap: 4px; }
+.dance-music b, .dance-stats span { color: var(--mint); font-size: 12px; font-weight: 800; letter-spacing: .1em; }
+.dance-music strong, .dance-ranks span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dance-music span { color: #c2bcd9; font-size: 12px; }
+.dance-tempo { position: relative; min-width: 0; }
+.dance-tempo summary { cursor: pointer; color: var(--mint); font-size: 12px; padding: 4px 0; }
+.dance-tempo-menu {
+  position: absolute; z-index: 4; top: 100%; left: -6px; display: grid; gap: 6px;
+  width: 208px; padding: 12px; background: #17132b; border: 1px solid #716397;
+  border-radius: 14px; box-shadow: 0 12px 32px #08021899;
+}
+.dance-tempo-menu button {
+  display: flex; justify-content: space-between; padding: 12px 9px;
+  border: 1px solid #ffffff28; border-radius: 9px; background: #302948; font-size: 13px;
+}
+.dance-tempo-menu button:hover { border-color: var(--mint); }
+.dance-tempo-menu button[aria-pressed=true] { color: #112729; background: var(--mint); }
+.dance-tempo-menu small { color: #d0cbe5; font-size: 12px; line-height: 1.4; }
+.dance-stats { top: calc(var(--safe-t) + 112px); right: var(--safe-r); display: grid; text-align: center; min-width: 164px; padding: 8px 22px; }
+.dance-stats strong { font: italic 800 34px/1.2 system-ui; color: var(--gold); }
+.dance-exit, .dance-settings { right: var(--safe-r); padding: 11px 16px; }
+.dance-exit { top: var(--safe-t); }
+.dance-settings { top: calc(var(--safe-t) + 56px); font-size: 13px; cursor: pointer; z-index: 2; }
+.dance-settings input, .dance-settings small { display: block; margin-top: 8px; width: 170px; }
+.dance-ranks { top: calc(var(--safe-t) + 118px); left: var(--safe-l); width: min(22vw,235px); padding: 8px; margin: 0; font-size: 14px; }
+.dance-ranks li { display: grid; grid-template-columns: 1.4em 1fr auto; padding: 7px; border-radius: 9px; gap: 5px; }
+.dance-ranks b { color: var(--gold); }
+.dance-ranks .mine { background: #60ffe01c; color: var(--mint); }
+.dance-winner, .dance-grade { position: absolute; left: 50%; transform: translateX(-50%); text-align: center; color: var(--gold); text-shadow: 0 2px 8px #10051d; }
+.dance-winner { top: 17%; font-size: 13px; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dance-grade { bottom: 34%; font: italic 900 clamp(32px,5vw,76px)/1 system-ui; color: var(--mint); -webkit-text-stroke: 1px #172343; }
+.dance-grade[data-grade=PERFECT] { color: var(--gold); text-shadow: 0 4px #ce406b, 0 0 30px #ff407a; }
+.dance-grade[data-grade=MISS] { color: #ff779f; }
+.dance-deck { bottom: var(--safe-b); left: 50%; width: min(620px,95vw); transform: translateX(-50%); padding: 15px 24px; border-color: #a993e575; }
+.dance-level { display: block; text-align: center; font: italic 900 15px system-ui; letter-spacing: .1em; margin-bottom: 4px; color: var(--mint); }
+.dance-hint { font-size: 14px; text-align: center; color: #efeaff; font-weight: 600; }
+.dance-sequence, .dance-keys { display: flex; justify-content: center; gap: 8px; margin-top: 10px; }
+.dance-sequence span, .dance-keys button {
+  display: grid; place-items: center; min-width: 0; border-radius: 13px; width: 58px; height: 54px;
+  background: #342d52; border: 1px solid #716397; color: #fff; font: bold 32px/1 system-ui;
+  box-shadow: 0 4px #171226;
+}
+.dance-sequence .done { color: #12252a; background: var(--mint); border-color: #c3fff2; box-shadow: 0 3px #24988d,0 0 16px #48ffcd4d; }
+.dance-meter { height: 14px; margin: 21px 6px 16px; border-radius: 12px; background: repeating-linear-gradient(90deg,#ffffff38 0 2px,transparent 2px 10%), linear-gradient(90deg,#7451d8,#d44395 80%,#3d2952 80%); position: relative; }
+.dance-zone, .dance-cursor { position: absolute; top: -5px; bottom: -5px; border-radius: 6px; transform: translateX(-50%); }
+.dance-zone { left: 80%; width: var(--window, 6%); background: var(--gold); box-shadow: 0 0 15px #ffb44b9c; }
+.dance-cursor { left: 0; width: 100%; will-change: transform; }
+.dance-cursor::before { content: ''; display: block; height: 100%; border-radius: 5px; margin-left: -3px; width: 6px; background: white; box-shadow: 0 0 0 2px #2a153b,0 0 12px white; }
+.dance-keys button { height: 44px; font-size: 24px; background: #201938; }
+.dance-keys button:last-child { width: 130px; background: #ffca63; color: #291535; font-size: 17px; }
+.dance-keys button:active { transform: translateY(2px); }
+.waiting :is(.dance-meter,.dance-sequence,.dance-keys) { display: none; }
+@media (max-width: 720px) {
+  .dance-music { width: 48vw; padding: 10px; }
+  .dance-music strong, .dance-music span, .dance-music b { font-size: 11px; }
+  .dance-stats { top: calc(var(--safe-t) + 108px); min-width: 115px; padding: 5px 10px; }
+  .dance-stats strong { font-size: 24px; }
+  .dance-ranks { width: 36vw; top: calc(var(--safe-t) + 94px); font-size: 11px; max-height: 125px; overflow-y: auto; touch-action: pan-y; }
+  .dance-ranks li { padding: 3px; }
+  .dance-winner { top: 31%; width: 92%; max-width: 92%; }
+  .dance-deck { padding: 12px; }
+  .dance-sequence { gap: 4px; }
+  .dance-sequence span { height: 39px; font-size: 23px; border-radius: 9px; }
+  .dance-hint { font-size: 12px; }
+  .dance-grade { bottom: 30%; }
+}
+@media (max-height: 560px) {
+  .dance-deck { width: min(490px, 95vw); padding: 6px 14px; }
+  .dance-hint { font-size: 11px; }
+  .dance-meter { margin: 12px 0; height: 8px; }
+  .dance-sequence span { height: 30px; font-size: 22px; }
+  .dance-keys, .dance-sequence { margin-top: 5px; }
+  .dance-ranks { top: 105px; max-height: 90px; overflow: auto; font-size: 11px; }
+  .dance-grade { bottom: 42%; }
+  .dance-stats { top: 12px; right: 24%; min-width: 95px; padding: 4px; }
+  .dance-level { display: none; }
+}

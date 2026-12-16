@@ -1,3 +1,5 @@
+import type { DanceAction, DanceState } from '../shared/dance';
+import { DancePanel } from './ui/DancePanel';
 import type { CardTableView } from '../shared/cardTable';
 import { CardTablePanel } from './ui/CardTablePanel';
 import {
@@ -28,7 +30,7 @@ import {
   type WatchSide,
   type WatchStatus,
 } from '../shared/protocol';
-import { LoungeGame, type FrameRate, type GraphicsQuality } from './game/LoungeGame';
+import type { LoungeGame, FrameRate, GraphicsQuality } from './game/LoungeGame';
 import { setSfxVolume, unlockAudio } from './media/audio';
 import { VoiceChat } from './media/VoiceChat';
 import { SyncEngine } from './media/SyncEngine';
@@ -81,7 +83,9 @@ export class App {
     this.socket.timeout(4000).emit('cards:act', action, (error, result) => {
       done(error ? { ok: false, error: 'Mất kết nối với bàn bài' } : result);
     });
-  }, (text) => void this.sendChat(text));
+  }, (text) => void this.sendChat(text), (expanded) => {
+    if (this.lounge) this.lounge.pokerExpanded = expanded;
+  });
   private poolState: PoolState | null = null;
   private readonly poolPanel = new PoolPanel((action, done) => {
     this.socket.timeout(4000).emit('pool:act', action, (error, result) => {
@@ -91,6 +95,8 @@ export class App {
   (preview) => this.lounge?.pool.setPreview(preview),
   (power) => this.lounge?.pool.setPower(power));
   private readonly clock = new ClockSync(this.socket);
+  private danceState: DanceState | null = null;
+  private readonly dancePanel = new DancePanel(() => this.clock.now(), action => this.danceAction(action));
   private readonly sync: SyncEngine;
   private readonly video: StageVideo;
   private lounge: LoungeGame | null = null;
@@ -167,6 +173,7 @@ export class App {
     this.landing = new Landing((id, created) => {
       if (created) sessionStorage.setItem(CREATED_KEY, id);
       history.pushState(null, '', `/r/${id}`);
+      void this.setMinimal(this.minimal);
       this.route();
     });
     this.chat = new ChatPanel((text) => this.sendChat(text));
@@ -215,8 +222,8 @@ export class App {
     return this.minimal ? null : this.lounge;
   }
 
-  private createLounge(lounge: LoungeBuild): LoungeGame {
-    const game = new LoungeGame($('#stage-host'), this.video, {
+  private createLounge(lounge: LoungeBuild, Game: typeof LoungeGame): LoungeGame {
+    const game = new Game($('#stage-host'), this.video, {
       onLocalMove: (x, z) => {
         const self = this.state?.members.find((member) => member.id === this.state?.selfId);
         if (self) Object.assign(self, { x, z });
@@ -241,6 +248,12 @@ export class App {
       onDjClaim: () => this.socket.emit('dj:claim'),
       onDjLeave: () => this.socket.emit('dj:leave'),
       onBarMenu: () => this.openDrinkMenu(),
+      onDance: () => {
+        this.wheel.close();
+        this.cardPanel.close();
+        this.poolPanel.close();
+        this.danceAction({ type: 'join' });
+      },
       onCardMenu: () => {
         this.wheel.close();
         this.poolPanel.close();
@@ -287,12 +300,12 @@ export class App {
 
   private async setMinimal(minimal: boolean): Promise<void> {
     const request = ++this.viewRequest;
-    if (!minimal && !this.lounge) {
+    if (!minimal && !this.lounge && this.roomFromPath()) {
       try {
         this.loungeLoad ??= import('./world/loadLounge').then(({ loadLounge }) => loadLounge());
-        const lounge = await this.loungeLoad;
+        const [lounge, { LoungeGame }] = await Promise.all([this.loungeLoad, import('./game/LoungeGame')]);
         if (request !== this.viewRequest) return;
-        this.lounge = this.createLounge(lounge);
+        this.lounge = this.createLounge(lounge, LoungeGame);
       } catch {
         if (request !== this.viewRequest) return;
         this.loungeLoad = null;
@@ -321,6 +334,7 @@ export class App {
         this.lounge.avatars.sync(s.members, s.hostId);
         this.lounge.setDj(s.djId);
         this.lounge.setCardTable(this.cardState);
+        this.lounge.setDance(this.danceState, s.selfId);
       }
       this.refreshWatchScreens();
       this.lounge.setItem(this.stageItem);
@@ -332,6 +346,7 @@ export class App {
   }
 
   private syncGraphicsSettings(): void {
+    document.body.dataset.graphics = this.graphics;
     $<HTMLInputElement>('#minimal-toggle').checked = this.minimal;
     $<HTMLInputElement>(`#graphics-quality input[value="${this.graphics}"]`).checked = true;
     this.syncFrameRateControl();
@@ -389,6 +404,7 @@ export class App {
     this.updatePool(null);
     this.cardPanel.close();
     this.updateCards(null);
+    this.updateDance(null);
     this.watchingSofa = null;
     this.sofaController = null;
     this.refreshWatchScreens();
@@ -463,6 +479,21 @@ export class App {
     this.poolPanel.sync(state, this.state?.selfId ?? null);
   }
 
+  private danceAction(action: DanceAction) {
+    if (!this.socket.connected) return;
+    this.socket.timeout(4000).emit('dance:act', action, (err, res) => {
+      if (err) toast('Mất kết nối với sàn nhảy', 'error');
+      else if (!res.ok) toast(res.error, 'error');
+    });
+  }
+
+  private updateDance(state: DanceState | null) {
+    this.danceState = state;
+    const selfId = this.state?.selfId ?? '';
+    this.lounge?.setDance(state, selfId);
+    this.dancePanel.sync(state, selfId);
+  }
+
   private updateCards(view: CardTableView | null): void {
     this.cardState = view;
     this.cardPanel.sync(view);
@@ -499,6 +530,7 @@ export class App {
     const self = snap.members.find((m) => m.id === snap.selfId);
     if (self) this.game?.setSelf(self);
     this.updateCards(snap.cards ?? null);
+    this.updateDance(snap.dance ?? null);
     this.voice.setSelf(snap.selfId, snap.iceServers);
     this.onMembers(snap.members, snap.hostId);
     this.onDj(snap.djId);
@@ -542,9 +574,11 @@ export class App {
     });
     s.on('disconnect', () => {
       this.updateCards(null);
+      this.updateDance(null);
       this.disconnectedAt = Date.now();
       if (this.state && !this.kickedOut) toast('Mất kết nối, đang nối lại…', 'error');
     });
+    s.on('dance:state', state => { if (this.state) this.updateDance(state); });
     s.on('cards:state', (view) => { if (this.state) this.updateCards(view); });
     s.on('pool:state', (state) => { if (this.state) this.updatePool(state); });
     s.on('mic', ({ memberId, on }) => {
@@ -1306,6 +1340,7 @@ export class App {
       localStorage.setItem(GRAPHICS_KEY, this.graphics);
       localStorage.removeItem(AUTO_GRAPHICS_KEY);
       this.lounge?.setQuality(this.graphics);
+      this.syncGraphicsSettings();
     });
     // collapsible panels, remembered across visits
     try {
@@ -1450,6 +1485,23 @@ export class App {
     document.querySelectorAll<HTMLElement>('[data-close]').forEach((b) =>
       b.addEventListener('click', () => $(`#${b.dataset.close}`).classList.remove('open')),
     );
+    // Swipe only from the header so scrolling the list never dismisses it.
+    for (const head of document.querySelectorAll<HTMLElement>('.panel-head')) {
+      const panel = head.closest<HTMLElement>('.panel')!;
+      let startY: number | null = null;
+      head.addEventListener('pointerdown', (event) => {
+        if (!event.isPrimary || event.pointerType !== 'touch' || !panel.classList.contains('open') ||
+            (event.target as Element).closest('button') || !matchMedia('(max-width: 760px)').matches) return;
+        head.setPointerCapture(event.pointerId);
+        startY = event.clientY;
+      });
+      head.addEventListener('pointerup', (event) => {
+        if (startY === null || !head.hasPointerCapture(event.pointerId)) return;
+        if (event.clientY - startY > 48) panel.classList.remove('open');
+        startY = null;
+      });
+      head.addEventListener('lostpointercapture', () => { startY = null; });
+    }
     // Keep keyboard focus from leaking movement keys into the world while typing.
     document.addEventListener('focusin', (e) => {
       const t = e.target as HTMLElement;

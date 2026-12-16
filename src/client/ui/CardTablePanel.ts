@@ -2,7 +2,7 @@ import { CARD_GAMES, cardLabel, rank, suit, type Card, type CardMode, type CardM
 import type { Ack, ChatMessage } from '../../shared/protocol';
 import { legalTienCombo, suggestTien, tienCombo } from '../../shared/tienLenRules';
 import { copyStyles } from './dom';
-import { PokerTable } from './PokerTable';
+import type { PokerTable } from './PokerTable';
 
 const MOVE_TEXT: Record<CardMove['type'], string> = {
   fold: 'Bỏ bài', check: 'Xem', call: 'Theo', raise: 'Tố', allIn: 'Tất tay',
@@ -56,14 +56,21 @@ export class CardTablePanel {
   private view: CardTableView | null = null;
   private pending = false;
   private readonly compact = window.matchMedia('(max-width: 700px) and (orientation: portrait)');
-  private readonly poker: PokerTable;
+  private poker?: PokerTable;
+  private pokerRequested = false;
+  private readonly recentChat: ChatMessage[] = [];
   /** Document Picture-in-Picture window the panel currently lives in, if any. */
   private pipWindow: Window | null = null;
   private readonly onKey = (event: KeyboardEvent) => {
     if (this.root.hidden || event.code !== 'Escape') return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (this.view?.mode === 'poker' && this.poker.dismiss()) return;
+    if (this.view?.mode === 'poker' && this.poker?.dismiss()) return;
+    if (this.root.classList.contains('ct-expanded')) {
+      this.setExpanded(false);
+      this.render();
+      return;
+    }
     // In the floating window Esc only closes popovers; leaving it is the window's own close button.
     if (!this.pipWindow) this.close();
   };
@@ -72,20 +79,9 @@ export class CardTablePanel {
 
   constructor(
     private readonly send: (action: TableAction, done: (result: Ack) => void) => void,
-    sendChat: (text: string) => void,
+    private readonly sendChat: (text: string) => void,
+    private readonly onExpand: (expanded: boolean) => void,
   ) {
-    this.poker = new PokerTable({
-      act: (action) => this.act(action),
-      close: () => this.close(),
-      chat: sendChat,
-      autoAction: (call, chips) => this.autoAction(call, chips),
-      configure: (view) => this.configurable(view) ? this.configure(view) : null,
-      pip: {
-        supported: typeof window.documentPictureInPicture?.requestWindow === 'function',
-        isOpen: () => this.pipWindow !== null,
-        toggle: () => void this.togglePip(),
-      },
-    });
     this.root.id = 'card-table-panel';
     this.root.setAttribute('role', 'dialog');
     this.root.hidden = true;
@@ -103,8 +99,14 @@ export class CardTablePanel {
     this.compact.addEventListener('change', () => { if (!this.root.hidden) this.render(); });
     window.addEventListener('keydown', this.onKey, true);
     new ResizeObserver(() => {
-      this.poker.fit();
+      this.poker?.fit();
     }).observe(this.root);
+  }
+
+  private setExpanded(expanded: boolean): void {
+    if (this.root.classList.contains('ct-expanded') === expanded) return;
+    this.root.classList.toggle('ct-expanded', expanded);
+    this.onExpand(expanded);
   }
 
   open(): void {
@@ -117,6 +119,7 @@ export class CardTablePanel {
   close(): void {
     if (this.root.hidden) return;
     this.root.hidden = true;
+    this.setExpanded(false);
     this.clearAuto();
     this.selected.clear();
     this.pipWindow?.close();
@@ -169,7 +172,7 @@ export class CardTablePanel {
     if (!pip) return;
     let win: Window;
     try {
-      win = await pip.requestWindow({ width: 760, height: 428 });
+      win = await pip.requestWindow({ width: 640, height: 360 });
     } catch {
       this.alert.textContent = 'Không mở được cửa sổ nổi';
       return;
@@ -180,7 +183,7 @@ export class CardTablePanel {
     this.root.classList.add('ct-floating');
     win.document.body.append(this.root);
     win.addEventListener('keydown', this.onKey, true);
-    win.addEventListener('resize', () => this.poker.fit());
+    win.addEventListener('resize', () => this.poker?.fit());
     win.addEventListener('pagehide', () => this.leavePip(win), { once: true });
     this.render();
   }
@@ -196,7 +199,11 @@ export class CardTablePanel {
 
   /** Room chat, mirrored into the poker table's log. */
   chat(msg: ChatMessage): void {
-    this.poker.chat(msg);
+    if (this.poker) this.poker.chat(msg);
+    else {
+      this.recentChat.push(msg);
+      if (this.recentChat.length > 12) this.recentChat.shift();
+    }
   }
 
   private button(label: string, run: () => void, disabled = false, className = ''): HTMLButtonElement {
@@ -210,6 +217,7 @@ export class CardTablePanel {
   private act(action: TableAction): void {
     if (this.pending) return;
     this.clearAuto();
+    const leavePoker = action.type === 'leave' && this.view?.mode === 'poker';
     this.pending = true;
     this.root.classList.add('ct-pending');
     this.alert.textContent = '';
@@ -217,6 +225,7 @@ export class CardTablePanel {
       this.pending = false;
       this.root.classList.remove('ct-pending');
       this.alert.textContent = ack.ok ? '' : ack.error;
+      if (ack.ok && leavePoker) this.close();
       if (ack.ok && action.type === 'move') this.selected.clear();
       if (!this.root.hidden && ack.ok && action.type === 'move') this.render();
     });
@@ -226,18 +235,53 @@ export class CardTablePanel {
     return !view.active && (view.ownSeat !== null || view.seats.every((seat) => !seat.occupied));
   }
 
+  private async loadPoker(): Promise<void> {
+    this.pokerRequested = true;
+    try {
+      const { PokerTable } = await import('./PokerTable');
+      this.poker = new PokerTable({
+        act: (action) => this.act(action),
+        close: () => this.close(),
+        chat: this.sendChat,
+        expanded: () => this.root.classList.contains('ct-expanded'),
+        expand: () => {
+          this.setExpanded(!this.root.classList.contains('ct-expanded'));
+          this.render();
+        },
+        autoAction: (call, chips) => this.autoAction(call, chips),
+        configure: (view) => this.configurable(view) ? this.configure(view) : null,
+        pip: {
+          supported: typeof window.documentPictureInPicture?.requestWindow === 'function',
+          isOpen: () => this.pipWindow !== null,
+          toggle: () => void this.togglePip(),
+        },
+      });
+      for (const msg of this.recentChat) this.poker.chat(msg);
+      this.recentChat.length = 0;
+    } catch {
+      // The compact table supports the same moves if the optional artwork fails to load.
+      this.alert.textContent = 'Không tải được giao diện Poker. Đang dùng bàn gọn.';
+      return;
+    }
+    if (!this.root.hidden) this.render();
+  }
+
   private render(): void {
     const view = this.view;
     const focused = this.root.ownerDocument.activeElement;
     const focus = focused && this.body.contains(focused) ? focused.getAttribute('data-focus') : null;
     const poker = view?.mode === 'poker' && (this.pipWindow !== null || !this.compact.matches);
-    this.root.classList.toggle('ct-poker', poker);
-    if (view && poker) {
+    if (!poker || this.pipWindow) this.setExpanded(false);
+    if (view) this.root.dataset.mode = view.mode;
+    else delete this.root.dataset.mode;
+    this.root.classList.toggle('ct-your-turn', !!view?.active && view.round?.turn === view.ownSeat && view.options.actions.length > 0);
+    if (poker && !this.poker && !this.pokerRequested) void this.loadPoker();
+    this.root.classList.toggle('ct-poker', poker && !!this.poker);
+    if (view && poker && this.poker) {
       // Hold'em gets the full-screen table; it owns its own header, seats and controls.
       this.heading.replaceChildren();
       if (this.body.firstChild !== this.poker.root) this.body.replaceChildren(this.poker.root);
       this.poker.render(view);
-      this.poker.fit();
       if (focus) [...this.body.querySelectorAll<HTMLElement>('[data-focus]')]
         .find((item) => item.dataset.focus === focus)?.focus({ preventScroll: true });
       return;
@@ -252,8 +296,6 @@ export class CardTablePanel {
     const { mode, seats, ownSeat, active, round, options } = view;
     const occupied = seats.filter((seat) => seat.id).length;
     const yourTurn = active && round?.turn === ownSeat && options.actions.length > 0;
-    this.root.classList.toggle('ct-your-turn', yourTurn);
-    this.root.dataset.mode = mode;
 
     // Heading: game, seat count, and the live phase.
     const titleRow = el('div', 'ct-title-row');

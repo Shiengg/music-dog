@@ -42,6 +42,7 @@ test('the west table can be approached, played and left through the room UI', as
   };
   try {
     await page.goto('/r/' + roomId + '?debug', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#join-name')).toBeFocused();
     await page.locator('#join-name').fill('An');
     await page.locator('#join-submit').click();
     await expect(page.locator('#hud')).toBeVisible();
@@ -137,6 +138,17 @@ test('the west table can be approached, played and left through the room UI', as
       await page.setViewportSize({ width: 1152, height: 760 });
     }
     await expect(panel.locator('.pk-sliderbox')).toBeVisible();
+    const normalWidth = (await panel.boundingBox())!.width;
+    expect(normalWidth).toBeLessThanOrEqual(692);
+    await panel.getByRole('button', { name: 'Phóng to bàn' }).click();
+    expect((await panel.boundingBox())!.width).toBeGreaterThan(normalWidth);
+    if (artifacts) {
+      await page.waitForTimeout(450);
+      await capture('03-expanded');
+    }
+    await page.keyboard.press('Escape');
+    await expect(panel.getByRole('button', { name: 'Phóng to bàn' })).toBeVisible();
+    expect((await panel.boundingBox())!.width).toBeCloseTo(normalWidth);
     await panel.getByRole('button', { name: 'Pot', exact: true }).click();
     await expect(panel.locator('input.pk-amount')).toHaveValue('6');
     await expect(panel.locator('.pk-slider')).toHaveValue('6');
@@ -160,6 +172,8 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.locator('[data-focus=act-call]').click();
     await guestMove({ type: 'check' });
     await expect(panel).toContainText('Flop');
+    const firstCard = await panel.locator('.pk-board .pk-card').first().elementHandle();
+    await expect(panel.locator('.pk-board .pk-card:not(.pk-slot)')).toHaveCount(3);
     const limit = panel.getByLabel('Giới hạn theo');
     await expect(limit).toHaveValue('0');
     await panel.getByText('Tự xem', { exact: true }).click();
@@ -167,11 +181,18 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.getByText('Tự xem', { exact: true }).click();
     await guestMove({ type: 'check' });
     await expect(panel).toContainText('Turn');
+    expect(await firstCard!.evaluate(card => card.isConnected)).toBe(true);
+    await expect(panel.locator('.pk-board .pk-card:not(.pk-slot)')).toHaveCount(4);
     await limit.fill('4');
     await panel.getByText('Tự xem / theo', { exact: true }).click();
     await guestMove({ type: 'raise', amount: 4 });
     await expect(panel).toContainText('River');
     await expect(panel.locator('.pk-pot b')).toHaveText('12');
+    await expect(panel.locator('.pk-board .pk-card:not(.pk-slot)')).toHaveCount(5);
+    if (artifacts) {
+      await page.waitForTimeout(350);
+      await capture('05-river');
+    }
     await limit.fill('2');
     await panel.getByText('Tự xem / theo', { exact: true }).click();
     await guestMove({ type: 'raise', amount: 6 });
@@ -181,6 +202,13 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.getByRole('button', { name: 'Bỏ bài', exact: true }).click();
     await expect(panel).toContainText('Kết quả');
     await expect(panel.locator('.pk-log')).toContainText('Bình +');
+    // Refill two action tokens for the extra leave and rejoin.
+    await page.waitForTimeout(1000);
+    await panel.locator('[data-focus=leave-bar]').click();
+    await expect(panel).toBeHidden();
+    await page.locator('#interact').click();
+    await panel.getByRole('button', { name: 'Ghế 1 · Ngồi' }).click();
+    await expect(panel.locator('.pk-me .pk-plate')).toBeVisible();
     await panel.getByRole('button', { name: 'Tùy chọn bàn' }).click();
     await panel.getByLabel('Trò chơi').selectOption('xiDach');
     await panel.getByRole('button', { name: 'Đổi bàn' }).click();
@@ -237,6 +265,7 @@ test('ten players and a spectator receive the correct socket-scoped Hold’em vi
       await context.route('https://www.youtube.com/iframe_api', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
       observer = await context.newPage();
       await observer.goto('/r/' + roomId + '?debug', { waitUntil: 'domcontentloaded' });
+      await expect(observer.locator('#join-name')).toBeFocused();
       await observer.locator('#join-name').fill('Khán giả');
       await observer.locator('#join-submit').click();
       await expect(observer.locator('#hud')).toBeVisible();
@@ -273,6 +302,10 @@ test('ten players and a spectator receive the correct socket-scoped Hold’em vi
       const clean = await observer.addStyleTag({ content: '#hud, #debug { visibility: hidden !important; }' });
       await observer.screenshot({ path: artifacts + '/06-full-ring-live.png' });
       await clean.evaluate((node) => { node.parentNode?.removeChild(node); });
+      await observer.locator('#interact').click();
+      await observer.getByRole('button', { name: 'Phóng to bàn' }).click();
+      await expect(observer.locator('.pk-seat')).toHaveCount(10);
+      await observer.screenshot({ path: artifacts + '/07-full-panel.png' });
     }
   } finally {
     clients.forEach((socket) => socket.disconnect());

@@ -16,6 +16,7 @@ export class QueuePanel {
   /** Host or current DJ: may remove any item and move items to the front. */
   private canManage = false;
   private items: QueueItem[] = [];
+  private rows = new Map<string, { signature: string; node: HTMLElement }>();
 
   constructor(
     private readonly onAdd: (url: string) => Promise<boolean>,
@@ -129,6 +130,7 @@ export class QueuePanel {
   }
 
   setIdentity(selfId: string, canManage: boolean): void {
+    if (this.selfId === selfId && this.canManage === canManage) return;
     this.selfId = selfId;
     this.canManage = canManage;
     this.render(this.items);
@@ -142,56 +144,76 @@ export class QueuePanel {
     const batchSize = new Map<string, number>();
     for (const q of items) if (q.batch) batchSize.set(q.batch.id, (batchSize.get(q.batch.id) ?? 0) + 1);
     const headed = new Set<string>();
-    this.list.replaceChildren(
-      ...items.flatMap((item, index) => {
-        const rows: HTMLElement[] = [];
-        const b = item.batch;
-        if (b && !headed.has(b.id) && (batchSize.get(b.id) ?? 0) > 1) {
-          headed.add(b.id);
-          rows.push(this.batchHeader(b.id, b.title, batchSize.get(b.id)!, item));
-        }
-        const li = el('li', 'queue-item');
-        const img = el('img');
-        img.alt = '';
-        img.loading = 'lazy';
-        img.referrerPolicy = 'no-referrer';
-        if (item.thumbnail) img.src = item.thumbnail;
-        const text = el('div', 'qi-text');
-        text.appendChild(el('span', 'qi-title', item.title));
-        const sub = el('span', 'qi-sub');
-        sub.append(el('span', `src ${item.source}`, sourceLabel(item.source)));
-        if (item.live) sub.append(el('span', 'src live', 'TRỰC TIẾP'));
-        if (item.audio) {
-          const chip = el('span', 'src mix-ready', 'AutoMix');
-          chip.title = 'Đã phân tích nhịp, sẵn sàng phối chuyển bài';
-          sub.append(chip);
-        }
-        sub.append(document.createTextNode(` · ${item.addedByName}`));
-        text.appendChild(sub);
-        li.append(img, text);
-        const actions = el('div', 'qi-actions');
-        if (this.canManage && index > 0) {
-          const up = el('button', 'icon-btn', '⬆');
-          up.type = 'button';
-          up.title = 'Phát bài này tiếp theo';
-          up.setAttribute('aria-label', `Đưa ${item.title} lên đầu`);
-          up.addEventListener('click', () => this.onPromote(item.id));
-          actions.appendChild(up);
-        }
-        {
-          // Anyone can drop a track that hasn't played yet (the room sees who did).
-          const rm = el('button', 'icon-btn', '✕');
-          rm.type = 'button';
-          rm.title = item.addedBy === this.selfId ? 'Bỏ bài của bạn' : `Bỏ bài này (${item.addedByName} chọn)`;
-          rm.setAttribute('aria-label', `Bỏ ${item.title} khỏi hàng đợi`);
-          rm.addEventListener('click', () => this.onRemove(item.id));
-          actions.appendChild(rm);
-        }
-        li.appendChild(actions);
-        rows.push(li);
-        return rows;
-      }),
-    );
+    const next = new Map<string, { signature: string; node: HTMLElement }>();
+    const place = (key: string, signature: string, create: () => HTMLElement) => {
+      const previous = this.rows.get(key);
+      const row = previous?.signature === signature ? previous : { signature, node: create() };
+      next.set(key, row);
+    };
+    items.forEach((item, index) => {
+      const batch = item.batch;
+      const count = batch && batchSize.get(batch.id);
+      if (batch && count && count > 1 && !headed.has(batch.id)) {
+        headed.add(batch.id);
+        place('batch:' + batch.id, JSON.stringify([batch.title, count, item.addedByName, item.addedBy === this.selfId]),
+          () => this.batchHeader(batch.id, batch.title, count, item));
+      }
+      const promote = this.canManage && index > 0;
+      const signature = JSON.stringify([item.title, item.thumbnail, item.source, !!item.live, !!item.audio,
+        item.addedByName, item.addedBy === this.selfId, promote]);
+      place('item:' + item.id, signature, () => this.trackRow(item, promote));
+    });
+    for (const [key, row] of this.rows) {
+      if (next.get(key) !== row) row.node.remove();
+    }
+    let cursor = this.list.firstElementChild;
+    for (const { node } of next.values()) {
+      if (node !== cursor) this.list.insertBefore(node, cursor);
+      else cursor = cursor.nextElementSibling;
+    }
+    this.rows = next;
+  }
+
+  private trackRow(item: QueueItem, promote: boolean): HTMLElement {
+    const li = el('li', 'queue-item');
+    const img = el('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.referrerPolicy = 'no-referrer';
+    if (item.thumbnail) img.src = item.thumbnail;
+    const text = el('div', 'qi-text');
+    text.appendChild(el('span', 'qi-title', item.title));
+    const sub = el('span', 'qi-sub');
+    sub.append(el('span', `src ${item.source}`, sourceLabel(item.source)));
+    if (item.live) sub.append(el('span', 'src live', 'TRỰC TIẾP'));
+    if (item.audio) {
+      const chip = el('span', 'src mix-ready', 'AutoMix');
+      chip.title = 'Đã phân tích nhịp, sẵn sàng phối chuyển bài';
+      sub.append(chip);
+    }
+    sub.append(document.createTextNode(` · ${item.addedByName}`));
+    text.appendChild(sub);
+    li.append(img, text);
+    const actions = el('div', 'qi-actions');
+    if (promote) {
+      const up = el('button', 'icon-btn', '⬆');
+      up.type = 'button';
+      up.title = 'Phát bài này tiếp theo';
+      up.setAttribute('aria-label', `Đưa ${item.title} lên đầu`);
+      up.addEventListener('click', () => this.onPromote(item.id));
+      actions.appendChild(up);
+    }
+    {
+      // Anyone can drop a track that hasn't played yet (the room sees who did).
+      const rm = el('button', 'icon-btn', '✕');
+      rm.type = 'button';
+      rm.title = item.addedBy === this.selfId ? 'Bỏ bài của bạn' : `Bỏ bài này (${item.addedByName} chọn)`;
+      rm.setAttribute('aria-label', `Bỏ ${item.title} khỏi hàng đợi`);
+      rm.addEventListener('click', () => this.onRemove(item.id));
+      actions.appendChild(rm);
+    }
+    li.appendChild(actions);
+    return li;
   }
 
   private batchHeader(id: string, title: string, count: number, first: QueueItem): HTMLElement {

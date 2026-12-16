@@ -119,6 +119,17 @@ describe.each(layouts)('%s at %i seats', (mode, capacity) => {
   });
 });
 
+it('keeps the former boxing area walkable in the prebuilt lounge', () => {
+  const source = readFileSync(new URL('../../src/client/world/lounge.scene.bin', import.meta.url));
+  const { layout } = JSON.parse(gunzipSync(source).toString()) as { layout: { colliders: Box[] } };
+  const furniture = [...layout.colliders, ...CARD_TABLE_COLLIDERS];
+  for (let x = -22; x <= -14; x += 0.25) {
+    for (let z = -1; z <= 7; z += 0.25) {
+      expect(hit(furniture, x, z)).toBe(false);
+    }
+  }
+});
+
 it('drops a disconnected player from the table: the hand folds, the seat frees, and rejoining starts as a spectator', () => {
   const room = new Room('cards', () => {});
   disposables.push(room);

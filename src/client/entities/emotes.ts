@@ -206,7 +206,7 @@ export function emotePose(id: EmoteId, t: number, p: Pose): void {
 // Breakdance: a real b-boy round instead of one tilted spin.
 // toprock → drop → footwork circle → kick up → headspin → flip down → baby freeze → pop up
 const BREAK = { top: 1.4, drop: 1.8, foot: 3.4, kick: 3.8, spin: 5.2, land: 5.6, freeze: 6.6 };
-const BREAK_CYCLE = 7.0;
+export const BREAK_CYCLE = 7.0;
 const tmpA = neutral();
 const tmpB = neutral();
 

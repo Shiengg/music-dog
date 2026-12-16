@@ -39,3 +39,12 @@ export function copyStyles(doc: Document): void {
     }
   }
 }
+
+/** Shared by the room and picture-in-picture players. */
+export function showProgress(fill: HTMLElement, pos: HTMLElement, dur: HTMLElement,
+  ratio: number, elapsed: string, total: string): void {
+  const transform = `scaleX(${Math.min(1, Math.max(0, ratio))})`;
+  if (fill.style.transform !== transform) fill.style.transform = transform;
+  if (pos.textContent !== elapsed) pos.textContent = elapsed;
+  if (dur.textContent !== total) dur.textContent = total;
+}
