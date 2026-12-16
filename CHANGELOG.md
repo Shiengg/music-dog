@@ -7,6 +7,32 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [1.14.0] - 2026-12-16
+
+### Playback
+
+- AutoMix prepares up to four queued links and gives browsers four seconds to load the next track. The outgoing deck holds its volume while the next player buffers at the start of a fade.
+- Small timing differences are corrected with playback speed where supported. The player waits for persistent drift before seeking and spaces automatic seeks at least eight seconds apart on a track.
+- If a prepared stream fails or stalls for eight seconds, the affected listener switches to the original embedded player at the current room position. Older clients can still trigger a shared fallback by majority.
+- Minute summaries in the backend logs track buffering, clock drift, playback corrections, reconnects, network latency and server load. The summaries use random session and room identifiers.
+
+### Card tables
+
+- The larger, centered dialog gives seats, wagers and community cards separate space. Poker players can queue a single check or a call up to a chosen amount.
+- Rejoining the same room in the same browser restores the reserved seat and hand within 90 seconds. Turn timers keep running. Vacated seats clear the previous player's name.
+
+## [1.13.0] - 2026-12-16
+
+### Changed
+
+- In 8-ball, tap a ball to aim at its center or drag for a cut shot. Use the curved arrows to fine-tune the angle, set a steady power level, then press **Đánh** or Space. The overhead view shows the stripes and extends the target ball's guide to the next obstacle.
+- Boxing prompts now check facing and reach. The punch button fades during recovery.
+
+### Added
+
+- Tiến Lên can suggest a legal play using your selected cards. Use **Bỏ chọn** to clear the selection.
+- Hold’em offers half-pot and pot-sized raises when legal. Xì Dách explains when you can stand.
+
 ## [1.12.0] - 2026-12-12
 
 ### Changed

@@ -24,7 +24,6 @@ export class CardTable {
   private lastDealer = -1;
   private joined = 0;
   private lastWinner: number | null = null;
-  private resultNames = new Map<number, string>();
 
   constructor(private readonly changed: () => void) {}
 
@@ -43,12 +42,13 @@ export class CardTable {
     const round = this.round;
     const seats: CardSeatView[] = Array.from({ length: this.capacity }, (_, seat) => {
       const occupant = this.occupants.get(seat);
+      if (!occupant) return { seat, id: null, name: '', occupied: false, ready: false, count: 0 };
       const poker = round instanceof Poker ? round.players.get(seat) : undefined;
       const hand = round?.hands.get(seat) ?? [];
       return {
-        seat, id: occupant?.id ?? null, name: occupant?.name ?? this.resultNames.get(seat) ?? '',
-        occupied: Boolean(occupant), ready: occupant?.ready ?? false, count: hand.length,
-        chips: this.mode === 'poker' ? (this.active ? poker?.chips : occupant?.chips ?? poker?.chips) : undefined,
+        seat, id: occupant.id, name: occupant.id ? occupant.name : '',
+        occupied: true, reserved: Boolean(occupant.token), ready: occupant.ready, count: hand.length,
+        chips: this.mode === 'poker' ? (this.active ? poker?.chips : occupant.chips) : undefined,
         committed: poker?.total, folded: poker?.folded, revealed: round?.revealed.has(seat) ? [...hand] : undefined,
       };
     });
@@ -127,7 +127,6 @@ export class CardTable {
 
   private clearRound(): void {
     this.round = null;
-    this.resultNames.clear();
   }
 
   private start(): void {
@@ -149,7 +148,6 @@ export class CardTable {
       this.lastDealer = dealer.joined;
       this.round = new XiDach(seats, 0);
     }
-    this.resultNames = new Map(seats.map((seat) => [seat, this.occupants.get(seat)!.name]));
     this.active = true;
   }
 

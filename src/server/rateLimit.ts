@@ -29,6 +29,7 @@ export function createLimits() {
     add: new TokenBucket(3, 0.2),
     search: new TokenBucket(5, 0.5),
     action: new TokenBucket(6, 2),
+    metrics: new TokenBucket(3, 1 / 30),
     ping: new TokenBucket(10, 2),
     // offers/answers + a burst of ICE candidates per peer
     signal: new TokenBucket(200, 40),

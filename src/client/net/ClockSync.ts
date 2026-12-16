@@ -11,6 +11,7 @@ export class ClockSync {
   private timer: ReturnType<typeof setInterval> | null = null;
   offset = 0;
   rtt = 0;
+  latestRtt = 0;
 
   constructor(private readonly socket: LoungeSocket) {}
 
@@ -34,6 +35,7 @@ export class ClockSync {
       if (sample) this.samples.push(sample);
       await new Promise((r) => setTimeout(r, 120));
     }
+    this.latestRtt = this.samples.at(-1)?.rtt ?? 0;
     const cutoff = Date.now() - 5 * 60_000;
     this.samples = this.samples.filter((s) => s.at > cutoff).slice(-24);
     const best = this.samples.reduce<Sample | null>((b, s) => (!b || s.rtt < b.rtt ? s : b), null);

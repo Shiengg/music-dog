@@ -1,6 +1,6 @@
 import { CARD_GAMES, cardLabel, rank, suit, type Card, type CardMode, type CardMove, type CardSeatView, type CardTableView, type TableAction } from '../../shared/cardTable';
 import type { Ack, ChatMessage } from '../../shared/protocol';
-import { beatsTien, tienCombo } from '../../shared/tienLenRules';
+import { legalTienCombo, suggestTien, tienCombo } from '../../shared/tienLenRules';
 import { copyStyles } from './dom';
 import { PokerTable } from './PokerTable';
 
@@ -46,30 +46,6 @@ function hue(key: string): string {
   return AVATAR_HUES[hash % AVATAR_HUES.length];
 }
 
-/** Equal arc-length points on an ellipse with the given width/height ratio, starting at the bottom and running clockwise. */
-function ellipsePoints(count: number, ratio: number): { x: number; y: number }[] {
-  const steps = 720;
-  const lengths = [0];
-  const at = (t: number) => ({ x: Math.cos(t), y: Math.sin(t) });
-  const start = Math.PI / 2;
-  for (let i = 1; i <= steps; i++) {
-    const a = at(start + ((i - 1) / steps) * Math.PI * 2);
-    const b = at(start + (i / steps) * Math.PI * 2);
-    lengths.push(lengths[i - 1] + Math.hypot((b.x - a.x) * ratio, b.y - a.y));
-  }
-  const total = lengths[steps];
-  const points: { x: number; y: number }[] = [];
-  let i = 0;
-  for (let k = 0; k < count; k++) {
-    const target = (k / count) * total;
-    while (lengths[i + 1] < target) i++;
-    const span = lengths[i + 1] - lengths[i] || 1;
-    const t = start + ((i + (target - lengths[i]) / span) / steps) * Math.PI * 2;
-    points.push(at(t));
-  }
-  return points;
-}
-
 export class CardTablePanel {
   private readonly root = document.createElement('section');
   private readonly body = document.createElement('div');
@@ -79,7 +55,6 @@ export class CardTablePanel {
   private seenHand = new Set<Card>();
   private view: CardTableView | null = null;
   private pending = false;
-  private tableEl: HTMLElement | null = null;
   private readonly poker: PokerTable;
   /** Document Picture-in-Picture window the panel currently lives in, if any. */
   private pipWindow: Window | null = null;
@@ -91,6 +66,9 @@ export class CardTablePanel {
     // In the floating window Esc only closes popovers; leaving it is the window's own close button.
     if (!this.pipWindow) this.close();
   };
+  /** Poker "next turn" assist: check, or call up to this many chips, as soon as the turn comes round. */
+  private autoLimit: number | null = null;
+  private draftLimit: number | null = null;
 
   constructor(
     private readonly send: (action: TableAction, done: (result: Ack) => void) => void,
@@ -106,8 +84,24 @@ export class CardTablePanel {
         isOpen: () => this.pipWindow !== null,
         toggle: () => void this.togglePip(),
       },
+      auto: {
+        limit: () => this.autoLimit,
+        draft: () => this.draftLimit,
+        setDraft: (value) => { this.draftLimit = value; },
+        queue: (limit) => {
+          if (this.pending) return;
+          this.autoLimit = limit;
+          this.alert.textContent = '';
+          this.render();
+        },
+        cancel: () => {
+          this.clearAuto();
+          this.render();
+        },
+      },
     });
     this.root.id = 'card-table-panel';
+    this.root.setAttribute('role', 'dialog');
     this.root.hidden = true;
     this.root.setAttribute('aria-label', 'Bàn bài');
     const header = el('header', 'ct-head');
@@ -121,10 +115,7 @@ export class CardTablePanel {
     this.root.append(header, this.alert, this.body);
     document.body.append(this.root);
     window.addEventListener('keydown', this.onKey, true);
-    new ResizeObserver(() => {
-      this.placeSeats();
-      this.poker.fit();
-    }).observe(this.root);
+    new ResizeObserver(() => this.poker.fit()).observe(this.root);
   }
 
   open(): void {
@@ -137,14 +128,39 @@ export class CardTablePanel {
   close(): void {
     if (this.root.hidden) return;
     this.root.hidden = true;
+    this.clearAuto();
     this.selected.clear();
     this.pipWindow?.close();
     const prompt = document.querySelector<HTMLButtonElement>('#interact');
     if (prompt && !prompt.hidden) prompt.focus({ preventScroll: true });
   }
 
+  private clearAuto(): void {
+    this.autoLimit = null;
+    this.draftLimit = null;
+  }
+
   sync(view: CardTableView | null): void {
+    const previous = this.view;
     this.view = view;
+    if (previous?.revision !== view?.revision) this.alert.textContent = '';
+    if (!view || this.root.hidden || !view.active || view.mode !== 'poker' || view.ownSeat === null
+        || previous?.ownSeat !== view.ownSeat || view.options.call === undefined) {
+      this.clearAuto();
+    } else if (this.autoLimit !== null) {
+      const limit = this.autoLimit;
+      const { actions, call } = view.options;
+      if (call > limit) {
+        this.clearAuto();
+        this.alert.textContent = 'Mức theo vượt giới hạn · Đã hủy tự động';
+      } else if (view.round?.turn === view.ownSeat) {
+        this.clearAuto();
+        const type = call === 0 ? 'check' : 'call';
+        if (actions.includes(type)) this.act({ type: 'move', revision: view.revision, move: { type } });
+      }
+    } else if (view.options.actions.length) {
+      this.draftLimit = null;
+    }
     for (const card of this.selected) if (!view?.hand.includes(card)) this.selected.delete(card);
     if (!this.root.hidden) this.render();
   }
@@ -172,7 +188,7 @@ export class CardTablePanel {
     copyStyles(win.document);
     win.document.title = 'Bàn bài · Lounge';
     this.pipWindow = win;
-    this.root.classList.add('ct-pip');
+    this.root.classList.add('ct-floating');
     win.document.body.append(this.root);
     win.addEventListener('keydown', this.onKey, true);
     win.addEventListener('resize', () => this.poker.fit());
@@ -184,7 +200,7 @@ export class CardTablePanel {
   private leavePip(win: Window): void {
     if (win !== this.pipWindow) return;
     this.pipWindow = null;
-    this.root.classList.remove('ct-pip');
+    this.root.classList.remove('ct-floating');
     document.body.append(this.root);
     if (!this.root.hidden) this.render();
   }
@@ -204,6 +220,7 @@ export class CardTablePanel {
 
   private act(action: TableAction): void {
     if (this.pending) return;
+    this.clearAuto();
     this.pending = true;
     this.root.classList.add('ct-pending');
     this.alert.textContent = '';
@@ -227,9 +244,8 @@ export class CardTablePanel {
     const poker = view?.mode === 'poker';
     this.root.classList.toggle('ct-poker', poker);
     if (view && poker) {
-      // Hold'em gets the full-screen table; it owns its own header, seats and controls.
+      // Hold'em gets the designed table; it owns its own header, seats and controls.
       this.heading.replaceChildren();
-      this.tableEl = null;
       if (this.body.firstChild !== this.poker.root) this.body.replaceChildren(this.poker.root);
       this.poker.render(view);
       this.poker.fit();
@@ -239,7 +255,6 @@ export class CardTablePanel {
     }
     this.body.replaceChildren();
     this.heading.replaceChildren();
-    this.tableEl = null;
     if (!view) {
       this.heading.append(el('strong', 'ct-title', 'Bàn bài'));
       this.body.append(el('p', 'ct-note', 'Đang kết nối…'));
@@ -259,7 +274,7 @@ export class CardTablePanel {
     );
     this.heading.append(titleRow);
     if (round?.phase) {
-      const turn = round.turn === null ? '' : ' · Lượt ' + (round.turn === ownSeat ? 'của bạn' : seats[round.turn].name);
+      const turn = round.turn === null ? '' : ' · Lượt ' + (round.turn === ownSeat ? 'của bạn' : seats[round.turn].name || 'ghế ' + (round.turn + 1));
       this.heading.append(el('span', 'ct-phase' + (yourTurn ? ' ct-phase-you' : ''), round.phase + turn));
     } else if (!active) {
       const ready = seats.filter((seat) => seat.id && seat.ready).length;
@@ -295,7 +310,6 @@ export class CardTablePanel {
       this.body.append(footer);
     }
 
-    this.placeSeats();
     if (focus) [...this.body.querySelectorAll<HTMLElement>('[data-focus]')]
       .find((item) => item.dataset.focus === focus)?.focus({ preventScroll: true });
   }
@@ -321,16 +335,23 @@ export class CardTablePanel {
     }
     ring.append(center);
 
-    const seatList = el('ol', 'card-seat-list ct-seats');
-    for (const seat of seats) {
-      const dealerSeat = round?.dealer ?? (mode === 'xiDach' ? 0 : -1);
-      seatList.append(this.seat(view, seat, dealerSeat === seat.seat));
+    // Lay out the bottom row left to right, keeping our seat near its center.
+    const lower = el('ol', 'card-seat-list ct-seats ct-lower');
+    const upper = el('ol', 'card-seat-list ct-seats ct-upper');
+    const bottomCount = Math.ceil(seats.length / 2);
+    const first = (ownSeat ?? 0) + Math.floor(bottomCount / 2);
+    const dealer = round?.dealer ?? (mode === 'xiDach' ? 0 : -1);
+    for (let i = 0; i < seats.length; i++) {
+      const seat = seats[(first - i + seats.length) % seats.length];
+      const item = this.seat(view, seat, dealer === seat.seat);
       const front = this.front(view, seat);
-      if (front) ring.append(front);
+      if (front) item.append(front);
+      if (i < bottomCount) lower.append(item);
+      else upper.prepend(item);
     }
-    ring.append(seatList);
+    ring.prepend(upper);
+    ring.append(lower);
     table.append(ring);
-    this.tableEl = table;
     return table;
   }
 
@@ -339,7 +360,7 @@ export class CardTablePanel {
     const item = el('li', 'ct-seat');
     item.dataset.seat = String(seat.seat);
     const own = seat.seat === ownSeat;
-    const away = Boolean(seat.name && !seat.id);
+    const away = seat.occupied && !seat.id;
     const turn = active && round?.turn === seat.seat;
     item.classList.toggle('ct-seat-own', own);
     item.classList.toggle('card-seat-active', turn);
@@ -356,7 +377,13 @@ export class CardTablePanel {
       item.append(sit);
       return item;
     }
-    if (!seat.name) {
+    if (away) {
+      const label = 'Đã rời';
+      item.append(el('span', 'ct-avatar ct-avatar-empty', String(seat.seat + 1)), el('span', 'ct-plate', label));
+      item.setAttribute('aria-label', 'Ghế ' + (seat.seat + 1) + ' · ' + label);
+      return item;
+    }
+    if (!seat.occupied) {
       item.classList.add('ct-seat-empty');
       item.append(el('span', 'ct-avatar ct-avatar-empty', String(seat.seat + 1)), el('span', 'ct-plate ct-plate-quiet', 'Trống'));
       item.setAttribute('aria-label', 'Ghế ' + (seat.seat + 1) + ' · Trống');
@@ -378,13 +405,12 @@ export class CardTablePanel {
     }
     const plate = el('span', 'ct-plate');
     plate.append(el('span', 'ct-name', own ? 'Bạn' : seat.name));
-    const status = away ? (active ? 'Mất kết nối' : 'Vắng mặt')
-      : active && seat.folded ? 'Đã bỏ'
+    const status = active && seat.folded ? 'Đã bỏ'
       : seat.chips !== undefined ? String(seat.chips)
       : active && seat.count ? seat.count + ' lá'
       : !active ? (seat.ready ? 'Sẵn sàng' : 'Đang chờ') : '';
     if (status) {
-      const sub = el('span', 'ct-sub' + (seat.chips !== undefined && !away && !(active && seat.folded) ? ' ct-sub-chips' : ''));
+      const sub = el('span', 'ct-sub' + (seat.chips !== undefined && !(active && seat.folded) ? ' ct-sub-chips' : ''));
       if (sub.classList.contains('ct-sub-chips')) sub.append(el('span', 'ct-chip-dot'));
       sub.append(document.createTextNode(status));
       plate.append(sub);
@@ -428,32 +454,6 @@ export class CardTablePanel {
     return front.childElementCount ? front : null;
   }
 
-  /** Puts seats on the rail so that your own seat is always at the bottom. Arc spacing follows the rendered aspect. */
-  private placeSeats(): void {
-    const table = this.tableEl;
-    const view = this.view;
-    if (!table || !view || this.root.hidden) return;
-    const ring = table.querySelector<HTMLElement>('.ct-ring');
-    const width = ring?.clientWidth || 440;
-    const height = ring?.clientHeight || 160;
-    const ratio = Math.max(1, width / height);
-    const n = view.seats.length;
-    const points = ellipsePoints(n, ratio);
-    const base = view.ownSeat ?? 0;
-    const slot = (seat: number) => points[(seat - base + n) % n];
-    for (const node of table.querySelectorAll<HTMLElement>('.ct-seat')) {
-      const p = slot(Number(node.dataset.seat));
-      node.style.setProperty('--cx', p.x.toFixed(4));
-      node.style.setProperty('--cy', p.y.toFixed(4));
-      node.classList.toggle('ct-seat-up', p.y < -0.35);
-    }
-    for (const node of table.querySelectorAll<HTMLElement>('.ct-front')) {
-      const p = slot(Number(node.dataset.seat));
-      node.style.setProperty('--cx', p.x.toFixed(4));
-      node.style.setProperty('--cy', p.y.toFixed(4));
-    }
-  }
-
   private configure(view: CardTableView): HTMLElement {
     const wrap = el('div', 'card-table-actions ct-config');
     const occupied = view.seats.filter((seat) => seat.occupied).length;
@@ -492,10 +492,18 @@ export class CardTablePanel {
     if (options.handName) label.append(el('span', 'ct-tag ct-tag-brass', options.handName + (options.total === undefined ? '' : ' · ' + options.total)));
     if (options.requiredCard !== undefined) label.append(el('span', 'ct-tag', 'Mở bài với ' + cardLabel(options.requiredCard)));
     if (choose && this.selected.size) {
-      const chosen = tienCombo([...this.selected]);
+      const cards = [...this.selected];
       const previous = tienCombo(round?.center ?? []);
-      const text = !chosen ? 'Bộ này không hợp lệ' : previous && !beatsTien(chosen, previous) ? 'Chưa chặn được' : COMBO_TEXT[chosen.kind] + (chosen.kind === 'pairs' ? ' ' + chosen.size / 2 : '');
-      label.append(el('span', 'ct-tag' + (chosen && (!previous || beatsTien(chosen, previous)) ? ' ct-tag-ok' : ' ct-tag-warn'), text));
+      const chosen = legalTienCombo(cards, previous, options.requiredCard, view.ownSeat === round?.turn);
+      const text = chosen ? COMBO_TEXT[chosen.kind] + (chosen.kind === 'pairs' ? ' ' + chosen.size / 2 : '')
+        : options.requiredCard !== undefined && !cards.includes(options.requiredCard) ? 'Thiếu ' + cardLabel(options.requiredCard)
+        : view.ownSeat !== round?.turn ? 'Cần bốn đôi thông'
+        : tienCombo(cards) ? 'Chưa chặn được' : 'Bộ này không hợp lệ';
+      label.append(el('span', 'ct-tag ' + (chosen ? 'ct-tag-ok' : 'ct-tag-warn'), text));
+    }
+    if (mode === 'xiDach' && options.actions.includes('hit')) {
+      const canStand = options.actions.includes('stand');
+      label.append(el('span', 'ct-tag', canStand ? 'Có thể dằn · Quá 21 sẽ quắc' : 'Cần 16 điểm để dằn'));
     }
     const fresh = view.hand.filter((card) => !this.seenHand.has(card));
     const row = this.cards(view.hand, 'ct-hand-cards', choose, fresh);
@@ -517,6 +525,7 @@ export class CardTablePanel {
     for (const card of cards) {
       const label = cardLabel(card);
       const node = choose ? this.button('', () => {
+        this.alert.textContent = '';
         if (!this.selected.delete(card)) this.selected.add(card);
         this.render();
       }) : el('span');
@@ -544,20 +553,81 @@ export class CardTablePanel {
     return row;
   }
 
+  private autoAction(call: number, chips: number): void {
+    const wrap = el('div', 'ct-actions ct-auto');
+    if (this.autoLimit !== null) {
+      const text = this.autoLimit ? 'Tự xem hoặc theo tối đa ' + this.autoLimit + ' chip' : 'Tự xem nếu không ai tố';
+      wrap.append(el('span', '', text), this.button('Hủy', () => {
+        this.clearAuto();
+        this.render();
+      }, false, 'ct-btn'));
+    } else {
+      const limit = el('input', 'ct-raise-input');
+      limit.type = 'number';
+      limit.min = String(call);
+      limit.max = String(chips);
+      limit.required = true;
+      limit.inputMode = 'numeric';
+      limit.valueAsNumber = this.draftLimit ?? call;
+      limit.dataset.focus = 'auto-limit';
+      const label = el('label', '', 'Giới hạn theo');
+      label.append(limit);
+      const queue = this.button('', () => {
+        if (!limit.reportValidity() || this.pending) return;
+        this.autoLimit = limit.valueAsNumber;
+        this.alert.textContent = '';
+        this.render();
+      }, false, 'ct-btn');
+      const update = () => {
+        queue.textContent = limit.valueAsNumber < call ? 'Cần ' + call + ' chip' : limit.valueAsNumber > 0 ? 'Tự xem / theo' : 'Tự xem';
+        queue.disabled = !limit.validity.valid;
+      };
+      limit.oninput = () => {
+        this.draftLimit = Number.isFinite(limit.valueAsNumber) ? limit.valueAsNumber : null;
+        update();
+      };
+      update();
+      wrap.append(label, queue);
+    }
+    wrap.prepend(el('strong', '', 'Lượt kế tiếp'));
+    this.body.append(wrap);
+  }
+
   private actions(view: CardTableView): void {
     const { options, round } = view;
     if (!options.actions.length) {
-      const waiting = round?.turn === null || round?.turn === undefined ? '' : 'Đang chờ ' + (view.seats[round.turn]?.name || 'người chơi') + '…';
+      if (view.mode === 'poker' && options.call !== undefined && view.ownSeat !== null) {
+        this.autoAction(options.call, view.seats[view.ownSeat].chips!);
+        return;
+      }
+      const waiting = round?.turn === null || round?.turn === undefined ? '' : 'Đang chờ ' + (view.seats[round.turn]?.name || 'ghế ' + (round.turn + 1)) + '…';
       if (waiting) this.body.append(el('p', 'ct-note ct-waiting', waiting));
       return;
     }
     const wrap = el('div', 'card-table-actions ct-actions');
     const cards = [...this.selected];
-    const chosen = tienCombo(cards);
     const previous = tienCombo(round?.center ?? []);
-    const valid = chosen && (!previous || beatsTien(chosen, previous)) &&
-      (view.ownSeat === round?.turn || chosen.kind === 'pairs' && chosen.size === 8) &&
-      (options.requiredCard === undefined || cards.includes(options.requiredCard));
+    const inTurn = view.ownSeat === round?.turn;
+    const valid = legalTienCombo(cards, previous, options.requiredCard, inTurn);
+    if (options.actions.includes('play')) {
+      const hint = this.button('Gợi ý', () => {
+        const suggestion = suggestTien(view.hand, this.selected, previous, options.requiredCard, inTurn);
+        if (!suggestion.length) {
+          this.alert.textContent = this.selected.size ? 'Không ghép được · Bỏ chọn rồi thử lại' : 'Không có bộ nào chặn được';
+          return;
+        }
+        this.alert.textContent = '';
+        for (const card of suggestion) this.selected.add(card);
+        this.render();
+      }, !!valid, 'ct-btn');
+      hint.dataset.focus = 'hint';
+      wrap.append(hint);
+      if (cards.length) wrap.append(this.button('Bỏ chọn', () => {
+        this.selected.clear();
+        this.alert.textContent = '';
+        this.render();
+      }, false, 'ct-btn'));
+    }
 
     const raise = el('input', 'ct-raise-input');
     raise.type = 'number';
@@ -575,8 +645,20 @@ export class CardTablePanel {
       slider.setAttribute('aria-label', 'Kéo để chọn mức tố');
       slider.addEventListener('input', () => { raise.value = slider.value; raise.dispatchEvent(new Event('change')); });
       raise.addEventListener('input', () => { slider.value = raise.value; });
-      const group = el('label', 'ct-raise');
+      const group = el('div', 'ct-raise');
+      raise.required = true;
       group.append(el('span', 'ct-raise-label', 'Tổng tố'), slider, raise);
+      const chips = view.seats[view.ownSeat!].chips!;
+      const target = options.maxRaise! - chips + (options.call ?? 0);
+      const potAfterCall = (round?.pot ?? 0) + (options.call ?? 0);
+      for (const fraction of [0.5, 1]) {
+        const amount = target + Math.round(potAfterCall * fraction);
+        if (amount < options.minRaise! || amount > options.maxRaise!) continue;
+        group.append(this.button(fraction === 1 ? 'Pot' : '½ pot', () => {
+          raise.valueAsNumber = amount;
+          raise.dispatchEvent(new Event('input'));
+        }, false, 'ct-btn'));
+      }
       wrap.append(group);
     }
     let raiseButton: HTMLButtonElement | null = null;

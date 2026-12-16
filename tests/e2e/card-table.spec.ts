@@ -84,6 +84,21 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.getByLabel('Số ghế').selectOption('10');
     await panel.getByRole('button', { name: 'Đổi bàn' }).click();
     await expect(panel.getByRole('button', { name: 'Ghế 10 · Ngồi' })).toBeVisible();
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1152, height: 760 }]) {
+      await page.setViewportSize(viewport);
+      // The Hold'em table is a corner panel: fully on screen, and its ten seats never overlap.
+      const box = (await panel.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+      const seats = await panel.locator('.pk-sit').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(seats).toHaveLength(10);
+      for (const [i, seat] of seats.entries()) {
+        expect(seats.slice(i + 1).every(other => seat.right <= other.left || other.right <= seat.left ||
+          seat.bottom <= other.top || other.bottom <= seat.top)).toBe(true);
+      }
+    }
     if (artifacts) {
       await page.keyboard.press('Escape'); // closes the menu
       await page.keyboard.press('Escape'); // closes the table
@@ -105,6 +120,9 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.getByRole('button', { name: 'Chia bài' }).click();
     await expect(panel).toContainText('Pre-flop · Lượt của bạn');
     await expect(panel.locator('.pk-hole .pk-card')).toHaveCount(2);
+    await panel.getByRole('button', { name: 'Pot', exact: true }).click();
+    await expect(panel.locator('.pk-amount')).toHaveValue('6');
+    await expect(panel.locator('.pk-slider')).toHaveValue('6');
     await expect.poll(() => guestView.hand.length).toBe(2);
     expect(guestView.seats.every((seat) => seat.revealed === undefined)).toBe(true);
     if (artifacts) {
@@ -116,6 +134,38 @@ test('the west table can be approached, played and left through the room UI', as
       await page.setViewportSize({ width: 1152, height: 760 });
     }
     await expect(panel.locator('.pk-sliderbox')).toBeVisible();
+    const guestMove = async (move: Extract<TableAction, { type: 'move' }>['move']) => {
+      await expect.poll(() => guestView.options.actions).toContain(move.type);
+      const revision = guestView.revision;
+      const ack = await guest.timeout(4000).emitWithAck('cards:act', { type: 'move', revision, move });
+      expect(ack.ok).toBe(true);
+      await expect.poll(() => guestView.revision).toBeGreaterThan(revision);
+    };
+    await panel.locator('[data-focus=act-check]').click();
+    await guestMove({ type: 'check' });
+    await expect(panel).toContainText('Flop');
+    // Not our turn: queue a check, cancel it, queue it again, and let it fire.
+    const limit = panel.getByLabel('Giới hạn theo ở lượt kế tiếp');
+    const queue = panel.locator('[data-focus=auto-queue]');
+    await expect(limit).toHaveValue('0');
+    await expect(queue).toContainText('Tự xem');
+    await queue.click();
+    await expect(queue).toContainText('Hủy hẹn');
+    await queue.click();
+    await queue.click();
+    await guestMove({ type: 'check' });
+    await expect(panel).toContainText('Turn');
+    await limit.fill('4');
+    await expect(queue).toContainText('Tự xem / theo');
+    await queue.click();
+    await guestMove({ type: 'raise', amount: 4 });
+    await expect(panel).toContainText('River');
+    await expect(panel.locator('.pk-pot b')).toHaveText('12');
+    await limit.fill('2');
+    await queue.click();
+    await guestMove({ type: 'raise', amount: 6 });
+    await expect(panel).toContainText('Mức theo vượt giới hạn');
+    await expect(panel.locator('[data-focus=act-check]')).toHaveText('Theo6');
     await panel.getByRole('button', { name: 'Bỏ bài', exact: true }).click();
     await expect(panel).toContainText('Kết quả');
     await expect(panel.locator('.pk-log')).toContainText('Bình +');

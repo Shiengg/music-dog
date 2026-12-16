@@ -375,13 +375,6 @@
             <button id="pool-close" class="btn btn-small" type="button" aria-keyshortcuts="Escape">Về phòng</button>
           </div>
         </header>
-        <div id="pool-force" hidden>
-          <span>Lực</span>
-          <div id="pool-power" role="meter" aria-label="Lực đánh" aria-valuemin="5" aria-valuemax="100" aria-valuenow="5">
-            <span class="pool-power-indicator" aria-hidden="true"></span>
-          </div>
-          <span id="pool-force-value" aria-hidden="true">5%</span>
-        </div>
         <div id="pool-strike" hidden>
           <button id="pool-tip" type="button" aria-label="Điểm chạm trên bi cái">
             <span class="pool-tip-marker" aria-hidden="true"></span>
@@ -393,7 +386,13 @@
           <p id="pool-status" role="status"></p>
           <p id="pool-error" role="alert" hidden></p>
           <div id="pool-aim" class="pool-controls" hidden>
-            <button id="pool-shoot" class="btn" type="button" aria-keyshortcuts="Space">Đánh <kbd aria-hidden="true">Space</kbd></button>
+            <label id="pool-force">
+              Lực <input id="pool-power" type="range" aria-label="Lực đánh" min="5" max="100" value="75">
+              <output id="pool-force-value" for="pool-power">75%</output>
+            </label>
+            <button id="pool-left" class="btn" type="button" aria-label="Xoay trái" aria-keyshortcuts="ArrowLeft">↶</button>
+            <button id="pool-shoot" class="btn btn-primary" type="button" aria-keyshortcuts="Space">Đánh <kbd aria-hidden="true">Space</kbd></button>
+            <button id="pool-right" class="btn" type="button" aria-label="Xoay phải" aria-keyshortcuts="ArrowRight">↷</button>
           </div>
           <div class="pool-actions">
             <button id="pool-join" class="btn" type="button" hidden>Tham gia</button>

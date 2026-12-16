@@ -170,6 +170,7 @@ export class LoungeGame {
   private promptLabel: string | null = null;
   private hop: Hop | null = null;
   private promptPunch = false;
+  private nextPunchAt = 0;
   private promptJump = false;
   readonly fx = new StageFx();
   private readonly bursts = new BurstFx();
@@ -601,6 +602,8 @@ export class LoungeGame {
 
   /** F: throw a punch the way we are facing. The server decides who (if anyone) it lands on. */
   punch(): void {
+    const now = performance.now();
+    if (now < this.nextPunchAt) return;
     this.flushPosition(); // hit tests run on server positions
     const local = this.avatars.local;
     if (!local || this.hop || local.knockedOut || local.emote === 'sit' || !this.inputEnabled) return;
@@ -609,6 +612,7 @@ export class LoungeGame {
       local.setEmote(null);
       this.cb.onLocalEmote(null);
     }
+    this.nextPunchAt = now + FIGHT.cooldownMs;
     local.playPunch();
     sfx.whoosh(0.7);
     this.cb.onPunch(local.heading);
@@ -1229,10 +1233,16 @@ export class LoungeGame {
     const p = this.avatars.local!.position;
     const ring = onRing(p.x, p.z);
     const stage = onStage(p.x, p.z);
-    for (const [, a] of this.avatars.others()) {
+    const heading = this.avatars.local!.heading;
+    for (const [id, a] of this.avatars.others()) {
       const q = a.position;
-      if (onRing(q.x, q.z) !== ring || onStage(q.x, q.z) !== stage || a.emote === 'sit') continue;
-      if (Math.hypot(q.x - p.x, q.z - p.z) < FIGHT.range + 0.3) return true;
+      if (id === this.djId || a.knockedOut || a.emote === 'sit') continue;
+      if (onRing(q.x, q.z) !== ring || onStage(q.x, q.z) !== stage) continue;
+      const dx = q.x - p.x;
+      const dz = q.z - p.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance < 1e-3 || distance > FIGHT.range) continue;
+      if (dx * Math.sin(heading) + dz * Math.cos(heading) >= FIGHT.cone * distance) return true;
     }
     return false;
   }
@@ -1299,10 +1309,26 @@ export class LoungeGame {
   }
 
   private updatePoolCamera(): void {
-    const fit = Math.max(1, 0.75 / this.camera.aspect);
     const portrait = this.camera.aspect < 1;
-    this.camera.position.set(POOL.x - (portrait ? 6.4 : 7.25) * fit, POOL.height + (portrait ? 5.35 : 6) * fit, POOL.z);
-    this.camera.lookAt(POOL.x - 0.18, POOL.height, POOL.z);
+    const width = this.host.clientWidth || window.innerWidth;
+    const height = this.host.clientHeight || window.innerHeight;
+    const compact = !portrait && height <= 460;
+    const long = (POOL.halfX + POOL.rail) * 2;
+    const short = (POOL.halfZ + POOL.rail) * 2;
+    const availableWidth = width - (portrait ? 24 : compact ? 384 : 304);
+    const availableHeight = compact ? height - 32 : Math.max(height * 0.35, height - (portrait ? 354 : 270));
+    const unitsPerPixel = POOL.scale * Math.max(
+      (portrait ? short : long) / Math.max(width * 0.3, availableWidth),
+      (portrait ? long : short) / availableHeight,
+    );
+    const distance = height * unitsPerPixel / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    // Leave extra room below the felt for the controls.
+    const centerX = POOL.x - (portrait ? 62 : 0) * unitsPerPixel;
+    const centerZ = POOL.z + (portrait || compact ? 0 : 36) * unitsPerPixel;
+    this.camera.position.set(centerX, POOL.height + distance, centerZ);
+    this.camera.up.set(portrait ? 1 : 0, 0, portrait ? 0 : -1);
+    this.camera.lookAt(centerX, POOL.height, centerZ);
+    this.camera.up.set(0, 1, 0);
     this.camera.updateMatrixWorld();
   }
 
@@ -1408,6 +1434,7 @@ export class LoungeGame {
     if (!this.inputEnabled) return;
     if (this.poolFocused) {
       if (e.isPrimary && e.button === 0) {
+        this.renderer.domElement.setPointerCapture(e.pointerId);
         this.poolPress = { id: e.pointerId, x: e.clientX, y: e.clientY };
         this.aimPoolAt(e, 'preview');
       }
@@ -1426,7 +1453,7 @@ export class LoungeGame {
 
   private readonly onPointerMove = (e: PointerEvent) => {
     if (this.poolFocused) {
-      if (e.isPrimary && (e.pointerType === 'mouse' || e.buttons === 1)) this.aimPoolAt(e, 'preview');
+      if (this.poolPress?.id === e.pointerId && e.buttons === 1) this.aimPoolAt(e, 'preview');
       return;
     }
     if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1455,8 +1482,9 @@ export class LoungeGame {
       const press = this.poolPress;
       if (press?.id !== e.pointerId) return;
       this.poolPress = null;
-      if (e.type === 'pointerup' && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 8) {
-        this.aimPoolAt(e, e.pointerType === 'touch' ? 'tap' : 'click');
+      if (e.type === 'pointerup') {
+        const dragged = Math.hypot(e.clientX - press.x, e.clientY - press.y) >= (e.pointerType === 'touch' ? 6 : 2);
+        this.aimPoolAt(e, dragged ? 'preview' : e.pointerType === 'touch' ? 'tap' : 'click');
       }
       return;
     }

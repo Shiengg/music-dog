@@ -32,7 +32,7 @@ export class PoolTable {
     new THREE.SphereGeometry(radius, 12, 8), new THREE.MeshStandardMaterial({ roughness: 0.36 }), 16,
   );
   private readonly stripes = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(radius * 1.01, 12, 4, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.3),
+    new THREE.SphereGeometry(radius * 1.01, 12, 4, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.3).rotateX(Math.PI / 2),
     new THREE.MeshStandardMaterial({ roughness: 0.36 }), 7,
   );
   private readonly transform = new THREE.Matrix4();

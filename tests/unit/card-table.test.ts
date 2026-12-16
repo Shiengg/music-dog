@@ -12,7 +12,7 @@ import { Room } from '../../src/server/Room';
 import { CARD_TABLE, cardSeats } from '../../src/shared/cardLayout';
 import { CARD_GAMES, type CardMode } from '../../src/shared/cardTable';
 import { BAR, ROOM, ROOM_BOUNDS, type Member } from '../../src/shared/protocol';
-import { beatsTien, tienCombo } from '../../src/shared/tienLenRules';
+import { beatsTien, suggestTien, tienCombo } from '../../src/shared/tienLenRules';
 
 const card = (rank: number, suit = 0) => (rank - 2) * 4 + suit;
 function stacked(draws: number[]): Deck {
@@ -145,9 +145,24 @@ it('drops a disconnected player from the table: the hand folds, the seat frees, 
   expect(room.snapshot('a2').cards!).toMatchObject({ ownSeat: null, hand: [] });
   expect(room.cards.act(a2, { type: 'sit', seat: 0 }).ok).toBe(true);
   room.cards.act(a2, { type: 'leave' });
+  expect(room.snapshot('b').cards!.seats[0]).toEqual({ seat: 0, name: '', id: null, occupied: false, ready: false, count: 0 });
   room.cards.act(b, { type: 'leave' });
   expect(room.cards.act(c, { type: 'configure', mode: 'xiDach', capacity: 7 }).ok).toBe(true);
   expect(room.snapshot('c').cards!.round).toBeNull();
+});
+
+it('drops the stale connection when the same tab reconnects first, so its seat never hangs', () => {
+  const room = new Room('cards', () => {});
+  disposables.push(room);
+  const a = room.join('a', 'An', null);
+  const b = room.join('b', 'Bình', null);
+  for (const m of [a, b]) room.move(m.id, CARD_TABLE.x + 3, CARD_TABLE.z);
+  expect(room.cards.act(a, { type: 'sit', seat: 0 }).ok).toBe(true);
+  // The old transport has not timed out yet when the tab's new socket presents its token.
+  const gate = room.admit('a2', { token: room.snapshot('a').rejoinToken });
+  expect(gate).toMatchObject({ ok: true, replaced: 'a' });
+  expect(room.members.has('a')).toBe(false);
+  expect(room.snapshot('b').cards!.seats[0].occupied).toBe(false);
 });
 
 it('switches idle modes with seated players and remaps only seats outside the new capacity', () => {
@@ -318,4 +333,12 @@ describe('Xì Dách', () => {
     }
     expect(dealers).toEqual(['p0', 'p1', 'p2', 'p3', 'p0']);
   });
+});
+
+it('suggests legal Tiến Lên plays for an opener, a partial pair and an out-of-turn chop', () => {
+  const hand = [4, 5, 8, 9, 12, 13, 16, 17, 22];
+  expect(suggestTien(hand, new Set(), null, 8, true)).toEqual([8]);
+  expect(suggestTien(hand, new Set([12]), tienCombo([8, 9]), undefined, true)).toEqual([12, 13]);
+  expect(suggestTien(hand, new Set(), tienCombo([0]), undefined, false)).toEqual(hand.slice(0, 8));
+  expect(suggestTien(hand, new Set([22]), tienCombo([8, 9]), undefined, true)).toEqual([]);
 });

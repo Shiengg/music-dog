@@ -1,3 +1,4 @@
+import { playbackCounters } from '../../shared/playbackMetrics';
 import type { Playback, QueueItem } from '../../shared/protocol';
 import type { ClockSync } from '../net/ClockSync';
 import type { PlayerAdapter } from './PlayerAdapter';
@@ -14,7 +15,8 @@ export type SyncStatus = {
 };
 
 const TICK_MS = 1000;
-const SEEK_COOLDOWN_MS = 3000;
+const SEEK_COOLDOWN_MS = 8000;
+const STREAM_STALL_MS = 8000;
 /**
  * Livestream recovery. Reloading a stream lands it on the live edge again, so a stuck stream is
  * reloaded rather than nursed: after LIVE_BROKEN_S when it had been playing and fell into an error
@@ -46,7 +48,9 @@ class Deck {
   active: PlayerAdapter | null = null;
   itemId: string | null = null;
   loadedAt = 0;
-  lastSeekAt = 0;
+  lastSeekAt = -Infinity;
+  driftSince: number | null = null;
+  stalledSince: number | null = null;
   durationReported = false;
   /** Livestream: has it played since loading, since when (ms) has it been stuck, reloads in a row. */
   livePlayed = false;
@@ -116,6 +120,13 @@ export class SyncEngine {
   onReportDuration: ((itemId: string, duration: number) => void) | null = null;
   onReportError: ((itemId: string, code: string) => void) | null = null;
 
+  onMetrics: ((counters: ReturnType<typeof playbackCounters>, windowMs: number) => void) | null = null;
+  private counters = playbackCounters();
+  private windowStart = performance.now();
+  private lastTick = this.windowStart;
+  private buffering = false;
+  private fallbackId: string | null = null;
+
   private readonly decks: [Deck, Deck];
   private cur = 0;
   /** The deck fading out, and when (server ms) / for how long. */
@@ -144,7 +155,10 @@ export class SyncEngine {
       for (const adapter of [deck.yt, deck.sc, deck.upload]) {
         adapter.onError = (code) => {
           const id = this.playback?.item?.id;
-          if (id && deck === this.deck && adapter === deck.active) this.onReportError?.(id, code);
+          if (!id || deck !== this.deck || adapter !== deck.active) return;
+          this.counters.errors++;
+          if (adapter === deck.upload && this.fallbackToEmbed()) return;
+          this.onReportError?.(id, code);
         };
       }
     }
@@ -195,6 +209,8 @@ export class SyncEngine {
       this.pendingSession = pb;
       return;
     }
+    if (pb.item?.id !== this.fallbackId) this.fallbackId = null;
+    if (this.fallbackId && pb.item?.audio) pb = { ...pb, item: { ...pb.item, audio: undefined } };
     this.playback = pb;
     if (!this.enabled) return;
 
@@ -213,10 +229,12 @@ export class SyncEngine {
       return;
     }
 
+    if (deck.itemId !== item.id) this.counters.tracks++;
     const mix = pb.mix;
     if (mix && pb.pausedAt === null && deck.itemId === mix.item.id && deck.active) {
       // AutoMix: the playing deck becomes the outgoing one; the other deck takes the new track.
       this.endMix();
+      this.counters.mixes++;
       const incoming = this.otherDeck;
       incoming.stop();
       this.out = { deck, start: pb.startedAt, ms: mix.fadeMs, timeline: { startedAt: mix.startedAt, pausedAt: null, beatMix: mix.beatMix } };
@@ -268,6 +286,19 @@ export class SyncEngine {
 
   // ---------- decks ----------
 
+  /** Keep the room timeline and the other listeners' streams intact. */
+  private fallbackToEmbed(): boolean {
+    const pb = this.playback;
+    if (!pb?.item?.audio || pb.item.source === 'upload') return false;
+    this.fallbackId = pb.item.id;
+    this.counters.fallbacks++;
+    const local = { ...pb, item: { ...pb.item, audio: undefined } };
+    this.playback = local;
+    this.deck.upload.stop();
+    this.load(this.deck, local);
+    return true;
+  }
+
   private load(deck: Deck, pb: Playback): void {
     const item = pb.item!;
     const adapter = deck.adapterFor(item);
@@ -277,6 +308,9 @@ export class SyncEngine {
     deck.audioUrl = item.audio;
     deck.setVideo(adapter === deck.upload && item.source === 'youtube');
     deck.loadedAt = performance.now();
+    deck.lastSeekAt = -Infinity;
+    deck.driftSince = null;
+    deck.stalledSince = null;
     deck.durationReported = false;
     deck.appliedStartedAt = pb.startedAt;
     deck.appliedPausedAt = pb.pausedAt;
@@ -318,6 +352,8 @@ export class SyncEngine {
     deck.appliedStartedAt = pb.startedAt;
     deck.appliedPausedAt = pb.pausedAt;
     deck.clearStart();
+    deck.driftSince = null;
+    deck.stalledSince = null;
     this.applyUploadRate(deck, pb);
     const expected = this.expectedPosition(pb);
     const targets = deck.video ? [adapter, deck.yt] : [adapter];
@@ -357,18 +393,33 @@ export class SyncEngine {
     return beatMixRate(pb.beatMix, (this.clock.now() - pb.startedAt) / 1000);
   }
 
+  /** Ignore isolated clock spikes. Large stalls recover on the first good sample. */
+  private needsSeek(deck: Deck, drift: number, tolerance: number): boolean {
+    const now = performance.now();
+    if (Math.abs(drift) <= tolerance) {
+      deck.driftSince = null;
+      return false;
+    }
+    deck.driftSince ??= now;
+    if (now - deck.lastSeekAt < SEEK_COOLDOWN_MS) return false;
+    if (Math.abs(drift) < 2 && now - deck.driftSince < 1500) return false;
+    deck.lastSeekAt = now;
+    deck.driftSince = null;
+    this.counters.seeks++;
+    return true;
+  }
+
   /**
    * Keep a direct-audio deck on the shared clock without audible jumps: speed up or slow down a
    * little in proportion to the drift (pitch preserved), and seek only when it is far off.
    */
   private nudgeUpload(deck: Deck, expected: number, base: number): void {
     const drift = deck.upload.currentTime() - expected;
-    const now = performance.now();
-    if (Math.abs(drift) > 0.25 && now - deck.lastSeekAt > SEEK_COOLDOWN_MS) {
+    if (this.needsSeek(deck, drift, this.out ? 0.25 : 0.65)) {
       deck.upload.seek(expected);
-      deck.lastSeekAt = now;
       deck.upload.setRate(base);
     } else if (Math.abs(drift) > 0.01) {
+      this.counters.nudges++;
       deck.upload.setRate(base * (1 - Math.max(-0.05, Math.min(0.05, drift))));
     } else {
       deck.upload.setRate(base);
@@ -413,6 +464,8 @@ export class SyncEngine {
         this.nudgeUpload(out.deck, playbackPosition(out.timeline, now), this.uploadBaseRate(out.timeline));
       }
     }
+    // Keep the outgoing deck audible while the incoming decoder is still buffering.
+    if (u < 1 && this.deck.active?.state() !== 'playing') return;
     const swap = this.playback.beatMix?.swap;
     if (swap !== undefined && swap * 1000 < out.ms) {
       // DJ blend: the new track rises with its bass cut while the old one plays on; on the swap
@@ -450,12 +503,38 @@ export class SyncEngine {
   // ---------- drift correction ----------
 
   private tick(): void {
+    const now = performance.now();
+    const elapsed = now - this.lastTick;
+    this.lastTick = now;
+    if (this.buffering) this.counters.bufferingMs += Math.round(Math.min(elapsed, 2 * TICK_MS));
+    if (now - this.windowStart >= 60_000) {
+      if (this.counters.samples || this.counters.errors) this.onMetrics?.(this.counters, Math.round(now - this.windowStart));
+      this.counters = playbackCounters();
+      this.windowStart = now;
+    }
     const pb = this.playback;
     const deck = this.deck;
     const adapter = deck.active;
-    if (!this.enabled || !pb?.item || !adapter) return;
+    if (!this.enabled || !pb?.item || !adapter) {
+      this.buffering = false;
+      return;
+    }
 
     const state = adapter.state();
+    const due = pb.pausedAt === null && this.clock.now() >= pb.startedAt;
+    const waiting = due && (state === 'buffering' || state === 'loading');
+    this.counters.samples++;
+    if (due && state === 'playing') this.counters.playing++;
+    if (adapter === deck.upload) this.counters.directSamples++;
+    if (this.out) this.counters.mixSamples++;
+    this.counters.peakTickGapMs = Math.max(this.counters.peakTickGapMs, Math.round(elapsed));
+    if (document.hidden) this.counters.hidden++;
+    if (waiting && !this.buffering) this.counters.stalls++;
+    this.buffering = waiting;
+    if (!due || state !== 'playing') deck.driftSince = null;
+    if (waiting) deck.stalledSince ??= now;
+    else deck.stalledSince = null;
+    if (deck.stalledSince !== null && now - deck.stalledSince >= STREAM_STALL_MS && this.fallbackToEmbed()) return;
     const duration = adapter.duration();
     if (pb.item.live) {
       this.tickLive(deck, adapter, pb.item, state);
@@ -485,7 +564,11 @@ export class SyncEngine {
 
     // Should be playing but is not: retry, and after a few seconds ask the user for a tap.
     if (state === 'paused' || state === 'ended' || (state === 'loading' && sinceLoad > 4000)) {
-      if (adapter === deck.upload) adapter.seek(expected);
+      if (adapter === deck.upload && state !== 'loading' && now - deck.lastSeekAt >= SEEK_COOLDOWN_MS) {
+        adapter.seek(expected);
+        deck.lastSeekAt = now;
+        this.counters.seeks++;
+      }
       adapter.play();
       const blocked = sinceLoad > 3000;
       this.emit({ state, drift: 0, blocked, expected });
@@ -499,30 +582,23 @@ export class SyncEngine {
     const actual = adapter.currentTime();
     const drift = actual - expected;
     const abs = Math.abs(drift);
-    const now = performance.now();
+    this.counters.driftSamples++;
+    this.counters.driftTotalMs += Math.round(abs * 1000);
+    this.counters.peakDriftMs = Math.max(this.counters.peakDriftMs, Math.round(abs * 1000));
 
     if (adapter === deck.yt) {
-      if (abs > 0.6 && now - deck.lastSeekAt > SEEK_COOLDOWN_MS) {
-        deck.yt.setRate(1);
-        adapter.seek(expected + 0.15); // seeking costs a little; land slightly ahead
-        deck.lastSeekAt = now;
-      } else if (abs > 0.12 && abs <= 0.6) {
-        if (!deck.yt.setRate(drift > 0 ? 0.95 : 1.05) && abs > 0.35 && now - deck.lastSeekAt > SEEK_COOLDOWN_MS) {
-          adapter.seek(expected + 0.15);
-          deck.lastSeekAt = now;
-        }
-      } else {
-        deck.yt.setRate(1);
-      }
+      const adjusted = abs > 0.12 && abs <= 0.8 && deck.yt.setRate(drift > 0 ? 0.95 : 1.05);
+      if (adjusted) this.counters.nudges++;
+      else deck.yt.setRate(1);
+      if (this.needsSeek(deck, drift, adjusted ? 0.8 : 0.45)) adapter.seek(expected + 0.15);
     } else if (adapter === deck.upload) {
       if (this.audioContext?.state !== 'running' && sinceLoad > 3000) {
         this.emit({ state, drift, blocked: true, expected });
         return;
       }
       this.nudgeUpload(deck, expected, this.uploadBaseRate(pb));
-    } else if (abs > 0.8 && now - deck.lastSeekAt > SEEK_COOLDOWN_MS) {
+    } else if (this.needsSeek(deck, drift, 0.8)) {
       adapter.seek(expected + 0.05);
-      deck.lastSeekAt = now;
     }
 
     this.emit({ state, drift, blocked: false, expected });
@@ -588,12 +664,14 @@ export class SyncEngine {
   }
 
   private emit(s: SyncStatus): void {
+    if (s.blocked) this.counters.blocked++;
     this.status = s;
     this.onStatus?.(s);
   }
 
   dispose(): void {
     clearInterval(this.tickTimer);
+    if (this.sessionFade) clearInterval(this.sessionFade);
     this.endMix();
     for (const d of this.decks) {
       d.stop();

@@ -42,7 +42,7 @@ Phòng lưu trong RAM (không cần DB): restart server là mất phòng. Phòng
 - Không stream lại audio. Mỗi máy tự phát bằng player nhúng chính chủ (YouTube IFrame API, SoundCloud Widget). Server giữ "đồng hồ chung" (`startedAt`), client đo lệch giờ với server theo kiểu NTP, mỗi giây so vị trí phát và tự seek hoặc chỉnh tốc độ để khớp.
 - Server quyết định chuyển bài theo duration, không tin sự kiện `ended` của client.
 - Bài lỗi nhúng (YouTube 101/150…) chỉ bị bỏ qua khi **quá nửa phòng** cùng không phát được, để một trình duyệt lỗi không làm skip cả phòng.
-- AutoMix: gần hết bài, bài tiếp theo được báo trước 2,5s rồi vào dần trong lúc bài cũ nhỏ dần (hai "deck" player trên mỗi máy).
+- AutoMix: gần hết bài, bài tiếp theo được báo trước 4 giây rồi vào dần trong lúc bài cũ nhỏ dần (hai "deck" player trên mỗi máy).
 - Vote skip cần **>50%** người online. Người thêm bài có thể tự bỏ bài của mình. Chủ phòng (người vào đầu tiên) và DJ được pause, seek, skip, xoá và xếp lại bài.
 
 ## Nhân vật
