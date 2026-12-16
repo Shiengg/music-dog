@@ -7,6 +7,15 @@ Each entry says what changed, why, and where the code lives. User-facing behavio
 Format follows [Keep a Changelog](https://keepachangelog.com). The production site uses Vercel
 for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
+## [Unreleased]
+
+### Card tables
+
+- Texas Hold'em has its own designed table (`src/client/ui/PokerTable.ts`): the room and oval felt, illustrated avatars, a 3D board, chip stacks, the pot, a bet slider and Fold/Check/Raise. It sits in a corner panel scaled from a 1672×941 design stage, with your seat at the middle of the near rail and your cards face up beside it. Tiến Lên and Xì Dách keep the centred dialog.
+- The table log mirrors room chat and adds dealer lines for each hand, street and winner, with an inline chat input and quick emoji. The ½ pot / Pot shortcuts and the next-turn check/call assist from 1.14.0 carry over to the new table.
+- **Cửa sổ nổi**: the table can float in an always-on-top Document Picture-in-Picture window (Chrome/Edge desktop) and returns to the page when that window closes. A tab has one such window, so it replaces the music mini player's and vice versa.
+- A disconnect now leaves the table, the same as **Rời ghế**. This replaces the 90-second seat reservation and same-browser restore from 1.14.0, which could leave a seat nobody could take. Mid-hand, a poker hand folds; other games auto-play the seat until the hand ends. When a tab reconnects before its old socket has timed out, the server drops the old connection at once so its seat frees immediately.
+
 ## [1.14.0] - 2026-12-16
 
 ### Playback

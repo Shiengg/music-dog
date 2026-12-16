@@ -47,7 +47,7 @@ export class CardTable {
       const hand = round?.hands.get(seat) ?? [];
       return {
         seat, id: occupant.id, name: occupant.id ? occupant.name : '',
-        occupied: true, reserved: Boolean(occupant.token), ready: occupant.ready, count: hand.length,
+        occupied: true, ready: occupant.ready, count: hand.length,
         chips: this.mode === 'poker' ? (this.active ? poker?.chips : occupant.chips) : undefined,
         committed: poker?.total, folded: poker?.folded, revealed: round?.revealed.has(seat) ? [...hand] : undefined,
       };

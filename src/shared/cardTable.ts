@@ -27,7 +27,7 @@ export type TableAction =
 
 export type CardSeatView = {
   seat: number; id: string | null; name: string; occupied: boolean; ready: boolean; count: number;
-  reserved?: boolean; chips?: number; committed?: number; folded?: boolean; revealed?: Card[];
+  chips?: number; committed?: number; folded?: boolean; revealed?: Card[];
 };
 export type CardRoundView = {
   phase: string; turn: number | null; dealer: number | null; center: Card[];
