@@ -1,8 +1,8 @@
-import { rank, suit, type Card, type CardMove, type CardOptions } from '../../shared/cardTable';
+import { POKER_BLINDS, rank, suit, type Card, type CardMove, type CardOptions } from '../../shared/cardTable';
 import { Deck } from './deck';
 import { CardRound } from './round';
 
-const BIG_BLIND = 2;
+const BIG_BLIND: number = POKER_BLINDS.big;
 const STREETS = ['Pre-flop', 'Flop', 'Turn', 'River'];
 const HAND_NAMES = ['Mậu thầu', 'Một đôi', 'Hai đôi', 'Sám', 'Sảnh', 'Thùng', 'Cù lũ', 'Tứ quý', 'Thùng phá sảnh'];
 function encode(category: number, ranks: number[]): number {
@@ -54,7 +54,7 @@ export class Poker extends CardRound {
     const small = this.seats.length === 2 ? button : this.next(button);
     const big = this.next(small);
     this.deal(2, this.next(button));
-    this.commit(this.players.get(small)!, 1);
+    this.commit(this.players.get(small)!, POKER_BLINDS.small);
     this.commit(this.players.get(big)!, BIG_BLIND);
     this.advance(big);
   }

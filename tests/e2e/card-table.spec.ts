@@ -79,20 +79,24 @@ test('the west table can be approached, played and left through the room UI', as
     await expect(panel).toBeVisible();
     await expect(panel).toContainText('Đang xem');
     await expect(panel.getByRole('button', { name: 'Chia bài' })).toHaveCount(0);
+    // Hold'em's table options (game, seat count, leave) live behind the top-left menu.
+    await panel.getByRole('button', { name: 'Tùy chọn bàn' }).click();
     await panel.getByLabel('Số ghế').selectOption('10');
     await panel.getByRole('button', { name: 'Đổi bàn' }).click();
     await expect(panel.getByRole('button', { name: 'Ghế 10 · Ngồi' })).toBeVisible();
     if (artifacts) {
-      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape'); // closes the menu
+      await page.keyboard.press('Escape'); // closes the table
       await pose(page, { x: CARD_TABLE.x + 3.2, z: CARD_TABLE.z + 1.4, yaw: 0.9, pitch: 0.82, dist: 6.7 });
       await page.waitForTimeout(1200);
       await capture('02-table-ten-seats');
       await page.locator('#interact').click();
+      await panel.getByRole('button', { name: 'Tùy chọn bàn' }).click();
     }
     await panel.getByLabel('Số ghế').selectOption('2');
     await panel.getByRole('button', { name: 'Đổi bàn' }).click();
     await panel.getByRole('button', { name: 'Ghế 1 · Ngồi' }).click();
-    await expect(panel.locator('.ct-seat-own')).toContainText('Bạn');
+    await expect(panel.locator('.pk-me')).toContainText('Bạn');
     guest.emit('move', { x: CARD_TABLE.x + 3, z: CARD_TABLE.z });
     expect((await guest.timeout(4000).emitWithAck('cards:act', { type: 'sit', seat: 1 })).ok).toBe(true);
     expect((await guest.timeout(4000).emitWithAck('cards:act', { type: 'ready' })).ok).toBe(true);
@@ -100,7 +104,7 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.getByRole('button', { name: 'Sẵn sàng', exact: true }).click();
     await panel.getByRole('button', { name: 'Chia bài' }).click();
     await expect(panel).toContainText('Pre-flop · Lượt của bạn');
-    await expect(panel.locator('.table-cards > span')).toHaveCount(2);
+    await expect(panel.locator('.pk-hole .pk-card')).toHaveCount(2);
     await expect.poll(() => guestView.hand.length).toBe(2);
     expect(guestView.seats.every((seat) => seat.revealed === undefined)).toBe(true);
     if (artifacts) {
@@ -111,13 +115,18 @@ test('the west table can be approached, played and left through the room UI', as
       await capture('04-holdem-portrait');
       await page.setViewportSize({ width: 1152, height: 760 });
     }
+    await expect(panel.locator('.pk-sliderbox')).toBeVisible();
     await panel.getByRole('button', { name: 'Bỏ bài', exact: true }).click();
     await expect(panel).toContainText('Kết quả');
+    await expect(panel.locator('.pk-log')).toContainText('Bình +');
+    await panel.getByRole('button', { name: 'Tùy chọn bàn' }).click();
     await panel.getByLabel('Trò chơi').selectOption('xiDach');
     await panel.getByRole('button', { name: 'Đổi bàn' }).click();
     await expect(panel.locator('.ct-title')).toHaveText('Xì Dách');
     await expect(panel.locator('.ct-meta')).toHaveText('2/2 ghế');
     await expect(panel.locator('.table-cards')).toHaveCount(0);
+    // Eight table actions in a row drain the server's action bucket (6 tokens, +2/s); let it refill.
+    await page.waitForTimeout(1000);
     await panel.getByRole('button', { name: 'Rời ghế' }).click();
     await expect(panel).toContainText('Đang xem');
     await page.keyboard.press('Escape');
@@ -183,14 +192,13 @@ test('ten players and a spectator receive the correct socket-scoped Hold’em vi
       expect(state.seats.every((seat) => seat.revealed === undefined)).toBe(true);
       expect(state.hand.length).toBe(i === 10 ? 0 : 2);
     }
-    const previous = views.get(9)!;
+    // A disconnect is a departure: the hand folds and the seat is not held for a comeback.
     clients[9].disconnect();
-    await expect.poll(() => views.get(10)?.seats[9].id).toBeNull();
+    await expect.poll(() => views.get(10)?.seats[9]).toMatchObject({ id: null, folded: true });
     clients[9] = io(baseURL!, { transports: ['websocket'], reconnection: false });
     const resumed = await clients[9].timeout(4000).emitWithAck('room:join', { roomId, name: 'Seat 9', token: tokens[9] });
     expect(resumed.ok).toBe(true);
-    expect(resumed.data.cards.hand).toEqual(previous.hand);
-    expect(resumed.data.cards.ownSeat).toBe(9);
+    expect(resumed.data.cards).toMatchObject({ ownSeat: null, hand: [] });
     if (observer && artifacts) {
       await observer.waitForTimeout(950);
       const metrics = await observer.evaluate(() => {

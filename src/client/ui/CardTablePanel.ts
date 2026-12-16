@@ -1,6 +1,8 @@
 import { CARD_GAMES, cardLabel, rank, suit, type Card, type CardMode, type CardMove, type CardSeatView, type CardTableView, type TableAction } from '../../shared/cardTable';
-import type { Ack } from '../../shared/protocol';
+import type { Ack, ChatMessage } from '../../shared/protocol';
 import { beatsTien, tienCombo } from '../../shared/tienLenRules';
+import { copyStyles } from './dom';
+import { PokerTable } from './PokerTable';
 
 const MOVE_TEXT: Record<CardMove['type'], string> = {
   fold: 'Bỏ bài', check: 'Xem', call: 'Theo', raise: 'Tố', allIn: 'Tất tay',
@@ -78,8 +80,33 @@ export class CardTablePanel {
   private view: CardTableView | null = null;
   private pending = false;
   private tableEl: HTMLElement | null = null;
+  private readonly poker: PokerTable;
+  /** Document Picture-in-Picture window the panel currently lives in, if any. */
+  private pipWindow: Window | null = null;
+  private readonly onKey = (event: KeyboardEvent) => {
+    if (this.root.hidden || event.code !== 'Escape') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (this.view?.mode === 'poker' && this.poker.dismiss()) return;
+    // In the floating window Esc only closes popovers; leaving it is the window's own close button.
+    if (!this.pipWindow) this.close();
+  };
 
-  constructor(private readonly send: (action: TableAction, done: (result: Ack) => void) => void) {
+  constructor(
+    private readonly send: (action: TableAction, done: (result: Ack) => void) => void,
+    sendChat: (text: string) => void,
+  ) {
+    this.poker = new PokerTable({
+      act: (action) => this.act(action),
+      close: () => this.close(),
+      chat: sendChat,
+      configure: (view) => this.configurable(view) ? this.configure(view) : null,
+      pip: {
+        supported: typeof window.documentPictureInPicture?.requestWindow === 'function',
+        isOpen: () => this.pipWindow !== null,
+        toggle: () => void this.togglePip(),
+      },
+    });
     this.root.id = 'card-table-panel';
     this.root.hidden = true;
     this.root.setAttribute('aria-label', 'Bàn bài');
@@ -93,13 +120,11 @@ export class CardTablePanel {
     this.body.className = 'ct-body';
     this.root.append(header, this.alert, this.body);
     document.body.append(this.root);
-    window.addEventListener('keydown', (event) => {
-      if (this.root.hidden || event.code !== 'Escape') return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      this.close();
-    }, true);
-    new ResizeObserver(() => this.placeSeats()).observe(this.root);
+    window.addEventListener('keydown', this.onKey, true);
+    new ResizeObserver(() => {
+      this.placeSeats();
+      this.poker.fit();
+    }).observe(this.root);
   }
 
   open(): void {
@@ -113,6 +138,7 @@ export class CardTablePanel {
     if (this.root.hidden) return;
     this.root.hidden = true;
     this.selected.clear();
+    this.pipWindow?.close();
     const prompt = document.querySelector<HTMLButtonElement>('#interact');
     if (prompt && !prompt.hidden) prompt.focus({ preventScroll: true });
   }
@@ -121,6 +147,51 @@ export class CardTablePanel {
     this.view = view;
     for (const card of this.selected) if (!view?.hand.includes(card)) this.selected.delete(card);
     if (!this.root.hidden) this.render();
+  }
+
+  /**
+   * Float the table in an always-on-top window so you can play while doing something else. The panel's own
+   * node moves there (listeners and state come along) and moves back when that window closes. Must run in a
+   * click handler: the API needs a user gesture. Only one such window exists per tab, so this replaces the
+   * music mini player's window and vice versa.
+   */
+  private async togglePip(): Promise<void> {
+    if (this.pipWindow) {
+      this.pipWindow.close();
+      return;
+    }
+    const pip = window.documentPictureInPicture;
+    if (!pip) return;
+    let win: Window;
+    try {
+      win = await pip.requestWindow({ width: 760, height: 428 });
+    } catch {
+      this.alert.textContent = 'Không mở được cửa sổ nổi';
+      return;
+    }
+    copyStyles(win.document);
+    win.document.title = 'Bàn bài · Lounge';
+    this.pipWindow = win;
+    this.root.classList.add('ct-pip');
+    win.document.body.append(this.root);
+    win.addEventListener('keydown', this.onKey, true);
+    win.addEventListener('resize', () => this.poker.fit());
+    win.addEventListener('pagehide', () => this.leavePip(win), { once: true });
+    this.render();
+  }
+
+  /** The floating window closed: put the table back in its corner of the page. */
+  private leavePip(win: Window): void {
+    if (win !== this.pipWindow) return;
+    this.pipWindow = null;
+    this.root.classList.remove('ct-pip');
+    document.body.append(this.root);
+    if (!this.root.hidden) this.render();
+  }
+
+  /** Room chat, mirrored into the poker table's log. */
+  chat(msg: ChatMessage): void {
+    this.poker.chat(msg);
   }
 
   private button(label: string, run: () => void, disabled = false, className = ''): HTMLButtonElement {
@@ -145,10 +216,27 @@ export class CardTablePanel {
     });
   }
 
+  private configurable(view: CardTableView): boolean {
+    return !view.active && (view.ownSeat !== null || view.seats.every((seat) => !seat.occupied));
+  }
+
   private render(): void {
     const view = this.view;
-    const focus = document.activeElement instanceof HTMLElement && this.body.contains(document.activeElement)
-      ? document.activeElement.getAttribute('data-focus') : null;
+    const focused = this.root.ownerDocument.activeElement;
+    const focus = focused && this.body.contains(focused) ? focused.getAttribute('data-focus') : null;
+    const poker = view?.mode === 'poker';
+    this.root.classList.toggle('ct-poker', poker);
+    if (view && poker) {
+      // Hold'em gets the full-screen table; it owns its own header, seats and controls.
+      this.heading.replaceChildren();
+      this.tableEl = null;
+      if (this.body.firstChild !== this.poker.root) this.body.replaceChildren(this.poker.root);
+      this.poker.render(view);
+      this.poker.fit();
+      if (focus) [...this.body.querySelectorAll<HTMLElement>('[data-focus]')]
+        .find((item) => item.dataset.focus === focus)?.focus({ preventScroll: true });
+      return;
+    }
     this.body.replaceChildren();
     this.heading.replaceChildren();
     this.tableEl = null;
@@ -181,8 +269,8 @@ export class CardTablePanel {
     this.body.append(this.table(view));
 
     if (view.hand.length && ownSeat !== null) this.hand(view);
-    const configurable = !active && (ownSeat !== null || seats.every((seat) => !seat.occupied));
-    if (configurable && ownSeat === null) this.configure(view);
+    const configurable = this.configurable(view);
+    if (configurable && ownSeat === null) this.body.append(this.configure(view));
 
     if (ownSeat !== null) {
       if (active) this.actions(view);
@@ -198,7 +286,7 @@ export class CardTablePanel {
         controls.append(ready, deal);
         this.body.append(controls);
       }
-      if (configurable) this.configure(view);
+      if (configurable) this.body.append(this.configure(view));
       const footer = el('div', 'ct-footer');
       const leave = this.button('Rời ghế', () => this.act({ type: 'leave' }), false, 'ct-link');
       leave.prepend(icon('leave'));
@@ -366,7 +454,7 @@ export class CardTablePanel {
     }
   }
 
-  private configure(view: CardTableView): void {
+  private configure(view: CardTableView): HTMLElement {
     const wrap = el('div', 'card-table-actions ct-config');
     const occupied = view.seats.filter((seat) => seat.occupied).length;
     const mode = el('select', 'ct-select');
@@ -392,7 +480,7 @@ export class CardTablePanel {
     apply.prepend(icon('swap'));
     apply.dataset.focus = 'configure';
     wrap.append(mode, count, apply);
-    this.body.append(wrap);
+    return wrap;
   }
 
   private hand(view: CardTableView): void {

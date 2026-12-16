@@ -8,8 +8,8 @@ import { XiDach } from './xiDach';
 
 const BUY_IN = 100;
 const TURN_MS = 35_000;
-const RECONNECT_MS = 90_000;
-type Occupant = { id: string | null; name: string; token?: string; reserve?: ReturnType<typeof setTimeout>; ready: boolean; chips: number; joined: number };
+/** `id` is null only while a departed player's seat finishes the hand it was dealt into; it is removed afterwards. */
+type Occupant = { id: string | null; name: string; ready: boolean; chips: number; joined: number };
 const error = (message: string): Ack => ({ ok: false, error: message });
 
 export class CardTable {
@@ -153,31 +153,17 @@ export class CardTable {
     this.active = true;
   }
 
-  depart(id: string, token?: string): void {
+  /**
+   * Leaving the table, by choice or by disconnecting: no seat is held for a comeback. Between hands the seat
+   * frees at once; mid-hand a Hold'em hand folds, other games auto-play the seat until the hand ends.
+   */
+  depart(id: string): void {
     const seat = this.seatOf(id);
     if (seat === null) return;
     const occupant = this.occupants.get(seat)!;
     occupant.id = null;
     occupant.ready = false;
-    if (token) {
-      occupant.token = token;
-      occupant.reserve = setTimeout(() => {
-        occupant.token = undefined;
-        occupant.reserve = undefined;
-        const position = [...this.occupants].find(([, player]) => player === occupant)?.[0];
-        if (position === undefined) return;
-        if (!this.active) this.removeOccupant(position);
-        this.handleDeparture(position);
-      }, RECONNECT_MS);
-      occupant.reserve.unref();
-      this.publish(false);
-    } else {
-      if (!this.active) this.removeOccupant(seat);
-      this.handleDeparture(seat);
-    }
-  }
-
-  private handleDeparture(seat: number): void {
+    if (!this.active) this.removeOccupant(seat);
     const turn = this.round?.turn;
     if (this.active && this.round instanceof Poker) this.round.forfeit(seat);
     this.publish(turn === seat || this.round?.turn !== turn);
@@ -188,24 +174,13 @@ export class CardTable {
     if (this.lastWinner === seat) this.lastWinner = (seat + 1) % this.capacity;
   }
 
-  rejoin(member: Member, token: string): void {
-    const occupant = [...this.occupants.values()].find((player) => player.token === token && !player.id);
-    if (!occupant) return;
-    clearTimeout(occupant.reserve);
-    occupant.reserve = undefined;
-    occupant.token = undefined;
-    occupant.id = member.id;
-    occupant.name = member.name;
-    this.publish(false);
-  }
-
   private publish(resetTimer: boolean): void {
     if (this.active && this.round) {
       const round = this.round;
       // Explicit departures cannot stall a table while their former seats finish the hand.
       while (round.turn !== null) {
         const occupant = this.occupants.get(round.turn);
-        if (occupant?.id || occupant?.token) break;
+        if (occupant?.id) break;
         round.timeout(round.turn);
       }
       if (round.turn === null) {
@@ -214,7 +189,7 @@ export class CardTable {
         for (const [seat, occupant] of this.occupants) {
           occupant.ready = false;
           if (round instanceof Poker) occupant.chips = round.players.get(seat)!.chips;
-          if (!occupant.id && !occupant.token) this.removeOccupant(seat);
+          if (!occupant.id) this.removeOccupant(seat);
         }
       }
     }
@@ -236,6 +211,5 @@ export class CardTable {
 
   dispose(): void {
     clearTimeout(this.timer);
-    for (const occupant of this.occupants.values()) clearTimeout(occupant.reserve);
   }
 }

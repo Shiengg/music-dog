@@ -148,7 +148,7 @@ export class Room {
 
   // ---------- membership ----------
 
-  join(id: string, rawName: string, rawLook: unknown, watchEnabled = false, resumeCards?: string): Member {
+  join(id: string, rawName: string, rawLook: unknown, watchEnabled = false): Member {
     const name = sanitizeName(rawName);
     const look = sanitizeLook(rawLook);
     const member: Member = {
@@ -174,7 +174,6 @@ export class Room {
       this.hostId = id;
       this.sendRequests();
     }
-    if (resumeCards) this.cards.rejoin(member, resumeCards);
     this.emitMembers();
     this.system(`${name} đã vào phòng`);
     this.emitVotes();
@@ -192,7 +191,7 @@ export class Room {
     this.memberToken.delete(id);
     const canRejoin = token && this.tokens.has(token);
     if (canRejoin) this.tokens.set(token, this.now() + REJOIN_TTL_MS);
-    this.cards.depart(id, canRejoin ? token : undefined);
+    this.cards.depart(id);
     this.voters.delete(id);
     this.failed.delete(id);
     this.dirtyPositions.delete(id);
