@@ -12,7 +12,7 @@ import { Room } from '../../src/server/Room';
 import { CARD_TABLE, cardSeats } from '../../src/shared/cardLayout';
 import { CARD_GAMES, type CardMode } from '../../src/shared/cardTable';
 import { BAR, ROOM, ROOM_BOUNDS, type Member } from '../../src/shared/protocol';
-import { beatsTien, tienCombo } from '../../src/shared/tienLenRules';
+import { beatsTien, suggestTien, tienCombo } from '../../src/shared/tienLenRules';
 
 const card = (rank: number, suit = 0) => (rank - 2) * 4 + suit;
 function stacked(draws: number[]): Deck {
@@ -119,7 +119,7 @@ describe.each(layouts)('%s at %i seats', (mode, capacity) => {
   });
 });
 
-it('drops a disconnected player from the table: the hand folds, the seat frees, and rejoining starts as a spectator', () => {
+it('recovers a private hand using the room rejoin token, keeps the active seat locked, and permits idle mode change', () => {
   const room = new Room('cards', () => {});
   disposables.push(room);
   const a = room.join('a', 'An', null);
@@ -132,19 +132,25 @@ it('drops a disconnected player from the table: the hand folds, the seat frees, 
   }
   room.cards.act(a, { type: 'start' });
   const before = room.snapshot('a');
+  room.move('a', 0, 0);
+  expect(a.x).toBe(cardSeats('poker', 2)[0].x);
+  expect(room.admit('a2', { token: before.rejoinToken })).toMatchObject({ ok: false, code: 'seat-active' });
   room.leave('a');
-  // Heads-up: An's hand folds, Bình takes the blinds, and seat 0 is free again straight away.
-  const after = room.snapshot('b').cards!;
-  expect(after.active).toBe(false);
-  expect(after.seats[0].occupied).toBe(false);
-  expect(after.round?.result).toEqual([{ seat: 1, text: '+2' }]);
+  expect(room.snapshot('b').cards!.seats[0]).toMatchObject({ name: '', id: null, occupied: true, reserved: true });
+  expect(room.cards.act(c, { type: 'sit', seat: 0 }).ok).toBe(false);
+  room.join('imposter', 'An', null);
+  expect(room.snapshot('imposter').cards!.hand).toEqual([]);
   const gate = room.admit('a2', { token: before.rejoinToken });
   if (!gate.ok) throw new Error(gate.error);
-  const a2 = room.join('a2', 'An', null);
-  room.move(a2.id, CARD_TABLE.x + 3, CARD_TABLE.z);
-  expect(room.snapshot('a2').cards!).toMatchObject({ ownSeat: null, hand: [] });
-  expect(room.cards.act(a2, { type: 'sit', seat: 0 }).ok).toBe(true);
+  const a2 = room.join('a2', 'An', null, false, gate.resumedToken);
+  expect(room.snapshot('a2').cards!.hand).toEqual(before.cards!.hand);
+  expect(room.snapshot('a2').cards!.ownSeat).toBe(0);
+  expect(a2.emote?.id).toBe('sit');
+  const view = room.snapshot('a2').cards!;
+  expect(room.cards.act(a2, { type: 'move', revision: view.revision - 1, move: { type: 'fold' } }).ok).toBe(false);
+  expect(room.cards.act(a2, { type: 'move', revision: view.revision, move: { type: 'fold' } }).ok).toBe(true);
   room.cards.act(a2, { type: 'leave' });
+  expect(room.snapshot('b').cards!.seats[0]).toEqual({ seat: 0, name: '', id: null, occupied: false, ready: false, count: 0 });
   room.cards.act(b, { type: 'leave' });
   expect(room.cards.act(c, { type: 'configure', mode: 'xiDach', capacity: 7 }).ok).toBe(true);
   expect(room.snapshot('c').cards!.round).toBeNull();
@@ -163,11 +169,15 @@ it('switches idle modes with seated players and remaps only seats outside the ne
   expect(game.snapshot('').seats.every((seat) => !seat.ready)).toBe(true);
 });
 
-it('frees a departed seat at once and retires a departed hand without revealing it to a replacement', () => {
+it('expires disconnected reservations and retires a departed hand without revealing it to a replacement', () => {
+  vi.useFakeTimers();
   const game = table();
   for (const i of [0, 1]) game.act(member(i), { type: 'sit', seat: i });
-  game.depart('p0');
+  game.depart('p0', 'old');
+  vi.advanceTimersByTime(90_001);
   expect(game.snapshot('').seats[0].occupied).toBe(false);
+  game.rejoin(member(2), 'old');
+  expect(game.snapshot('p2').ownSeat).toBeNull();
   game.act(member(2), { type: 'sit', seat: 0 });
   for (const i of [2, 1]) game.act(member(i), { type: 'ready' });
   game.act(member(2), { type: 'start' });
@@ -318,4 +328,12 @@ describe('Xì Dách', () => {
     }
     expect(dealers).toEqual(['p0', 'p1', 'p2', 'p3', 'p0']);
   });
+});
+
+it('suggests legal Tiến Lên plays for an opener, a partial pair and an out-of-turn chop', () => {
+  const hand = [4, 5, 8, 9, 12, 13, 16, 17, 22];
+  expect(suggestTien(hand, new Set(), null, 8, true)).toEqual([8]);
+  expect(suggestTien(hand, new Set([12]), tienCombo([8, 9]), undefined, true)).toEqual([12, 13]);
+  expect(suggestTien(hand, new Set(), tienCombo([0]), undefined, false)).toEqual(hand.slice(0, 8));
+  expect(suggestTien(hand, new Set([22]), tienCombo([8, 9]), undefined, true)).toEqual([]);
 });

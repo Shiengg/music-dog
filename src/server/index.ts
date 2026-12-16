@@ -1,4 +1,6 @@
 import express from 'express';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { validPlaybackMetrics } from '../shared/playbackMetrics';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
@@ -55,6 +57,19 @@ app.get('/health', (_req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json({ ok: true, uptime: Math.round(process.uptime()), ...rooms.stats() });
 });
+
+const loopDelay = monitorEventLoopDelay({ resolution: 50 });
+loopDelay.enable();
+setInterval(() => {
+  const stats = rooms.stats();
+  if (stats.people) {
+    console.info('[playback:server]', JSON.stringify({
+      ...stats, rssMB: Math.round(process.memoryUsage().rss / 1048576),
+      loopLagMs: Math.max(0, Math.round(loopDelay.max / 1e6) - 50),
+    }));
+  }
+  loopDelay.reset();
+}, 60_000).unref();
 
 // Thumbnail proxy so artwork can be used as a WebGL texture without CORS trouble.
 const IMG_HOSTS = /^(i\.ytimg\.com|i[0-9]\.sndcdn\.com)$/;
@@ -149,7 +164,7 @@ io.on('connection', (socket) => {
     (socket.data as { knocking?: string }).knocking = undefined;
     socket.data.roomId = roomId;
     void socket.join(roomId);
-    r.join(socket.id, req.name, req.look, req.watch === true);
+    r.join(socket.id, req.name, req.look, req.watch === true, gate.resumedToken);
     ack({ ok: true, data: { ...r.snapshot(socket.id), iceServers } });
   });
 
@@ -292,6 +307,12 @@ io.on('connection', (socket) => {
   });
   socket.on('kick:vote', (yes) => limits.action.take() && room()?.voteKick(socket.id, yes));
 
+  socket.on('player:metrics', (metrics) => {
+    const r = room();
+    if (!r || !limits.metrics.take() || !validPlaybackMetrics(metrics)) return;
+    console.info('[playback:client]', JSON.stringify({ room: r.diagnosticId, ...metrics }));
+  });
+
   socket.on('player:report', (req) => {
     if (!limits.action.take()) return;
     const duration = req?.duration === undefined ? undefined : Number(req.duration);
@@ -311,7 +332,14 @@ io.on('connection', (socket) => {
   });
   socket.on('access:decide', (req) => limits.action.take() && room()?.decide(socket.id, req?.id, req?.allow));
 
-  socket.on('disconnect', () => {
+  socket.on('disconnect', (reason) => {
+    const r = room();
+    const member = r?.members.get(socket.id);
+    if (r && member) {
+      console.info('[playback:disconnect]', JSON.stringify({
+        room: r.diagnosticId, reason, connectedSec: Math.round((Date.now() - member.joinedAt) / 1000),
+      }));
+    }
     const knocking = (socket.data as { knocking?: string }).knocking;
     if (knocking) rooms.get(knocking)?.cancelPending(socket.id);
     room()?.leave(socket.id);

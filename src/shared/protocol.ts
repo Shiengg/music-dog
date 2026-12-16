@@ -306,7 +306,7 @@ export type Playback = {
 export const MIX_OPTIONS = [0, 5, 10, 15] as const;
 export const MIX_DEFAULT = 10;
 /** The next track is announced this long before its crossfade starts, so every client can load it. */
-export const MIX_LEAD_MS = 2500;
+export const MIX_LEAD_MS = 4000;
 
 export type ChatMessage = {
   id: string;
@@ -415,6 +415,7 @@ export interface ClientToServerEvents {
   'host:pause': (sofa?: WatchTarget) => void;
   'host:resume': (sofa?: WatchTarget) => void;
   'host:seek': (req: { sec: number; sofa?: WatchTarget }) => void;
+  'player:metrics': (metrics: import('./playbackMetrics').PlaybackMetrics) => void;
   'player:report': (req: { itemId: string; duration?: number; error?: string; sofa?: WatchTarget }) => void;
   'time:ping': (t0: number, ack: (res: { t0: number; serverTime: number }) => void) => void;
   mic: (on: boolean) => void;

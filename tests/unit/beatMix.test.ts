@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { planBeatMix, type AudioAnalysis } from '../../src/server/beatMix';
 import { Room, type NewItem } from '../../src/server/Room';
+import { MIX_LEAD_MS } from '../../src/shared/protocol';
 import { playbackPosition, playbackTimeAt } from '../../src/shared/playbackTime';
 
 function grid(duration: number, period: number, start = 0): AudioAnalysis {
@@ -39,7 +40,7 @@ it('uses one timeline for beat mix position, duration, and pause/resume', () => 
     room.add('host', upload('one'), grid(60, 0.5));
     room.add('host', upload('two'), grid(60, 0.49, 0.75));
     const startedAt = room.playback.startedAt;
-    vi.advanceTimersByTime(startedAt + 44_000 - 2_500 - Date.now());
+    vi.advanceTimersByTime(startedAt + 44_000 - MIX_LEAD_MS - Date.now());
     const plan = room.playback;
     expect(plan.startedAt).toBe(startedAt + 44_000);
     expect(plan.beatMix).toMatchObject({ cue: 0.75, seconds: 16, swap: 8 });
@@ -53,7 +54,7 @@ it('uses one timeline for beat mix position, duration, and pause/resume', () => 
     expect(playbackPosition(plan, endOfGlide)).toBeCloseTo(0.75 + 16 * 0.98 + ramp * 0.99);
     expect(playbackPosition(plan, endOfGlide + 3000)).toBeCloseTo(0.75 + 16 * 0.98 + ramp * 0.99 + 3);
     expect(playbackTimeAt(plan, 0.75 + 16 * 0.98 + ramp * 0.5)).toBeGreaterThan(endOfFade);
-    vi.advanceTimersByTime(7_500);
+    vi.advanceTimersByTime(MIX_LEAD_MS + 5_000);
     expect(room.position()).toBeCloseTo(5.65);
     room.pause('host');
     expect(room.playback.pausedAt).toBeCloseTo(5.65);

@@ -84,6 +84,19 @@ test('the west table can be approached, played and left through the room UI', as
     await panel.getByLabel('Số ghế').selectOption('10');
     await panel.getByRole('button', { name: 'Đổi bàn' }).click();
     await expect(panel.getByRole('button', { name: 'Ghế 10 · Ngồi' })).toBeVisible();
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1152, height: 760 }]) {
+      await page.setViewportSize(viewport);
+      await expect(panel.locator(viewport.width < 700 ? '.ct-sit' : '.pk-sit')).toHaveCount(10);
+      const box = (await panel.boundingBox())!;
+      expect(box.x + box.width / 2).toBeCloseTo(viewport.width / 2, 0);
+      expect(box.y + box.height / 2).toBeCloseTo(viewport.height / 2, 0);
+      const seats = await panel.locator('.ct-sit, .pk-sit').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(seats).toHaveLength(10);
+      for (const [i, seat] of seats.entries()) {
+        expect(seats.slice(i + 1).every(other => seat.right <= other.left || other.right <= seat.left ||
+          seat.bottom <= other.top || other.bottom <= seat.top)).toBe(true);
+      }
+    }
     if (artifacts) {
       await page.keyboard.press('Escape'); // closes the menu
       await page.keyboard.press('Escape'); // closes the table
@@ -116,6 +129,69 @@ test('the west table can be approached, played and left through the room UI', as
       await page.setViewportSize({ width: 1152, height: 760 });
     }
     await expect(panel.locator('.pk-sliderbox')).toBeVisible();
+    await panel.getByRole('button', { name: 'Pot', exact: true }).click();
+    await expect(panel.locator('input.pk-amount')).toHaveValue('6');
+    await expect(panel.locator('.pk-slider')).toHaveValue('6');
+    if (await panel.locator('.pk-pip').count()) {
+      await panel.locator('.pk-pip').click();
+      const floating = () => page.evaluate(() => {
+        const win = window.documentPictureInPicture?.window;
+        return win?.document.querySelectorAll('.pk-hole .pk-card').length ?? 0;
+      });
+      await expect.poll(floating).toBe(2);
+      await page.evaluate(() => window.documentPictureInPicture?.window?.close());
+      await expect(panel.locator('.pk-hole .pk-card')).toHaveCount(2);
+    }
+    // Reload discards all page memory. The room must restore the same seat and hand.
+    const hand = panel.locator('.pk-hole .pk-card');
+    const beforeReload = await hand.evaluateAll(cards => cards.map(card => card.getAttribute('aria-label')));
+    expect(beforeReload).toHaveLength(2);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect.poll(() => guestView.seats[0].reserved).toBe(true);
+    expect(guestView.seats[0].name).toBe('');
+    await page.locator('#join-name').fill('An mới');
+    await page.locator('#join-submit').click();
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('.pk-me')).toHaveAttribute('data-seat', '0');
+    await expect.poll(() => guestView.seats[0].name).toBe('An mới');
+    expect(guestView.seats[0].reserved).toBe(false);
+    expect(await hand.evaluateAll(cards => cards.map(card => card.getAttribute('aria-label')))).toEqual(beforeReload);
+    // A second interruption should recover transparently with the rotated identity.
+    const returnedId = guestView.seats[0].id;
+    await page.evaluate(() => {
+      type Debug = { __lounge: { socket: { io: { engine: { close(): void } } } } };
+      (window as unknown as Debug).__lounge.socket.io.engine.close();
+    });
+    await expect.poll(() => guestView.seats[0].id && guestView.seats[0].id !== returnedId).toBe(true);
+    await expect(hand).toHaveCount(2);
+    expect(await hand.evaluateAll(cards => cards.map(card => card.getAttribute('aria-label')))).toEqual(beforeReload);
+    const guestMove = async (move: Extract<TableAction, { type: 'move' }>['move']) => {
+      await expect.poll(() => guestView.options.actions).toContain(move.type);
+      const revision = guestView.revision;
+      const ack = await guest.timeout(4000).emitWithAck('cards:act', { type: 'move', revision, move });
+      expect(ack.ok).toBe(true);
+      await expect.poll(() => guestView.revision).toBeGreaterThan(revision);
+    };
+    await panel.locator('[data-focus=act-call]').click();
+    await guestMove({ type: 'check' });
+    await expect(panel).toContainText('Flop');
+    const limit = panel.getByLabel('Giới hạn theo');
+    await expect(limit).toHaveValue('0');
+    await panel.getByText('Tự xem', { exact: true }).click();
+    await panel.getByRole('button', { name: 'Hủy', exact: true }).click();
+    await panel.getByText('Tự xem', { exact: true }).click();
+    await guestMove({ type: 'check' });
+    await expect(panel).toContainText('Turn');
+    await limit.fill('4');
+    await panel.getByText('Tự xem / theo', { exact: true }).click();
+    await guestMove({ type: 'raise', amount: 4 });
+    await expect(panel).toContainText('River');
+    await expect(panel.locator('.pk-pot b')).toHaveText('12');
+    await limit.fill('2');
+    await panel.getByText('Tự xem / theo', { exact: true }).click();
+    await guestMove({ type: 'raise', amount: 6 });
+    await expect(panel).toContainText('Mức theo vượt giới hạn');
+    await expect(panel.locator('[data-focus=act-call]')).toHaveText(/Theo\s*6/);
     await panel.getByRole('button', { name: 'Bỏ bài', exact: true }).click();
     await expect(panel).toContainText('Kết quả');
     await expect(panel.locator('.pk-log')).toContainText('Bình +');
@@ -192,13 +268,14 @@ test('ten players and a spectator receive the correct socket-scoped Hold’em vi
       expect(state.seats.every((seat) => seat.revealed === undefined)).toBe(true);
       expect(state.hand.length).toBe(i === 10 ? 0 : 2);
     }
-    // A disconnect is a departure: the hand folds and the seat is not held for a comeback.
+    const previous = views.get(9)!;
     clients[9].disconnect();
-    await expect.poll(() => views.get(10)?.seats[9]).toMatchObject({ id: null, folded: true });
+    await expect.poll(() => views.get(10)?.seats[9].id).toBeNull();
     clients[9] = io(baseURL!, { transports: ['websocket'], reconnection: false });
     const resumed = await clients[9].timeout(4000).emitWithAck('room:join', { roomId, name: 'Seat 9', token: tokens[9] });
     expect(resumed.ok).toBe(true);
-    expect(resumed.data.cards).toMatchObject({ ownSeat: null, hand: [] });
+    expect(resumed.data.cards.hand).toEqual(previous.hand);
+    expect(resumed.data.cards.ownSeat).toBe(9);
     if (observer && artifacts) {
       await observer.waitForTimeout(950);
       const metrics = await observer.evaluate(() => {

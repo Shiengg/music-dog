@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { planTransition, type AudioAnalysis } from '../../src/server/beatMix';
 import { linkSource, type LinkAudioProvider, type LinkTrack } from '../../src/server/LinkAudio';
 import { Room, type NewItem } from '../../src/server/Room';
-import type { QueueItem } from '../../src/shared/protocol';
+import { MIX_LEAD_MS, type QueueItem } from '../../src/shared/protocol';
 
 afterEach(() => vi.useRealTimers());
 
@@ -182,11 +182,16 @@ describe('Room with link audio', () => {
       room.report('host', room.playback.item!.id, 120);
       // Cached analysis: the music stops at 110 s (no fade data, so a quick blend just before),
       // known without any download for this track.
-      vi.advanceTimersByTime(room.playback.startedAt + 108_000 - 2_500 + 10 - Date.now());
+      vi.advanceTimersByTime(room.playback.startedAt + 108_000 - MIX_LEAD_MS + 10 - Date.now());
       expect(room.playback.item?.mediaId).toBe('bbbbbbbbbbb');
       expect(room.playback.item?.audio).toBeTruthy();
-      vi.advanceTimersByTime(30_000);
+      vi.advanceTimersByTime(MIX_LEAD_MS + 27_500);
+      room.join('guest', 'Lan', null);
+      const before = room.playback;
       room.report('host', room.playback.item!.id, undefined, 'upload:load');
+      room.report('host', room.playback.item!.id, undefined, 'upload:load');
+      expect(room.playback).toBe(before);
+      room.report('guest', room.playback.item!.id, undefined, 'upload:load');
       expect(room.playback.item?.mediaId).toBe('bbbbbbbbbbb');
       expect(room.playback.item?.audio).toBeUndefined();
       expect(room.position()).toBeGreaterThan(27);

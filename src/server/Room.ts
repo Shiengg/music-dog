@@ -74,7 +74,7 @@ export type RoomHooks = {
 };
 
 /** How many tracks ahead (plus the one playing) get their audio prepared for AutoMix. */
-export const LINK_AUDIO_LOOKAHEAD = 2;
+export const LINK_AUDIO_LOOKAHEAD = 4;
 
 /** How often a playing livestream is checked for having ended. */
 export const LIVE_CHECK_MS = 60_000;
@@ -91,6 +91,7 @@ function hashPassword(p: string): Buffer {
 export const FATAL_MEDIA_ERRORS = new Set(['yt:2', 'yt:100', 'yt:101', 'yt:150', 'sc:load', 'upload:load']);
 
 export class Room {
+  readonly diagnosticId = nanoid(10);
   readonly members = new Map<string, Member>();
   hostId: string | null = null;
   queue: QueueItem[] = [];
@@ -101,6 +102,7 @@ export class Room {
   private readonly voters = new Set<string>();
   /** Members whose player failed on the current item. One broken browser must not skip for everyone. */
   private readonly failed = new Set<string>();
+  private readonly streamFailures = new Set<string>();
   private readonly audioAnalyses = new WeakMap<QueueItem, AudioAnalysis>();
   private readonly audioRequested = new WeakSet<QueueItem>();
   private disposed = false;
@@ -148,7 +150,7 @@ export class Room {
 
   // ---------- membership ----------
 
-  join(id: string, rawName: string, rawLook: unknown, watchEnabled = false): Member {
+  join(id: string, rawName: string, rawLook: unknown, watchEnabled = false, resumeCards?: string): Member {
     const name = sanitizeName(rawName);
     const look = sanitizeLook(rawLook);
     const member: Member = {
@@ -174,6 +176,7 @@ export class Room {
       this.hostId = id;
       this.sendRequests();
     }
+    if (resumeCards) this.cards.rejoin(member, resumeCards);
     this.emitMembers();
     this.system(`${name} đã vào phòng`);
     this.emitVotes();
@@ -191,9 +194,10 @@ export class Room {
     this.memberToken.delete(id);
     const canRejoin = token && this.tokens.has(token);
     if (canRejoin) this.tokens.set(token, this.now() + REJOIN_TTL_MS);
-    this.cards.depart(id);
+    this.cards.depart(id, canRejoin ? token : undefined);
     this.voters.delete(id);
     this.failed.delete(id);
+    this.streamFailures.delete(id);
     this.dirtyPositions.delete(id);
     this.lastPunch.delete(id);
     this.lastJump.delete(id);
@@ -552,6 +556,7 @@ export class Room {
     sofa.join(member.id, member.name, member.look);
     this.voters.delete(member.id);
     this.failed.delete(member.id);
+    this.streamFailures.delete(member.id);
     this.checkVotes();
     this.checkFailures();
     this.emitVotes();
@@ -731,6 +736,7 @@ export class Room {
     this.clearMixTimer();
     this.voters.clear();
     this.failed.clear();
+    this.streamFailures.clear();
     const cur = this.playback;
     const next = this.queue.shift() ?? null;
     let fade: Playback['mix'] = null;
@@ -896,6 +902,14 @@ export class Room {
   admit(socketId: string, req: Partial<JoinRequest>): { ok: true; resumedToken?: string } | { ok: false; code: string; error: string } {
     this.pruneTokens();
     const token = typeof req.token === 'string' ? req.token : '';
+    // A replacement socket can arrive before the old transport times out.
+    if (token && this.tokens.get(token) === null) {
+      for (const [id, current] of this.memberToken) {
+        if (current === token && this.cards.seatOf(id) !== null) {
+          return { ok: false, code: 'seat-active', error: 'Ghế của bạn vẫn đang kết nối ở cửa sổ khác' };
+        }
+      }
+    }
     if (token && typeof this.tokens.get(token) === 'number') {
       this.tokens.delete(token);
       return { ok: true, resumedToken: token };
@@ -1046,7 +1060,9 @@ export class Room {
     const item = this.playback.item;
     if (!item || item.id !== itemId) return;
     if (error === 'upload:load' && item.audio) {
-      this.dropLinkAudio();
+      // Older clients depend on a server fallback. One listener cannot interrupt a group.
+      this.streamFailures.add(memberId);
+      if (this.streamFailures.size >= votesNeeded(this.viewerCount())) this.dropLinkAudio();
       return;
     }
     if (error && FATAL_MEDIA_ERRORS.has(error)) {

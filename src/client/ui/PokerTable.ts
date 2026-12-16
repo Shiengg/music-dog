@@ -20,6 +20,7 @@ const BLINDS = POKER_BLINDS.small + ' / ' + POKER_BLINDS.big;
 const WIN = /^\+/;
 
 export type PokerHooks = {
+  autoAction(call: number, chips: number): HTMLElement;
   act(action: TableAction): void;
   close(): void;
   chat(text: string): void;
@@ -411,6 +412,7 @@ export class PokerTable {
   }
 
   render(view: CardTableView): void {
+    if (this.view?.revision !== view.revision) this.raise = 0;
     this.narrate(this.view, view);
     this.view = view;
     const { seats, ownSeat, active, round, options } = view;
@@ -544,13 +546,14 @@ export class PokerTable {
   private seat(view: CardTableView, seat: CardSeatView, at: Point, scale: number): HTMLElement {
     const { ownSeat, active, round } = view;
     const node = el('div', 'pk-seat');
+    node.dataset.seat = String(seat.seat);
     node.style.left = at.x.toFixed(1) + 'px';
     node.style.top = at.y.toFixed(1) + 'px';
     node.style.setProperty('--s', String(scale));
     const own = seat.seat === ownSeat;
     const inward = at.x < CX - 60 ? 'right' : 'left';
 
-    if (!seat.name) {
+    if (!seat.occupied) {
       const canSit = !(seat.occupied || active || ownSeat !== null);
       const wrap = canSit
         ? this.button('pk-sit', '', () => this.hooks.act({ type: 'sit', seat: seat.seat }), false, 'seat-' + seat.seat)
@@ -583,7 +586,7 @@ export class PokerTable {
     if (!active && seat.id && seat.ready) avatar.append(html('pk-ready', '<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>'));
 
     const plate = el('div', 'pk-plate');
-    const name = el('div', 'pk-nm', own ? 'Bạn' : seat.name);
+    const name = el('div', 'pk-nm', own ? 'Bạn' : seat.name || (seat.reserved ? 'Đang kết nối' : 'Đã rời'));
     name.title = seat.name;
     plate.append(name, el('div', 'pk-st', chips(seat.chips ?? 0)));
     node.append(avatar, plate);
@@ -608,7 +611,7 @@ export class PokerTable {
     }
 
     node.setAttribute('aria-label', [
-      'Ghế ' + (seat.seat + 1), round?.dealer === seat.seat ? 'Chia bài' : '', own ? 'Bạn' : seat.name,
+      'Ghế ' + (seat.seat + 1), round?.dealer === seat.seat ? 'Chia bài' : '', own ? 'Bạn' : seat.name || (seat.reserved ? 'Đang kết nối' : 'Đã rời'),
       (seat.chips ?? 0) + ' chip', seat.committed ? 'Đã cược ' + seat.committed : '', turn ? 'Đang tới lượt' : '', tag,
     ].filter(Boolean).join(' · '));
     node.setAttribute('role', 'group');
@@ -678,6 +681,10 @@ export class PokerTable {
       return;
     }
 
+    if (!yourTurn && options.call !== undefined) {
+      this.layer.append(this.hooks.autoAction(options.call, self.chips!));
+      return;
+    }
     const actions = yourTurn ? options.actions : [];
     const move = (type: 'fold' | 'check' | 'call' | 'allIn') => this.hooks.act({ type: 'move', revision: view.revision, move: { type } });
     const canRaise = actions.includes('raise') && options.minRaise !== undefined && options.maxRaise !== undefined;
@@ -723,12 +730,20 @@ export class PokerTable {
       amountInput.setAttribute('aria-label', 'Tổng chip sau khi ' + raiseWord.toLowerCase());
       amountInput.addEventListener('change', () => syncRaise(amountInput.valueAsNumber));
       this.layer.append(box, amountInput);
+      const call = options.call ?? 0;
+      const target = max - (self.chips ?? 0) + call;
+      for (const fraction of [0.5, 1]) {
+        const amount = target + Math.round(((round?.pot ?? 0) + call) * fraction);
+        if (amount < min || amount > max) continue;
+        const label = fraction === 1 ? 'Pot' : '½ pot';
+        this.layer.append(this.button('pk-amount pk-preset', label, () => syncRaise(amount), false, 'preset-' + fraction));
+      }
     }
 
     const fold = this.button('pk-act pk-fold', 'Bỏ bài', () => move('fold'), !actions.includes('fold'), 'act-fold');
     const calling = actions.includes('call');
     const check = this.button('pk-act pk-check', calling ? 'Theo' : 'Xem', () => move(calling ? 'call' : 'check'),
-      !calling && !actions.includes('check'), 'act-check');
+      !calling && !actions.includes('check'), calling ? 'act-call' : 'act-check');
     if (calling) check.append(el('small', '', chips(options.call ?? 0)));
 
     const bet = el('button', 'pk-act pk-bet-btn');
