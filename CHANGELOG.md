@@ -14,6 +14,7 @@ for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 - Tan’s [PR #7](https://github.com/Shiengg/music-dog/pull/7) adds an illustrated table, chip stacks, a bet slider, dealer updates, room chat and quick emoji.
 - On supported desktop browsers, open the table in an always-on-top window. The regular table stays centered, with a compact layout on portrait phones.
 - The new table keeps half-pot and pot presets, one-turn auto-check and capped auto-call. Temporary disconnects preserve the seat and hand for 90 seconds. Choosing to leave still releases the seat.
+- Updated engine.io-client to 6.6.9 to remove an outdated nested WebSocket dependency.
 
 ## [1.14.0] - 2026-12-16
 
