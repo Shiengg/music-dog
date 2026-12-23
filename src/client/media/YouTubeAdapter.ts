@@ -11,6 +11,8 @@ type YTPlayer = {
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   getCurrentTime(): number;
   getDuration(): number;
+  // Undocumented but long-standing; feature-checked before use.
+  getVideoData?(): { video_id?: string } | undefined;
   getPlayerState(): number;
   setVolume(v: number): void;
   unMute(): void;
@@ -92,6 +94,10 @@ export type YouTubeAdapterOptions = {
 };
 
 const FATAL = new Set([2, 100, 101, 150]);
+/** Trust the player's duration after this long even if it names the video differently. */
+const STALE_INFO_MS = 10_000;
+/** A new playback rate shows up well within this time when the player accepts it. */
+const RATE_REFUSED_MS = 1500;
 
 export class YouTubeAdapter implements PlayerAdapter {
   readonly source = 'youtube' as const;
@@ -100,6 +106,8 @@ export class YouTubeAdapter implements PlayerAdapter {
   onError: ((code: string) => void) | null = null;
 
   private player: YTPlayer | null = null;
+  private mediaId = '';
+  private loadedAt = 0;
   private ready: Promise<YTPlayer>;
   private ytState = -1;
   private volume = 80;
@@ -108,6 +116,9 @@ export class YouTubeAdapter implements PlayerAdapter {
   private lastTime = 0;
   private lastTimeAt = 0;
   private rates: number[] = [1];
+  private askedRate = 1;
+  private askedRateAt = 0;
+  private rateRefused = false;
   private muted: boolean;
 
   constructor(opts: YouTubeAdapterOptions = {}) {
@@ -172,8 +183,10 @@ export class YouTubeAdapter implements PlayerAdapter {
   load(item: QueueItem, startSec: number, play: boolean): void {
     this.hasItem = true;
     this.wantPlay = play;
+    this.mediaId = item.mediaId;
+    this.rateRefused = false;
     this.lastTime = startSec;
-    this.lastTimeAt = performance.now();
+    this.lastTimeAt = this.loadedAt = performance.now();
     void this.ready.then((p) => {
       // A livestream starts at the live edge: a start position would mean "into the DVR window".
       const opts = item.live ? { videoId: item.mediaId } : { videoId: item.mediaId, startSeconds: Math.max(0, startSec) };
@@ -228,8 +241,16 @@ export class YouTubeAdapter implements PlayerAdapter {
     return t;
   }
 
+  /**
+   * After cueing a video the player keeps answering for the previous one (0.2 to 1 s measured). The
+   * room keeps the first duration it is told, so that answer must not count as this track's length.
+   */
   duration(): number {
-    return this.player?.getDuration() || 0;
+    const p = this.player;
+    if (!p) return 0;
+    const id = p.getVideoData?.()?.video_id;
+    if (id && id !== this.mediaId && performance.now() - this.loadedAt < STALE_INFO_MS) return 0;
+    return p.getDuration() || 0;
   }
 
   state(): PlayerState {
@@ -281,11 +302,26 @@ export class YouTubeAdapter implements PlayerAdapter {
     this.player = null;
   }
 
-  /** Nudge playback rate if this video supports fine-grained rates. Returns false if unsupported. */
+  /**
+   * Nudge the playback rate to close a small drift; returns false when that is not possible. The rates
+   * YouTube lists are only its menu steps: 0.95 and 1.05 play exactly as asked although they are not
+   * listed. A player that still shows another rate a moment later has refused, so the caller can seek.
+   */
   setRate(rate: number): boolean {
-    if (!this.player) return false;
-    if (rate !== 1 && !this.rates.includes(rate)) return false;
-    if (this.player.getPlaybackRate() !== rate) this.player.setPlaybackRate(rate);
+    const p = this.player;
+    if (!p) return false;
+    if (rate !== 1 && (this.rateRefused || rate < Math.min(...this.rates) || rate > Math.max(...this.rates))) return false;
+    const now = performance.now();
+    if (rate !== this.askedRate) {
+      this.askedRate = rate;
+      this.askedRateAt = now;
+    }
+    if (p.getPlaybackRate() === rate) return true;
+    if (rate !== 1 && now - this.askedRateAt > RATE_REFUSED_MS) {
+      this.rateRefused = true;
+      return false;
+    }
+    p.setPlaybackRate(rate);
     return true;
   }
 }

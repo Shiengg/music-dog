@@ -253,19 +253,15 @@ test('two people share a room: presence, chat bubbles, synced YouTube playback, 
     const p = (window as unknown as W).__lounge.game.avatars.local.position;
     return { x: p.x, z: p.z };
   });
-  // Wait until A sets off, then until A has arrived (two samples apart agree), then for B's
+  // Wait until A sets off, then until A has arrived (a slow frame can look like standing still), then for B's
   // interpolated copy to catch up.
   const start = await localPos();
   await expect.poll(async () => {
     const p = await localPos();
     return Math.hypot(p.x - start.x, p.z - start.z);
   }, { timeout: 5_000 }).toBeGreaterThan(0.5);
-  let local = await localPos();
-  await expect.poll(async () => {
-    const prev = local;
-    local = await localPos();
-    return Math.hypot(local.x - prev.x, local.z - prev.z);
-  }, { timeout: 8_000, intervals: [300] }).toBeLessThan(0.01);
+  await expect.poll(() => a.evaluate(() => (window as unknown as W).__lounge.game.moveTarget), { timeout: 15_000 }).toBeNull();
+  const local = await localPos();
   await expect.poll(async () => {
     const r = await remotePos(b);
     return Math.hypot(r.x - local.x, r.z - local.z);

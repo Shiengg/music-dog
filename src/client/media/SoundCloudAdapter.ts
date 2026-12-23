@@ -39,12 +39,15 @@ export class SoundCloudAdapter implements PlayerAdapter {
   private position = 0; // seconds, last reported
   private positionAt = 0;
   private loadToken = 0;
+  /** False while a sound loads: until then the widget's events still belong to the previous one. */
+  private current = false;
 
   constructor(private readonly container: HTMLElement) {}
 
   load(item: QueueItem, startSec: number, play: boolean): void {
     const token = ++this.loadToken;
     this.st = 'loading';
+    this.current = false;
     this.durationSec = 0;
     this.position = Math.max(0, startSec);
     this.positionAt = performance.now();
@@ -52,6 +55,7 @@ export class SoundCloudAdapter implements PlayerAdapter {
       if (token !== this.loadToken) return;
       const onReady = () => {
         if (token !== this.loadToken) return;
+        this.current = true;
         widget.setVolume(this.volume);
         widget.getCurrentSound((sound) => {
           if (token !== this.loadToken) return;
@@ -141,22 +145,29 @@ export class SoundCloudAdapter implements PlayerAdapter {
       cb?.();
     });
     widget.bind(E.PLAY, () => {
+      if (!this.current) return;
       this.st = 'playing';
       this.positionAt = performance.now();
     });
     widget.bind(E.PAUSE, () => {
-      if (this.st === 'playing') this.st = 'paused';
+      if (this.current && this.st === 'playing') this.st = 'paused';
     });
     widget.bind(E.FINISH, () => {
+      if (!this.current) return;
       this.st = 'ended';
     });
     widget.bind(E.PLAY_PROGRESS, (e) => {
+      if (!this.current) return;
       if (typeof e?.currentPosition === 'number') {
         this.position = e.currentPosition / 1000;
         this.positionAt = performance.now();
         if (this.st !== 'playing' && this.st !== 'ended') this.st = 'playing';
       }
-      if (!this.durationSec) widget.getDuration((ms) => (this.durationSec = ms / 1000));
+      if (this.durationSec) return;
+      const token = this.loadToken;
+      widget.getDuration((ms) => {
+        if (token === this.loadToken) this.durationSec = ms / 1000;
+      });
     });
     return { widget, fresh: true };
   }

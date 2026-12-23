@@ -55,6 +55,18 @@ export function linkSource(item: Pick<QueueItem, 'source' | 'mediaId' | 'live'>)
 }
 
 /**
+ * Whether a command-line tool can be used. A slow answer still counts: after a reboot with a busy disk
+ * yt-dlp needed over 10 s to start, and treating that as missing turned AutoMix off until a restart.
+ * If the tool really is broken, each download fails on its own and that track keeps its embed.
+ */
+export function toolInstalled(bin: string, versionArg: string, timeoutMs = 10_000): boolean {
+  const { status, error } = spawnSync(bin, [versionArg], { stdio: 'ignore', timeout: timeoutMs });
+  if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ETIMEDOUT') return status === 0;
+  console.warn(`AutoMix: ${bin} is slow to start (over ${timeoutMs} ms); assuming it works.`);
+  return true;
+}
+
+/**
  * AutoMix for pasted links. Downloads a queued track's audio with yt-dlp, analyzes it once
  * (silence, beats, tempo, key) and serves the audio to the room while the track is queued or
  * playing. The audio file is deleted as soon as no room needs it; the analysis is kept on disk per
@@ -75,8 +87,7 @@ export class LinkAudio implements LinkAudioProvider {
   static setup(app: Express, dataDir: string): LinkAudio | undefined {
     if (process.env.LINK_AUDIO === 'off') return undefined;
     const ytdlp = process.env.YTDLP_BIN || 'yt-dlp';
-    const ok = (bin: string, arg: string) => spawnSync(bin, [arg], { stdio: 'ignore', timeout: 10_000 }).status === 0;
-    if (!ok(ytdlp, '--version') || !ok('ffmpeg', '-version')) {
+    if (!toolInstalled(ytdlp, '--version') || !toolInstalled('ffmpeg', '-version')) {
       console.warn('AutoMix for links is off: yt-dlp and ffmpeg must be installed (or set YTDLP_BIN).');
       return undefined;
     }

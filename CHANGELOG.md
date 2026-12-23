@@ -9,6 +9,16 @@ for the frontend and a Docker-hosted backend behind Tailscale Funnel.
 
 ## [Unreleased]
 
+## [1.16.3] - 2026-12-24
+
+### Playback
+
+- A song no longer restarts every eight seconds, or gets cut short, because the room was told the previous song's length. YouTube's player keeps answering for the old video for up to a second after the next one is cued, and the server keeps the first length it hears (`YouTubeAdapter`).
+- Small timing differences on YouTube are now closed by playing at 0.95x or 1.05x for a few seconds. The player supports those speeds but does not list them, so the correction from 1.14.0 never ran: listeners stayed up to 0.45 s off the beat or heard a seek (`YouTubeAdapter.setRate`).
+- If the room still expects a longer song than the player has, listeners wait quietly at the end for the next track instead of looping the start (`SyncEngine`).
+- SoundCloud progress from the previous song is ignored while the next one loads, so its length and position no longer leak into the new song (`SoundCloudAdapter`).
+- AutoMix for links stays on when `yt-dlp` or `ffmpeg` is slow to start. A check that timed out on a busy disk after a reboot used to turn it off until the next restart (`LinkAudio`).
+
 ## [1.16.2] - 2026-12-17
 
 ### Texas Hold’em

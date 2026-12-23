@@ -556,7 +556,8 @@ export class SyncEngine {
       return;
     }
 
-    const limit = pb.duration ?? (duration || Infinity);
+    // This player's own end counts too: seeking past it would restart the track every few seconds.
+    const limit = Math.min(pb.duration ?? Infinity, duration || Infinity);
     if (expected >= limit - 0.5) {
       this.emit({ state, drift: 0, blocked: false, expected });
       return; // waiting for the server to advance
